@@ -2,12 +2,11 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { socialMetadataPlugin } from '../../build/social-metadata.js';
+import { socialMetadataPlugin } from './build/social-metadata.js';
 
-// Snap Line and its dependencies remain shared repository infrastructure. The
-// experiment compiles their source directly so it can iterate on both projects.
-const repositoryRoot = path.resolve(__dirname, '../..');
-const snapEngineRoot = path.resolve(repositoryRoot, 'SnapEngineJS');
+// Snap Line ships as a submodule rather than a package: the sandbox compiles
+// its TypeScript source directly so it can iterate on both projects at once.
+const snapEngineRoot = path.resolve(__dirname, 'SnapEngineJS');
 const showcaseMaterialFile = path.resolve(
   __dirname,
   'src/ui/materials/showcase-materials.json',
@@ -58,11 +57,11 @@ function localMaterialSavePlugin(): Plugin {
 }
 
 export default defineConfig(({ command, mode }) => ({
-  base: command === 'build' ? '/experiments/painterly-shader/' : '/',
+  base: '/',
   plugins: [
     socialMetadataPlugin({
       mode,
-      repositoryRoot,
+      repositoryRoot: __dirname,
       localOrigin: 'http://127.0.0.1:5173',
     }),
     svelte(),
@@ -84,19 +83,12 @@ export default defineConfig(({ command, mode }) => ({
       '@snap-engine/snapsort': path.resolve(snapEngineRoot, 'assets/snapsort/core/src/index.ts'),
     },
   },
-  server: {
-    // repositoryRoot covers workspace-hoisted node_modules (e.g. the Bitcount
-    // font files), which live outside this package when running standalone.
-    fs: { allow: [__dirname, snapEngineRoot, repositoryRoot] },
-  },
   optimizeDeps: {
     exclude: ['@babylonjs/core', '@babylonjs/loaders'],
   },
   build: {
-    outDir: path.resolve(repositoryRoot, 'dist/experiments/painterly-shader'),
-    // This directory belongs only to this experiment. Clearing it prevents
-    // removed public assets and superseded hashed chunks from remaining
-    // directly addressable after a later deployment.
+    // Clearing dist prevents removed public assets and superseded hashed
+    // chunks from remaining directly addressable after a later deployment.
     emptyOutDir: true,
     target: 'es2020',
   },

@@ -5,7 +5,7 @@ test('Painterly Shader publishes social sharing metadata', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     'href',
-    'http://127.0.0.1:5173/experiments/painterly-shader/',
+    'http://127.0.0.1:5173/',
   );
   await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
     'content',
@@ -13,7 +13,7 @@ test('Painterly Shader publishes social sharing metadata', async ({ page }) => {
   );
   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
     'content',
-    'http://127.0.0.1:5173/experiments/painterly-shader/og/painterly-shader.png',
+    'http://127.0.0.1:5173/og/painterly-shader.png',
   );
   await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute(
     'content',

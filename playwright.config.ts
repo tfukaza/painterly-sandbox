@@ -12,7 +12,8 @@ export default defineConfig({
     launchOptions: { args: ['--use-angle=metal'] },
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4175',
+    // dev:test is dev without --open, so an e2e run does not steal focus.
+    command: 'npm run dev:test -- --host 127.0.0.1 --port 4175',
     url: 'http://127.0.0.1:4175',
     reuseExistingServer: true,
     timeout: 30_000,

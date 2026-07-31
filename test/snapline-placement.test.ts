@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PlacementController } from '../../../SnapEngineJS/assets/snapline/core/src/placement';
+import { PlacementController } from '../SnapEngineJS/assets/snapline/core/src/placement';
 
 test('headless placement previews an anchored position and commits once', () => {
   const commits: Array<{ id: string; x: number; y: number }> = [];
