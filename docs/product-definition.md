@@ -1,0 +1,109 @@
+# Product definition
+
+This document defines what Painterly Sandbox is becoming and what it refuses to
+become. It is the reference a feature is checked against before it is built. The
+"Today" column of every table describes shipped behaviour and must stay honest;
+when a target lands, move it left rather than deleting the row.
+
+The project began as Terrain Lab, a shader experiment inside a video game, and
+its architecture still reflects that: one hardcoded meadow, four hardcoded
+objects, two hardcoded materials. The direction below is a deliberate break from
+that shape.
+
+## What it is
+
+A browser-based authoring tool for painterly scenery. An author sculpts terrain,
+paints its surfaces, imports and places props, scatters vegetation, authors
+materials as node graphs, and renders stills and video.
+
+The stylized render is the product. Painterly Sandbox is not a previsualisation
+step for some other renderer — what the viewport shows is what ships.
+
+## Who it is for
+
+Environment and background artists building dioramas and scenery. The tool
+assumes an author who wants deep, non-destructive parameter control over how a
+surface reads, in the way Substance Painter assumes it — not one who wants a
+scene assembled for them from presets.
+
+## Non-goals
+
+These are refusals, not "not yet". A feature request that lands in this list is
+declined rather than deferred.
+
+- **Character animation authoring.** Rigged models may be imported, posed, and
+  placed. Keyframing a character is out of scope. Camera keyframes are the one
+  exception, and exist only to serve video output.
+- **Scripting and gameplay.** No visual scripting, no runtime logic, no
+  triggers, no simulation beyond what the renderer needs.
+- **Character-focused workflow.** The subject is background and scenery.
+  Characters are set dressing that an author imports, not the thing the tool is
+  organised around.
+- **Engine interchange.** No glTF or USD export. Painterly shading does not
+  survive a round-trip into Unreal, Unity, or Blender, so exporting the scene
+  would export a lie. Rendered output is the deliverable.
+- **Collaborative editing.** One author, one project, one browser.
+
+## Invariants
+
+- The scene is the document. The scatter graph is one asset inside it, not the
+  document itself. Today `MeadowGraphDoc` (`src/ui/graph/types.ts:258`) is the
+  entire persisted authority; that inverts.
+- Direct manipulation owns scene authoring — outliner, viewport, gizmos,
+  inspector. Object placement is never expressed as a node graph.
+- Node graphs own two jobs and no others: material authoring and procedural
+  scatter. A third graph type requires a change to this document.
+- Every authored artifact is addressable by a stable runtime id. Compile-time
+  string unions such as `SHOWCASE_OBJECT_IDS` and `SHOWCASE_MATERIAL_IDS`
+  (`src/generator/showcase-material.ts:13,19`) cannot describe user-created
+  content and are replaced, not extended.
+- Terrain topology is a heightfield. Caves, overhangs, and arches are placed
+  meshes combined with a terrain hole mask; they are never terrain geometry.
+- The project file is the authority and localStorage is a cache. A document
+  version bump migrates the author's work. It never discards it — today
+  `validateGraph` returns `null` on any version mismatch
+  (`src/ui/graph/persist.ts:27`), silently destroying saved scenes at
+  `GRAPH_DOC_VERSION = 39`.
+- Undo belongs to the document layer, so that one history covers every panel.
+  A panel that mutates state outside that layer is a defect.
+
+## Committed systems
+
+| System | Today | Target |
+| --- | --- | --- |
+| **Materials** | Two materials fixed in a type union; `ShowcaseMaterialState.materials` is a two-key struct (`showcase-material.ts:98`). A 54-slider panel, disjoint from the node graph. Assignable only to four built-in primitives. | A named library with create, duplicate, rename, delete. Each material authored as a node graph. Assignable per object and per material slot, including the slots of an imported multi-material mesh. Texture and UV inputs are first-class. |
+| **Terrain** | One 256×256 m plane at `subdivisions: 1` — four vertices. All relief is a normal map; `config.ts:856` states geometry always remains flat. Exactly four surface slots, tuple-typed (`config.ts:843`). | A chunked, sculptable heightfield with LOD. Brush-based sculpting and splat-map surface painting across an unbounded layer count. Water bodies. A hole mask so placed meshes can open caves through it. |
+| **Objects** | No import path in the UI. Two GLBs at hardcoded paths, four procedural primitives, one grey cube with gizmos. No delete, duplicate, rotate, naming, or hierarchy. | Import glTF/GLB from disk. Place, transform, duplicate, delete, name, group. Multi-select. Snapping and ground conforming. |
+| **Scatter** | The existing node graph. Meadow-specific vocabulary throughout, but the architecture is sound. | The same graph, re-scoped as one asset type among several rather than the app document. Scatters across sculpted terrain instead of a flat square field. |
+| **Output** | `Capture PNG` writes one fixed 1600×900 file (`scene.ts:6856`). | Still rendering with explicit camera, resolution, and framing control. Video export driven by camera keyframes. |
+
+## Chokepoints
+
+These are the specific things that block the targets above. They are recorded
+here because each is larger than it looks.
+
+| Chokepoint | Why it is hard |
+| --- | --- |
+| `SHOWCASE_OBJECT_IDS` as a compile-time union | It types six `Record<>` maps in `scene.ts`, the persisted assignments and positions, the reflection-probe scheduler, and the GPU object-ID encoding (`showcase-object-id.ts:17` computes `indexOf(objectId) + 1`). That last one reaches the auxiliary MRT attachment contract in `shader-pipeline.md`. Arbitrary imported objects require a runtime id space that survives all the way to the shader. |
+| Flat ground | There is no heightfield to sculpt — the ground is four vertices. The four-slot surface tuple is baked into the terrain material's shader contract, so widening it is a shader-pipeline change, not a config change. |
+| Reflection probes | One 512³ probe per showcase object, created eagerly, with a scheduler tuned for four (`scene.ts:5146`). Fifty imported props is a different problem and needs a shared or lazily-refreshed environment capture. |
+| Four disjoint documents | Graph, environment, world editor, and showcase materials persist to four independent localStorage keys with four independent version integers and no bundling. Nothing today can represent "a project". |
+| No undo, single selection | Undo does not exist anywhere in `src/`. Viewport selection is `ShowcaseObjectId \| null` (`scene.ts:4141`) — singular. Both must exist before object authoring is usable, and both are cross-cutting. |
+
+## What already generalizes
+
+The renderer is the asset worth preserving, and most of it is already
+object-agnostic.
+
+- `ShowcaseEffectsPipeline`, the auxiliary MRT, the visibility predicate,
+  `ShaderContractRegistry`, and `FrameUniforms` key on registered meshes, not on
+  meadow concepts. They carry over unchanged.
+- `createPainterlyReflectionMaterial` already accepts an authored-UV sRGB
+  base-color texture and already reads GLB-embedded PBR base color. That is the
+  seam the material system builds on rather than replaces.
+- The document → pure compile → apply pipeline in `src/ui/graph/compile.ts` is
+  the right shape for every graph type in the target. Only its vocabulary is
+  meadow-specific.
+- The invariant and ownership discipline in `shader-pipeline.md` is what makes
+  a "professional-grade" claim defensible. Extend it rather than starting a new
+  convention.

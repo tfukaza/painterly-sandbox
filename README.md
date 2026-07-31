@@ -51,3 +51,13 @@ specs and the pinned SnapEngineJS submodule, not at the extraction. The other
 - `src/reflection/` — the standalone shader-iteration harness at `/reflection/`
 - `docs/shader-pipeline.md` — the authoritative per-pass ownership contract;
   read it before touching a render pass
+
+## Direction
+
+The project is moving from a single-scene meadow shader lab to a scenery
+authoring tool. Read these before proposing a feature:
+
+- `docs/product-definition.md` — what the software is, its non-goals, and the
+  systems it commits to, with today's behaviour stated alongside each target
+- `docs/editor-shell.md` — the panel layout, selection model, and project
+  document that replace today's mode-swapping and four localStorage blobs
