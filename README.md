@@ -34,6 +34,16 @@ The ordinary route opens the public loading and tour flow. `?dev=true` opens
 the vertical editor directly, which is what `npm run dev` does. An explicit
 `view=horizontal|preview|vertical` query overrides the dev layout.
 
+### Known failures
+
+9 of the 31 Playwright tests fail, all in `e2e/node-canvas.spec.ts` — the
+default graph renders 35 nodes where the spec expects 29, and node headings
+such as "Foliage" do not render at all. **These predate this repository**: the
+same tests fail identically in the `exist-lab` monorepo this was extracted
+from, with the same counts on the same lines. They point at drift between the
+specs and the pinned SnapEngineJS submodule, not at the extraction. The other
+22 tests, the full unit suite, typecheck and build are all green.
+
 ## Layout
 
 - `src/generator/` — the Babylon scene, materials, shaders, effects pipeline
