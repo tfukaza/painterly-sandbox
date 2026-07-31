@@ -71,6 +71,93 @@ float bladeSpecNdotV() {
 }
 struct preLightingInfo`;
 
+/**
+ * The regex patches this plugin applies to Babylon's expanded PBR source.
+ *
+ * These patterns match internal Babylon identifiers that no compatibility
+ * promise covers, against source that the shader processor has already
+ * stripped of whitespace. When a pattern stops matching -- say a Babylon
+ * upgrade reformats one line of pbrBRDFFunctions -- Babylon does NOT
+ * complain: `_injectCustomCode` simply runs `rx.exec` to null and moves on.
+ * The shader still compiles, and foliage silently reverts to stock GGX.
+ *
+ * `sentinel` is a slice of the replacement that can only appear in the final
+ * shader if the patch landed, which is what `verifyBladeBrdfPatches` looks
+ * for. `processFinalCode` runs after include expansion and whitespace
+ * normalization, so injected text survives verbatim.
+ */
+export const BLADE_BRDF_PATCHES: ReadonlyArray<{
+  readonly pattern: string;
+  readonly replacement: string;
+  // null when the replacement is byte-identical to what it replaces, so no
+  // sentinel can distinguish "patched" from "never matched". Such a patch is
+  // a no-op, and its silent failure changes nothing.
+  readonly sentinel: string | null;
+}> = [
+  {
+    pattern: '!result\\.NdotLUnclamped=dot\\(N,result\\.L\\);',
+    replacement: 'result.NdotLUnclamped=bladeDiffuseFacing(N,result.L);',
+    sentinel: 'result.NdotLUnclamped=bladeDiffuseFacing(N,result.L);',
+  },
+  {
+    pattern: '!result\\.NdotL=saturateEps\\(result\\.NdotLUnclamped\\);',
+    replacement: 'result.NdotL=saturateEps(result.NdotLUnclamped);',
+    sentinel: null,
+  },
+  {
+    pattern: '!result\\.NdotL=dot\\(N,lightData\\.xyz\\)\\*0\\.5\\+0\\.5;',
+    replacement: 'result.NdotL=bladeDiffuseFacing(N,lightData.xyz);',
+    sentinel: 'result.NdotL=bladeDiffuseFacing(N,lightData.xyz);',
+  },
+  {
+    pattern: '!float NdotH=saturateEps\\(dot\\(N,info\\.H\\)\\);',
+    replacement: 'float NdotH=saturateEps(dot(normalize(vBladeSpecW),info.H));',
+    sentinel: 'dot(normalize(vBladeSpecW),info.H)',
+  },
+  {
+    pattern:
+      '!float smithVisibility=smithVisibility_GGXCorrelated\\(info\\.NdotL,info\\.NdotV,alphaG\\);',
+    replacement:
+      'float smithVisibility=smithVisibility_GGXCorrelated(bladeSpecNdotL(info.L),bladeSpecNdotV(),alphaG);',
+    sentinel: 'smithVisibility_GGXCorrelated(bladeSpecNdotL(info.L),bladeSpecNdotV(),alphaG)',
+  },
+  {
+    pattern: '!float roughness=max\\(info\\.roughness,geometricRoughnessFactor\\);',
+    replacement:
+      'float roughness=max(max(info.roughness,geometricRoughnessFactor),bladeGlintSpread);',
+    sentinel: 'max(max(info.roughness,geometricRoughnessFactor),bladeGlintSpread)',
+  },
+  {
+    pattern: '!return specTerm\\*info\\.attenuation\\*info\\.NdotL\\*lightColor;',
+    replacement:
+      'return specTerm*info.attenuation*bladeSpecNdotL(info.L)*lightColor*bladeGlintColor*vBladeGlintWeight*bladeSpecularEnabled;',
+    sentinel: '*bladeGlintColor*vBladeGlintWeight*bladeSpecularEnabled;',
+  },
+];
+
+// The declarations block replaces the struct header rather than being injected
+// at a named point, so it carries the same silent-failure risk.
+const BLADE_DECLARATIONS_ANCHOR = '!struct preLightingInfo';
+const BLADE_DECLARATIONS_SENTINEL = 'float bladeDiffuseFacing(vec3 N, vec3 L) {';
+
+/**
+ * Returns the patch patterns whose effect is absent from a compiled fragment
+ * shader -- i.e. the ones that failed to match Babylon's source. An empty
+ * array means every verifiable patch landed.
+ */
+export function verifyBladeBrdfPatches(fragmentSource: string): string[] {
+  const missing: string[] = [];
+  if (!fragmentSource.includes(BLADE_DECLARATIONS_SENTINEL)) {
+    missing.push(BLADE_DECLARATIONS_ANCHOR);
+  }
+  for (const patch of BLADE_BRDF_PATCHES) {
+    if (patch.sentinel && !fragmentSource.includes(patch.sentinel)) {
+      missing.push(patch.pattern);
+    }
+  }
+  return missing;
+}
+
 const BLADE_VERTEX_DEFINITIONS = `
 uniform float bladeViewFacing;
 uniform float bladeGlintTipBias;
@@ -475,6 +562,28 @@ export class BladeLightingPlugin extends MaterialPluginBase {
     this.diffuseDirectionality = diffuseDirectionality;
     this.viewFacing = viewFacing;
     this.glintSpread = glintSpread;
+    this.watchForSilentPatchFailure(material);
+  }
+
+  // Babylon drops a non-matching regex patch without a word, so the only way to
+  // learn that a version bump reverted foliage lighting is to look at the shader
+  // it actually produced. Report once per material rather than throwing: a
+  // lighting regression should not take the whole viewport down.
+  private watchForSilentPatchFailure(material: PBRMaterial): void {
+    let reported = false;
+    material.onEffectCreatedObservable.add(({ effect }) => {
+      // The source is filled in asynchronously, well after the effect object
+      // exists, so inspecting it here directly would read an empty string.
+      effect.executeWhenCompiled(() => {
+        if (reported) return;
+        const missing = verifyBladeBrdfPatches(effect.fragmentSourceCode);
+        if (missing.length === 0) return;
+        reported = true;
+        console.error(
+          `BladeLightingPlugin: ${missing.length} of ${BLADE_BRDF_PATCHES.length + 1} PBR patches did not match the shader source Babylon produced, so foliage is rendering with stock lighting. A Babylon upgrade likely reformatted these lines:\n  ${missing.join('\n  ')}`,
+        );
+      });
+    });
   }
 
   override isCompatible(shaderLanguage: ShaderLanguage): boolean {
@@ -717,29 +826,19 @@ export class BladeLightingPlugin extends MaterialPluginBase {
     }
     if (shaderType === 'fragment') {
       return {
-        '!struct preLightingInfo': BLADE_FRAGMENT_DECLARATIONS,
+        [BLADE_DECLARATIONS_ANCHOR]: BLADE_FRAGMENT_DECLARATIONS,
         CUSTOM_FRAGMENT_BEFORE_LIGHTS:
           'surfaceAlbedo = mix(surfaceAlbedo, vBladeRootOverrideColor, vBladeRootOverrideWeight);',
-        // Double-sided diffuse: light both faces, with directionality mixing
-        // the response between flat (0.5) and full |N.L| (1.0).
-        '!result\\.NdotLUnclamped=dot\\(N,result\\.L\\);':
-          'result.NdotLUnclamped=bladeDiffuseFacing(N,result.L);',
-        '!result\\.NdotL=saturateEps\\(result\\.NdotLUnclamped\\);':
-          'result.NdotL=saturateEps(result.NdotLUnclamped);',
-        '!result\\.NdotL=dot\\(N,lightData\\.xyz\\)\\*0\\.5\\+0\\.5;':
-          'result.NdotL=bladeDiffuseFacing(N,lightData.xyz);',
-        // Specular: all GGX dot products use the same curved foliage normal.
-        // This avoids highlights popping when N.H came from the authored
-        // normal but Smith visibility and energy used the flattened diffuse
-        // normal. Two-sided foliage uses absolute facing for both sides.
-        '!float NdotH=saturateEps\\(dot\\(N,info\\.H\\)\\);':
-          'float NdotH=saturateEps(dot(normalize(vBladeSpecW),info.H));',
-        '!float smithVisibility=smithVisibility_GGXCorrelated\\(info\\.NdotL,info\\.NdotV,alphaG\\);':
-          'float smithVisibility=smithVisibility_GGXCorrelated(bladeSpecNdotL(info.L),bladeSpecNdotV(),alphaG);',
-        '!float roughness=max\\(info\\.roughness,geometricRoughnessFactor\\);':
-          'float roughness=max(max(info.roughness,geometricRoughnessFactor),bladeGlintSpread);',
-        '!return specTerm\\*info\\.attenuation\\*info\\.NdotL\\*lightColor;':
-          'return specTerm*info.attenuation*bladeSpecNdotL(info.L)*lightColor*bladeGlintColor*vBladeGlintWeight*bladeSpecularEnabled;',
+        // Double-sided diffuse lights both faces, with directionality mixing
+        // the response between flat (0.5) and full |N.L| (1.0). Specular then
+        // routes every GGX dot product through the same curved foliage normal,
+        // so highlights cannot pop from N.H using the authored normal while
+        // Smith visibility and energy use the flattened diffuse one; two-sided
+        // foliage takes absolute facing on both sides. Patterns, replacements
+        // and their verification sentinels all live in BLADE_BRDF_PATCHES.
+        ...Object.fromEntries(
+          BLADE_BRDF_PATCHES.map((patch) => [patch.pattern, patch.replacement]),
+        ),
         CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
 #ifdef SPECULARTERM
 finalSpecularScaled *= bladeSpecularEnabled;
