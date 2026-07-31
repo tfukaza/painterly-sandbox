@@ -5,7 +5,6 @@
     CREATOR_CREDIT,
     GRASS_VIDEO_CREDITS,
     SNAP_ENGINE_CREDIT,
-    TOUR_MUSIC_CREDIT,
   } from '../credits.js';
   import {
     resolveTourScrollState,
@@ -151,17 +150,6 @@
         <a
           class="tour-credit-beat"
           style="--credit-index:3"
-          href={TOUR_MUSIC_CREDIT.videoUrl}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <small>Music</small>
-          <strong>{TOUR_MUSIC_CREDIT.title}</strong>
-          <span>performed by {TOUR_MUSIC_CREDIT.performer}</span>
-        </a>
-        <a
-          class="tour-credit-beat"
-          style="--credit-index:4"
           href={SNAP_ENGINE_CREDIT.url}
           target="_blank"
           rel="noreferrer"

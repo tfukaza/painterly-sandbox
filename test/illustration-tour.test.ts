@@ -39,15 +39,15 @@ test('Illustration Meadow tour is an isolated, cumulative fifteen-chapter story 
     return config;
   };
 
-  assert.equal(tour.chapters.length, 16);
-  assert.equal(new Set(tour.chapters.map((chapter) => chapter.id)).size, 16);
+  assert.equal(tour.chapters.length, 15);
+  assert.equal(new Set(tour.chapters.map((chapter) => chapter.id)).size, 15);
   assert.deepEqual(
     tour.chapters.map((chapter) => chapter.section),
     [
       ...Array(5).fill('terrain'),
       ...Array(2).fill('grass'),
       ...Array(4).fill('shrubs'),
-      ...Array(5).fill('finish'),
+      ...Array(4).fill('finish'),
     ],
   );
   assert.equal(tour.environment.sound.enabled, true);
@@ -58,8 +58,8 @@ test('Illustration Meadow tour is an isolated, cumulative fifteen-chapter story 
     'We first start with a very basic green plate.',
   );
   assert.deepEqual(
-    tour.chapters.slice(-4).map((chapter) => chapter.id),
-    ['ambience', 'music', 'credits-intro', 'credits'],
+    tour.chapters.slice(-3).map((chapter) => chapter.id),
+    ['ambience', 'credits-intro', 'credits'],
   );
   assert.deepEqual(currentGraph(), editorGraphBefore);
   assert.deepEqual(currentEnvironment(), editorEnvironmentBefore);

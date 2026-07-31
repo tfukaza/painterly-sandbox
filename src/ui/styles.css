@@ -114,15 +114,6 @@ button.primary {
   color: #f2f2f2;
   pointer-events: none;
 }
-.tour-background-music {
-  position: absolute;
-  left: -10000px;
-  width: 200px;
-  height: 200px;
-  opacity: 0;
-  border: 0;
-  pointer-events: none;
-}
 .tour-controls {
   position: absolute;
   z-index: 3;

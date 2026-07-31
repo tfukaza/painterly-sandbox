@@ -54,7 +54,6 @@ import {
   type ViewMode,
 } from './view-mode.js';
 import IntroOverlay from './IntroOverlay.svelte';
-import TourMusicPlayer from './TourMusicPlayer.svelte';
 import TourGuide from './tour/TourGuide.svelte';
 import {
   createIllustrationTour,
@@ -157,9 +156,7 @@ let tourDefinition: IllustrationTourDefinition | null = null;
 let tourChapterIndex = 0;
 let tourScrollProgress = 0;
 let tourSoundEnabled = false;
-let tourMusicEnabled = false;
 let tourCameraState = '';
-let tourMusicPlayer: { prime: () => void } | null = null;
 let savedTourCamera: TerrainCameraState | null = null;
 let applyingTourRendererState = false;
 let profileStatus: 'idle' | 'running' | 'complete' | 'failed' = 'idle';
@@ -422,11 +419,7 @@ function applyTourCheckpoint(index: number, force = false): void {
   const ambienceIndex = tourDefinition.chapters.findIndex(
     (candidate) => candidate.id === 'ambience',
   );
-  const musicIndex = tourDefinition.chapters.findIndex(
-    (candidate) => candidate.id === 'music',
-  );
   tourSoundEnabled = ambienceIndex >= 0 && next >= ambienceIndex;
-  tourMusicEnabled = musicIndex >= 0 && next >= musicIndex;
   const tourSound = {
     ...structuredClone(tourDefinition.environment.sound),
     enabled: tourDefinition.environment.sound.enabled && tourSoundEnabled,
@@ -463,7 +456,6 @@ function restoreEditorRendererState(): void {
   applyingTourRendererState = false;
   renderer.apply(compiled, debugView, referenceMode);
   tourSoundEnabled = false;
-  tourMusicEnabled = false;
   soundscape?.apply(soundConfig, soundEnvironment(compiled));
   if (savedTourCamera) renderer.restoreCameraState(savedTourCamera, 0);
   savedTourCamera = null;
@@ -473,7 +465,6 @@ async function startTour(): Promise<string | null> {
   if (tourActive) return null;
   if (tourLoading) return 'The tour is already starting.';
   if (!renderer) return errorMessage || 'The scene is not ready yet.';
-  tourMusicPlayer?.prime();
   tourLoading = true;
   soundscape?.apply(
     { ...structuredClone(soundConfig), enabled: false },
@@ -491,7 +482,6 @@ async function startTour(): Promise<string | null> {
     tourChapterIndex = 0;
     tourScrollProgress = 0;
     tourSoundEnabled = false;
-    tourMusicEnabled = false;
     applyingTourRendererState = true;
     renderer.setSelectedShowcaseObject(null);
     renderer.setWorldEditorState(createDefaultWorldEditorState(), false);
@@ -795,8 +785,7 @@ async function copyEnvironment(): Promise<void> {
 }
 </script>
 
-<main class="painterly-shader" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled} data-tour-music-enabled={tourMusicEnabled}>
-  <TourMusicPlayer bind:this={tourMusicPlayer} active={tourMusicEnabled} />
+<main class="painterly-shader" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled}>
 
   {#if errorMessage}
     <div class="error-banner" role="alert">{errorMessage}</div>

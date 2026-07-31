@@ -275,10 +275,7 @@ export async function createIllustrationTour(): Promise<IllustrationTourDefiniti
       chapter(finalConfig, 'ambience', 'finish', '13 Sound', 'Add chill ambience sound effects',
         'Add chill ambience sound effects.',
         scenicCamera(), finishedPresentation()),
-      chapter(finalConfig, 'music', 'finish', '14 Music', 'Cue vibey music',
-        'Cue vibey music.',
-        scenicCamera(), finishedPresentation()),
-      chapter(finalConfig, 'credits-intro', 'finish', '15 Roll the credits', 'Roll the credits',
+      chapter(finalConfig, 'credits-intro', 'finish', '14 Roll the credits', 'Roll the credits',
         'Roll the credits.',
         scenicCamera(), finishedPresentation()),
       // An unnumbered scroll panel lets the Chapter 15 card leave the viewport

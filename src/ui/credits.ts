@@ -15,14 +15,6 @@ export const GRASS_VIDEO_CREDITS = [
   },
 ] as const;
 
-export const TOUR_MUSIC_CREDIT = {
-  title: 'Spirited Away — Always With Me (Relaxing Piano)',
-  performer: 'Riyandi Kusuma',
-  videoUrl: 'https://www.youtube.com/watch?v=-VIZpkiwZcg',
-  embedUrl:
-    'https://www.youtube-nocookie.com/embed/-VIZpkiwZcg?autoplay=1&mute=1&loop=1&playlist=-VIZpkiwZcg&controls=0&playsinline=1&enablejsapi=1',
-} as const;
-
 export const CREATOR_CREDIT = {
   name: 'Tomoki Fukazawa',
   url: 'https://github.com/tfukaza',

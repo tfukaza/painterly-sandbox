@@ -63,13 +63,6 @@ test('tour advances through authored chapters and returns to the untouched lab',
   await page.getByRole('button', { name: 'Go to Add chill ambience sound effects' }).click();
   await expect(lab).toHaveAttribute('data-tour-chapter', 'ambience');
   await expect(lab).toHaveAttribute('data-tour-sound-enabled', 'true');
-  await expect(lab).toHaveAttribute('data-tour-music-enabled', 'false');
-  await page.getByRole('button', { name: 'Go to Cue vibey music' }).click();
-  await expect(lab).toHaveAttribute('data-tour-chapter', 'music');
-  await expect(lab).toHaveAttribute('data-tour-music-enabled', 'true');
-  await expect(page.locator('.tour-background-music iframe')).toHaveCount(1);
-  await expect(page.locator('.tour-background-music iframe')).toHaveAttribute('src', /enablejsapi=1/);
-  await expect(page.getByRole('button', { name: 'Play music' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Go to Roll the credits' }).click();
   await expect(lab).toHaveAttribute('data-tour-chapter', 'credits-intro');
   await expect(page.locator('.tour-chapter.active .tour-chapter-card')).toBeVisible();
