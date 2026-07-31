@@ -21,5 +21,10 @@
     "useDefineForClassFields": false,
     "types": ["svelte", "vite/client", "node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "test/**/*.ts", "e2e/**/*.ts", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "test/**/*.ts", "e2e/**/*.ts", "build/**/*.ts", "vite.config.ts", "playwright.config.ts"],
+  // SnapEngineJS is a submodule inside the project root, so it lands in the
+  // default scan. Its demo apps carry their own vite configs and deps that we
+  // neither install nor typecheck; files we actually import are still pulled
+  // into the program through the imports themselves.
+  "exclude": ["node_modules", "dist", "SnapEngineJS"]
 }
