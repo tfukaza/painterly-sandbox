@@ -312,12 +312,19 @@ function handleLineChange(request: LineChangeRequest): void {
         {/each}
         <Placement controller={placement}>
           {#snippet preview(snapshot: PlacementSnapshot<PaletteItem>)}
-          {#if snapshot.allowed && snapshot.payload && snapshot.position && snapshot.size}
+          <!--
+            The controller writes size, position, and data-allowed straight onto
+            its own wrapper on every pointer move; the snippet snapshot only
+            re-renders when the payload changes. Sizing or transforming the ghost
+            from that snapshot would pin it to wherever the pointer was when
+            placement began, so the ghost just fills the wrapper and reads
+            allowed-ness off it in CSS.
+          -->
+          {#if snapshot.payload}
             <div
               class:group-placement-ghost={snapshot.payload.kind === 'group'}
               class="node-placement-ghost"
               data-node-placement-preview={snapshot.payload.kind}
-              style={`width:${snapshot.size.width}px;height:${snapshot.size.height}px;transform:translate3d(${snapshot.position.x}px, ${snapshot.position.y}px, 0);`}
               aria-hidden="true"
             >
               <header>{snapshot.payload.label}</header>
@@ -422,6 +429,7 @@ function handleLineChange(request: LineChangeRequest): void {
   }
   .node-placement-ghost {
     position: absolute;
+    inset: 0;
     z-index: 5;
     box-sizing: border-box;
     overflow: hidden;
@@ -434,6 +442,10 @@ function handleLineChange(request: LineChangeRequest): void {
     color: #dce3d2;
     opacity: 0.82;
     pointer-events: none;
+  }
+  /* Off-canvas pointers cannot commit, so the ghost hides instead of trailing. */
+  :global([data-snapline-type='placement-preview'][data-allowed='false']) .node-placement-ghost {
+    display: none;
   }
   .node-placement-ghost header {
     padding: 7px 10px;

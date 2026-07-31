@@ -39,6 +39,87 @@ for (const node of sortableOutputGraph.nodes) {
   }
 }
 
+const GRAPH_STORAGE_KEY = 'painterly-shader:nodes:v2';
+
+/**
+ * Open the app with a graph document already in storage.
+ *
+ * Fresh sessions and "Reset all" load the Illustration Meadow preset, but these
+ * specs are authored against Meadow: 29 nodes, 32 edges, one grass layer and
+ * four named foliage layers. Seeding pins them to that fixture rather than to
+ * whichever preset happens to be the authored default. The init script re-runs
+ * on every navigation but only writes when storage is empty, so edits made
+ * during a test survive a reload, while a reload after "Reset all" (which
+ * clears storage) brings the fixture back.
+ */
+async function gotoWithGraph(page: Page, document: unknown): Promise<void> {
+  await page.addInitScript(
+    ({ key, seed }) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(seed));
+    },
+    { key: GRAPH_STORAGE_KEY, seed: document },
+  );
+  await page.goto('/?dev=true');
+}
+
+const gotoMeadow = (page: Page): Promise<void> => gotoWithGraph(page, meadowPreset.nodeConfig);
+
+/**
+ * Meadow with the nodes a spec drives moved to chosen spots.
+ *
+ * The authored layout spreads 29 nodes over roughly 3200x2700 world px while the
+ * canvas pane is ~640px wide, so most of the graph sits outside it — and nodes
+ * at negative x cannot be reached at all, because the pane scrolls but never
+ * past its own origin. Pointer-driven specs therefore place the handful of
+ * nodes they touch themselves and park the rest far below. Only coordinates
+ * change: the compiled meadow depends on nodes, params, and edges, so instance
+ * counts, edge counts, and header order are the same graph either way.
+ *
+ * The configuration sidebar floats over the right third of the pane, so a node
+ * the spec clicks or drags belongs at x 40 unless the spec calls
+ * collapseSidebar first — then a second column at x 350 also fits. Keep the two
+ * ends of a drag in the same row: Playwright scrolls the pane to reach a row,
+ * but both ends have to be on screen at once.
+ */
+function meadowPlacedAt(placements: Record<string, { x: number; y: number }>): unknown {
+  const graph = structuredClone(meadowPreset.nodeConfig);
+  let parked = 0;
+  for (const node of graph.nodes) {
+    const spot = placements[node.id as string];
+    if (spot) {
+      node.x = spot.x;
+      node.y = spot.y;
+    } else {
+      node.x = 40;
+      node.y = 6_000 + parked++ * 60;
+    }
+  }
+  return graph;
+}
+
+/** Frees the canvas from the configuration sidebar floating over its right third. */
+async function collapseSidebar(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Collapse configuration' }).click();
+  await expect(page.getByRole('button', { name: 'Open configuration' })).toBeVisible();
+}
+
+/**
+ * "Reset all" restores the authored default, which is not the Meadow fixture
+ * these specs run on. It does clear stored graph state, so reloading lets the
+ * seed script reinstall Meadow — same "edits are gone" guarantee, on the graph
+ * the surrounding assertions describe.
+ */
+async function resetAllToSeededGraph(page: Page): Promise<void> {
+  // "Reset all" lives in the sidebar, which a canvas-driving spec may have shut.
+  const opener = page.getByRole('button', { name: 'Open configuration' });
+  if (await opener.isVisible()) await opener.click();
+  await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await page.reload();
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
+    timeout: 20_000,
+  });
+}
+
 async function centerOf(locator: Locator): Promise<{ x: number; y: number }> {
   const box = await locator.boundingBox();
   expect(box).not.toBeNull();
@@ -94,7 +175,7 @@ async function selectAndPlaceNode(
 }
 
 test('node headers use generic kind names while descriptive labels remain available', async ({ page }) => {
-  await page.goto('/?dev=true');
+  await gotoMeadow(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   await expect(page.getByRole('heading', { name: 'Foliage', exact: true })).toHaveCount(4);
@@ -110,7 +191,18 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
-  await page.goto('/?dev=true');
+  // Ground noise and Grass share the top row for the connection drag; the two
+  // nodes clicked later get their own rows for the pane to scroll down to, in
+  // the column the configuration sidebar leaves alone.
+  await gotoWithGraph(
+    page,
+    meadowPlacedAt({
+      'ground-noise': { x: 40, y: 60 },
+      grass: { x: 350, y: 60 },
+      'flower-blue': { x: 40, y: 1_000 },
+      output: { x: 40, y: 1_900 },
+    }),
+  );
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
@@ -153,7 +245,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   await expect(lab).toHaveAttribute('data-flower-instances', '196');
 
   // Disabled state still persists for an authored layer that is not currently connected to Output.
-  await page.getByRole('checkbox', { name: 'Flower Blue enabled' }).uncheck({ force: true });
+  await page.getByRole('checkbox', { name: 'Flower Blue enabled' }).uncheck();
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
 
   // The graph document persists (localStorage) across reloads.
@@ -163,12 +255,14 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
   await expect(page.getByRole('checkbox', { name: 'Flower Blue enabled' })).not.toBeChecked();
 
-  // Reset restores the default graph.
-  await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  // Reset discards the edit and restores the authored graph.
+  await resetAllToSeededGraph(page);
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
   await expect(page.getByRole('checkbox', { name: 'Flower Blue enabled' })).toBeChecked();
 
-  // A new typed connection: ground noise into the grass scale port.
+  // A new typed connection: ground noise into the grass scale port. Grass sits
+  // in the right-hand column, so the sidebar has to move off the canvas first.
+  await collapseSidebar(page);
   const groundNode = nodes.filter({ has: page.getByLabel('Ground noise preview', { exact: true }) }).first();
   const grassScaleNode = nodes.filter({ has: page.getByRole('heading', { name: 'Grass', exact: true }) }).first();
   const patchesOut = groundNode.locator("[data-snapline-name='field-out']");
@@ -217,7 +311,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   // Leave a clean slate for other tests before checking console health.
   // Reset drops the extra scale edge (its stale line is swept) and re-adds
   // the grass layer edge removed above: back to the default 32.
-  await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await resetAllToSeededGraph(page);
   await expect(lines).toHaveCount(32);
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
   await expect
@@ -336,8 +430,8 @@ test('global settings use a collapsible tabbed sidebar on the node canvas', asyn
   const sidebar = page.getByRole('complementary', { name: 'Configuration sidebar' });
   await expect(sidebar).toBeVisible();
   const tabs = sidebar.getByRole('tab');
-  await expect(tabs).toHaveCount(5);
-  await expect(tabs).toHaveText(['Scene', 'Lighting', 'Post', 'Wind', 'Sound']);
+  await expect(tabs).toHaveCount(6);
+  await expect(tabs).toHaveText(['Scene', 'Lighting', 'Post', 'Wind', 'Sound', 'Credits']);
   await expect(sidebar.getByRole('spinbutton', { name: 'Field size' })).toHaveValue('104');
   await expect(sidebar.getByRole('button', { name: 'Photo Op', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Photo Op', exact: true })).toHaveCount(0);
@@ -453,10 +547,12 @@ test('node palette previews placement, commits at the pointer, and cancels clean
 
 test('dropping onto an occupied input replaces its persisted source', async ({ page }) => {
   test.setTimeout(60_000);
-  await page.goto('/?dev=true');
+  // Grass on the left of the pane leaves room on the right for the replacement
+  // node, so both ends of the drop stay on screen without scrolling.
+  await gotoWithGraph(page, meadowPlacedAt({ grass: { x: 40, y: 220 } }));
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
-  await page.getByRole('button', { name: 'Collapse configuration' }).click();
+  await collapseSidebar(page);
   const nodes = page.locator("[data-snapline-type='node']");
   const lines = page.locator("[data-snapline-type='connector-line']");
   const lineCount = await lines.count();
@@ -464,17 +560,9 @@ test('dropping onto an occupied input replaces its persisted source', async ({ p
   expect(canvas).not.toBeNull();
   const grass = nodes.filter({ has: page.getByRole('heading', { name: 'Grass', exact: true }) }).first();
   const grassModelInput = grass.locator("[data-snapline-name='model']");
-  // Bring the Grass model input into view before exercising a real pointer
-  // drop; it starts above the clipped viewport in the authored graph.
-  await page.mouse.move(canvas!.x + 80, canvas!.y + canvas!.height - 50);
-  await page.mouse.wheel(0, -600);
-  await page.mouse.wheel(0, -600);
-  await expect
-    .poll(async () => (await grassModelInput.boundingBox())?.y ?? -1)
-    .toBeGreaterThan(canvas!.y + 160);
   await selectAndPlaceNode(page, 'Add Blade model node', {
-    x: canvas!.x + 200,
-    y: canvas!.y + 200,
+    x: canvas!.x + 430,
+    y: canvas!.y + 300,
   });
   const replacement = nodes.filter({ has: page.getByRole('heading', { name: 'Blade model', exact: true }) }).last();
   await expect(replacement).toBeVisible();
@@ -505,7 +593,7 @@ test('dropping onto an occupied input replaces its persisted source', async ({ p
     )
     .toEqual({ kind: 'blade-model', label: expect.stringMatching(/^Blade model \d+$/) });
 
-  await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await resetAllToSeededGraph(page);
   await expect(lines).toHaveCount(lineCount);
 });
 
@@ -560,7 +648,9 @@ test('field size preserves authored density instead of thinning large meadows', 
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
-  await page.goto('/?dev=true');
+  // Grass sits low enough to leave empty canvas above it for the unplug drop,
+  // and left of the sidebar so its ports take the pointer.
+  await gotoWithGraph(page, meadowPlacedAt({ grass: { x: 40, y: 220 } }));
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
@@ -574,35 +664,41 @@ test('field size preserves authored density instead of thinning large meadows', 
   await dragFromTo(
     page,
     { x: densityBox!.x + densityBox!.width / 2, y: densityBox!.y + densityBox!.height / 2 },
-    { x: densityBox!.x - 120, y: densityBox!.y + 160 },
+    { x: densityBox!.x + 120, y: 60 },
   );
   const bladeDensity = grassNode.getByRole('spinbutton', { name: 'Blade density' });
   await bladeDensity.fill('24');
   await bladeDensity.dispatchEvent('change');
   const fieldSize = page.getByRole('spinbutton', { name: 'Field size' });
   await fieldSize.fill('105');
-  await fieldSize.dispatchEvent('input');
+  // The sidebar's field size commits on change, not on every keystroke.
+  await fieldSize.dispatchEvent('change');
   await expect(lab).toHaveAttribute('data-blade-instances', '264600', { timeout: 30_000 });
-  await expect(lab).toHaveAttribute('data-flower-instances', '285', { timeout: 10_000 });
+  // 196 authored flowers at the default field size of 104, grown by area.
+  await expect(lab).toHaveAttribute('data-flower-instances', '200', { timeout: 10_000 });
 
   // Foliage node densities use the same square-area rule. Turn grass off so
   // the larger foliage assertion does not spend time rendering extra blades.
   await page.getByRole('checkbox', { name: 'Grass enabled' }).uncheck();
   await expect(lab).toHaveAttribute('data-blade-instances', '0', { timeout: 10_000 });
   await fieldSize.fill('208');
-  await fieldSize.dispatchEvent('input');
-  await expect(lab).toHaveAttribute('data-flower-instances', '1120', { timeout: 20_000 });
+  // The sidebar's field size commits on change, not on every keystroke.
+  await fieldSize.dispatchEvent('change');
+  // Twice the field size over the authored 104 is four times the flowers.
+  await expect(lab).toHaveAttribute('data-flower-instances', String(196 * 4), { timeout: 20_000 });
   expect(consoleErrors).toEqual([]);
 });
 
 test('vector map node previews and tunes its generated RGB map', async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto('/?dev=true');
+  await gotoMeadow(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  // The header shows the kind ('Vector map'); the authored label ('Vector Map')
+  // survives on the preview canvas.
   const clumpNode = page
     .locator("[data-snapline-type='node']")
-    .filter({ has: page.getByRole('heading', { name: 'Vector Map', exact: true }) })
+    .filter({ has: page.getByRole('heading', { name: 'Vector map', exact: true }) })
     .first();
   const preview = clumpNode.getByLabel('Vector Map RGB map preview');
   await expect(preview).toBeVisible();
@@ -638,8 +734,9 @@ test('vector map node previews and tunes its generated RGB map', async ({ page }
 
   await clumpNode.getByRole('combobox', { name: 'Noise type' }).selectOption('voronoi');
   await expect(clumpNode.getByRole('spinbutton', { name: 'Boundary irregularity' })).toBeVisible();
-  await expect(clumpNode.getByRole('spinbutton', { name: 'Strength intensity' })).toBeVisible();
-  await expect(clumpNode.getByRole('spinbutton', { name: 'Strength bias' })).toBeVisible();
+  // The strength cluster brackets the offset port with its baseline and jitter.
+  await expect(clumpNode.getByRole('spinbutton', { name: 'Baseline B', exact: true })).toBeVisible();
+  await expect(clumpNode.getByRole('spinbutton', { name: 'Offset strength' })).toBeVisible();
 });
 
 test('grass exposes mapped wind influence with independent per-blade randomness', async ({ page }) => {
@@ -673,9 +770,15 @@ test('node widgets edit parameters without fighting node drag or port types', as
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/?dev=true');
+  // The short Ground colors ramp and the tall Grass layer share the pane: the
+  // ramp's column doubles as parking for the nodes this spec adds later.
+  await gotoWithGraph(
+    page,
+    meadowPlacedAt({ 'ground-ramp': { x: 40, y: 40 }, grass: { x: 350, y: 40 } }),
+  );
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await collapseSidebar(page);
   const nodes = page.locator("[data-snapline-type='node']");
   const grassNode = nodes.filter({ has: page.getByRole('heading', { name: 'Grass', exact: true }) }).first();
   const lines = page.locator("[data-snapline-type='connector-line']");
@@ -711,7 +814,9 @@ test('node widgets edit parameters without fighting node drag or port types', as
   // Port types are enforced: a color output cannot land on a field input.
   // (Target the grass height port — its neighbors are model/material/density
   // ports, so the 30px drop radius cannot snap onto a compatible color port.)
-  const groundNode = nodes.filter({ has: page.getByRole('heading', { name: 'Ground colors' }) }).first();
+  // Headers show the kind, so the authored "Ground colors" ramp is addressed by
+  // its fixture id rather than by its label.
+  const groundNode = nodes.filter({ has: page.locator("[data-node-id='ground-ramp']") }).first();
   const colorOut = groundNode.locator("[data-snapline-name='color-out']");
   const heightIn = grassNode.locator("[data-snapline-name='height']");
   const lineCount = await lines.count();
@@ -771,6 +876,7 @@ test('node widgets edit parameters without fighting node drag or port types', as
 
   // The source-only node export carries the authored noise→math→density
   // topology without duplicating environment or compiled runtime state.
+  await page.getByRole('button', { name: 'Open configuration' }).click();
   await page.getByRole('button', { name: 'Copy Nodes', exact: true }).click();
   const payload = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as {
     formatVersion: number;
@@ -785,15 +891,18 @@ test('node widgets edit parameters without fighting node drag or port types', as
   expect(payload.formatVersion).toBe(1);
   expect(payload).not.toHaveProperty('environmentConfig');
   expect(payload).not.toHaveProperty('compiled');
-  const math = payload.nodeConfig.nodes.find((node) => node.kind === 'math' && node.id !== 'grass-root-adjust');
+  // Meadow authors four math nodes of its own, so the one this spec added is
+  // identified by the density edge it now drives rather than by kind alone.
+  const densityEdge = payload.nodeConfig.edges.find(
+    (edge) => edge.to.node === 'grass' && edge.to.port === 'density',
+  );
+  expect(densityEdge?.from.port).toBe('field-out');
+  const math = payload.nodeConfig.nodes.find((node) => node.id === densityEdge?.from.node);
+  expect(math?.kind).toBe('math');
   expect(math?.params.op).toBe('multiply');
   expect(payload.nodeConfig.edges).toContainEqual(
     expect.objectContaining({ to: { node: math!.id, port: 'a' } }),
   );
-  expect(payload.nodeConfig.edges).toContainEqual({
-    from: { node: math!.id, port: 'field-out' },
-    to: { node: 'grass', port: 'density' },
-  });
   // The connected flower layer survives the new multiplicative color attributes.
   await expect(lab).toHaveAttribute('data-flower-instances', '196');
 
@@ -806,9 +915,15 @@ test('canvas pans and zooms while nodes stay deletable and connectable', async (
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
-  await page.goto('/?dev=true');
+  // Ground noise and Grass sit side by side so the closing connection drag has
+  // both ends on screen; the sidebar shuts so wheel gestures reach the canvas.
+  await gotoWithGraph(
+    page,
+    meadowPlacedAt({ 'ground-noise': { x: 40, y: 60 }, grass: { x: 350, y: 60 } }),
+  );
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await collapseSidebar(page);
   const nodes = page.locator("[data-snapline-type='node']");
   await expect(nodes).toHaveCount(29);
 
