@@ -10,7 +10,7 @@
 }
 html,
 body,
-#painterly-shader {
+#painterly-sandbox {
   width: 100%;
   height: 100%;
   margin: 0;
@@ -50,7 +50,7 @@ button.primary {
   font-weight: 700;
 }
 
-.painterly-shader {
+.painterly-sandbox {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
   height: 100dvh;

@@ -57,7 +57,7 @@ export async function createMeadowTestScene(canvas: HTMLCanvasElement): Promise<
   // The meadow's sun + shadow generator are private on PainterlyShaderScene, but
   // reachable by name — registering our meshes there makes them shadow the
   // grass like any grounded prop.
-  const sun = painterlyScene.scene.getLightByName('painterly-shader-sun') as DirectionalLight | null;
+  const sun = painterlyScene.scene.getLightByName('painterly-sandbox-sun') as DirectionalLight | null;
   const shadowGenerator = (sun?.getShadowGenerator() ?? null) as ShadowGenerator | null;
 
   return {

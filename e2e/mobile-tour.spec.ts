@@ -6,7 +6,7 @@ test('public tour fits and advances at a phone viewport', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/');
 
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 60_000 });
 
   const title = page.getByRole('heading', { name: 'painterly shader' });

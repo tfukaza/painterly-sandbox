@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('tour advances through authored chapters and returns to the untouched lab', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
   await expect(lab).toHaveAttribute('data-showcase-objects-visible', 'false');
   await expect(lab).toHaveAttribute('data-interaction-sphere-visible', 'false');
@@ -66,7 +66,7 @@ test('tour advances through authored chapters and returns to the untouched lab',
   await page.getByRole('button', { name: 'Go to Roll the credits' }).click();
   await expect(lab).toHaveAttribute('data-tour-chapter', 'credits-intro');
   await expect(page.locator('.tour-chapter.active .tour-chapter-card')).toBeVisible();
-  await expect(page.locator('.tour-chapter.active .tour-kicker')).toHaveText('15 Roll the credits');
+  await expect(page.locator('.tour-chapter.active .tour-kicker')).toHaveText('14 Roll the credits');
   await page.locator('.tour-story').evaluate((element) => {
     element.scrollTo({
       top: element.scrollTop + element.clientHeight,

@@ -95,7 +95,7 @@ async function selectAndPlaceNode(
 
 test('node headers use generic kind names while descriptive labels remain available', async ({ page }) => {
   await page.goto('/?dev=true');
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   await expect(page.getByRole('heading', { name: 'Foliage', exact: true })).toHaveCount(4);
   await expect(page.getByRole('heading', { name: 'Noise', exact: true })).toHaveCount(4);
@@ -111,7 +111,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   // The current graph exposes explicit noise, ramps, models, and UV maps.
@@ -181,7 +181,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   const viewport = page.getByRole('region', { name: 'Terrain preview' });
   const viewModeButton = viewport.getByRole('button', { name: 'Cycle view mode' });
   await expect(viewModeButton).toBeVisible();
-  await expect(page.locator('.painterly-shader-header').getByRole('button', { name: 'Cycle view mode' })).toHaveCount(0);
+  await expect(page.locator('.painterly-sandbox-header').getByRole('button', { name: 'Cycle view mode' })).toHaveCount(0);
   await expect(workspace).toHaveAttribute('data-view-mode', 'vertical');
   await viewModeButton.click();
   await expect(workspace).toHaveAttribute('data-view-mode', 'horizontal');
@@ -234,7 +234,7 @@ test('output layers sort on drop while connected lines follow the live drag', as
     localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
   }, sortableOutputGraph);
   await page.reload();
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', {
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
   });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
@@ -314,7 +314,7 @@ test('output layers sort on drop while connected lines follow the live drag', as
 
   await page.waitForTimeout(600);
   await page.reload();
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', {
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
   });
   await expect
@@ -330,7 +330,7 @@ test('output layers sort on drop while connected lines follow the live drag', as
 
 test('global settings use a collapsible tabbed sidebar on the node canvas', async ({ page }) => {
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   const sidebar = page.getByRole('complementary', { name: 'Configuration sidebar' });
@@ -401,7 +401,7 @@ test('global settings use a collapsible tabbed sidebar on the node canvas', asyn
 
 test('node palette previews placement, commits at the pointer, and cancels cleanly', async ({ page }) => {
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const canvas = page.getByRole('region', { name: 'Node graph' });
   const canvasBox = await canvas.boundingBox();
@@ -454,7 +454,7 @@ test('node palette previews placement, commits at the pointer, and cancels clean
 test('dropping onto an occupied input replaces its persisted source', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
   const nodes = page.locator("[data-snapline-type='node']");
@@ -511,9 +511,9 @@ test('dropping onto an occupied input replaces its persisted source', async ({ p
 
 test('camera tools expose presets, motion, and direct capture without a photo mode', async ({ page }) => {
   await page.goto('/?dev=true');
-  await expect(page).toHaveTitle('Painterly Shader');
-  await expect(page.locator('.painterly-shader-header')).toHaveCount(0);
-  const lab = page.locator('.painterly-shader');
+  await expect(page).toHaveTitle('Painterly Sandbox');
+  await expect(page.locator('.painterly-sandbox-header')).toHaveCount(0);
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await expect(lab).toHaveAttribute('data-post-dof', 'false');
   await expect(lab).toHaveAttribute('data-post-bloom', 'false');
@@ -561,7 +561,7 @@ test('field size preserves authored density instead of thinning large meadows', 
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
   const grassNode = nodes.filter({ has: page.getByRole('heading', { name: 'Grass', exact: true }) }).first();
@@ -598,7 +598,7 @@ test('field size preserves authored density instead of thinning large meadows', 
 test('vector map node previews and tunes its generated RGB map', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const clumpNode = page
     .locator("[data-snapline-type='node']")
@@ -648,7 +648,7 @@ test('grass exposes mapped wind influence with independent per-blade randomness'
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const grassNode = page
     .locator("[data-snapline-type='node']")
@@ -674,7 +674,7 @@ test('node widgets edit parameters without fighting node drag or port types', as
   });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
   const grassNode = nodes.filter({ has: page.getByRole('heading', { name: 'Grass', exact: true }) }).first();
@@ -807,7 +807,7 @@ test('canvas pans and zooms while nodes stay deletable and connectable', async (
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
   await expect(nodes).toHaveCount(29);
@@ -872,7 +872,7 @@ test('rubber-band selects multiple nodes and moves them together, persisting', a
     localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
   }, outputOnlyGraph);
   await page.reload();
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
 
@@ -927,12 +927,12 @@ test('rubber-band selects multiple nodes and moves them together, persisting', a
 test('the app maps Shift to toggle/add selection and Delete removes the selection', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.evaluate((document) => {
     localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
   }, outputOnlyGraph);
   await page.reload();
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
 
   const canvas = await page.getByRole('region', { name: 'Node graph' }).boundingBox();
@@ -985,7 +985,7 @@ test('the app maps Shift to toggle/add selection and Delete removes the selectio
 test('dragging controls and body content does not move a node', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   const nodes = page.locator("[data-snapline-type='node']");

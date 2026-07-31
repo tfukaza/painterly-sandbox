@@ -43,7 +43,7 @@ import { compileGraph } from '../src/ui/graph/compile.js';
 import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 import { createDefaultEnvironment } from '../src/ui/environment/presets.js';
 
-describe('independent Painterly Shader experiment', () => {
+describe('independent Painterly Sandbox experiment', () => {
   it('maps flower height and blade tilt fields directly', () => {
     assert.equal(flowerHeadHeight(6, 0), 0);
     assert.equal(flowerHeadHeight(6, 0.5), 3);

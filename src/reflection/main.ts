@@ -103,7 +103,7 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
     params,
   };
 
-  const gui = new GUI({ title: `Painterly Shader · Reflection Test (${sceneMode})` });
+  const gui = new GUI({ title: `Painterly Sandbox · Reflection Test (${sceneMode})` });
 
   if (bareTest && pbrBaseline) {
     // A/B against Babylon's ground truth — bare mode only.

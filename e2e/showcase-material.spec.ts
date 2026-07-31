@@ -77,7 +77,7 @@ test('showcase objects open a shared material editor and persist assignments', a
   await page.goto('/?dev=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
   await expect(lab).toHaveAttribute('data-showcase-objects-visible', 'false');
   await page.getByRole('button', { name: 'Object tools' }).click();
@@ -334,7 +334,7 @@ test('screen-space border width survives camera zoom and device scaling', async 
     await page.goto('/?dev=true');
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    const lab = page.locator('.painterly-shader');
+    const lab = page.locator('.painterly-sandbox');
     await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
     await page.getByRole('button', { name: 'Object tools' }).click();
     await page.getByRole('checkbox', { name: 'Material showcase' }).check();

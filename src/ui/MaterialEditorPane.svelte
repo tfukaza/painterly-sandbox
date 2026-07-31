@@ -139,7 +139,7 @@ async function importJson(): Promise<void> {
 async function saveJsonFile(): Promise<void> {
   saveStatus = 'Saving…';
   try {
-    const response = await fetch('/__painterly-shader/save-showcase-materials', {
+    const response = await fetch('/__painterly-sandbox/save-showcase-materials', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(createShowcaseMaterialDocument(state)),

@@ -4266,10 +4266,10 @@ export class PainterlyShaderScene {
     this.skyboxId = initialConfig.lighting.skybox;
     this.environmentTexture = this.createEnvironmentTexture(this.skyboxId);
     this.scene.environmentTexture = this.environmentTexture;
-    const skybox = MeshBuilder.CreateBox('painterly-shader-skybox', { size: 900 }, this.scene);
+    const skybox = MeshBuilder.CreateBox('painterly-sandbox-skybox', { size: 900 }, this.scene);
     skybox.infiniteDistance = true;
     skybox.isPickable = false;
-    this.skyboxMaterial = new StandardMaterial('painterly-shader-skybox-material', this.scene);
+    this.skyboxMaterial = new StandardMaterial('painterly-sandbox-skybox-material', this.scene);
     this.skyboxMaterial.backFaceCulling = false;
     this.skyboxMaterial.disableLighting = true;
     this.skyboxMaterial.diffuseColor = Color3.Black();
@@ -4281,7 +4281,7 @@ export class PainterlyShaderScene {
     this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
     this.scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
 
-    this.camera = new ArcRotateCamera('painterly-shader-camera', -Math.PI / 2, 0.72, 210, Vector3.Zero(), this.scene);
+    this.camera = new ArcRotateCamera('painterly-sandbox-camera', -Math.PI / 2, 0.72, 210, Vector3.Zero(), this.scene);
     this.camera.maxZ = 1200;
     this.camera.lowerRadiusLimit = 8;
     this.camera.upperRadiusLimit = 520;
@@ -4346,12 +4346,12 @@ export class PainterlyShaderScene {
     // for the duration, so the two never fight.
     cameraInputMap.addEntry({ source: 'pointer', button: 0, interaction: 'rotate' });
 
-    this.ambient = new HemisphericLight('painterly-shader-ambient', new Vector3(0, 1, 0), this.scene);
+    this.ambient = new HemisphericLight('painterly-sandbox-ambient', new Vector3(0, 1, 0), this.scene);
     this.ambient.groundColor = new Color3(0.12, 0.13, 0.1);
     // From-below hemisphere approximating light bounced off the grass: its
     // diffuse tracks the procedural ground palette, its intensity the ground
     // emission slider. Specular is disabled so it only adds soft color.
-    this.sun = new DirectionalLight('painterly-shader-sun', new Vector3(-0.4, -0.8, -0.3), this.scene);
+    this.sun = new DirectionalLight('painterly-sandbox-sun', new Vector3(-0.4, -0.8, -0.3), this.scene);
     this.scene.onBeforeRenderObservable.add(() => {
       this.frameUniforms.update(this.scene, {
         camera: this.camera,
@@ -4469,7 +4469,7 @@ export class PainterlyShaderScene {
       false,
       Texture.BILINEAR_SAMPLINGMODE,
     );
-    this.material = new PBRMaterial('painterly-shader-material', this.scene);
+    this.material = new PBRMaterial('painterly-sandbox-material', this.scene);
     this.material.albedoColor = Color3.White();
     this.material.albedoTexture = this.groundTexture;
     this.material.metallic = 0;
@@ -4482,7 +4482,7 @@ export class PainterlyShaderScene {
       initialConfig,
     );
     this.terrain = MeshBuilder.CreateGround(
-      'painterly-shader-field',
+      'painterly-sandbox-field',
       {
         width: GROUND_WORLD_SIZE,
         height: GROUND_WORLD_SIZE,
@@ -6853,7 +6853,7 @@ export class PainterlyShaderScene {
     );
     const download = document.createElement('a');
     download.href = dataUrl;
-    download.download = 'painterly-shader.png';
+    download.download = 'painterly-sandbox.png';
     download.click();
   }
 

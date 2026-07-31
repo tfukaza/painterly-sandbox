@@ -1,3 +1,9 @@
+// Every caller gets exactly one legacy slot, and all four have already spent
+// theirs on the `terrain-lab:` era. That is why the `painterly-shader:` key
+// prefix survived the rename to Painterly Sandbox: renaming it again would
+// either strand saved graphs, environments, world-editor state and showcase
+// materials, or force this helper to carry a chain of legacy keys — for no
+// user-visible gain. Rename the prefix only alongside that rework.
 export interface StoredValue {
   raw: string;
   sourceKey: string;

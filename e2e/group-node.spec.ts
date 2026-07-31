@@ -44,7 +44,7 @@ nestedGroupGraph.nodes.push(
   },
 );
 
-// The group node (SnapLine feature wired into Painterly Shader): a resizable box that
+// The group node (SnapLine feature wired into Painterly Sandbox): a resizable box that
 // carries any node whose center is inside it. Membership is live geometric
 // containment refreshed on settle (move/resize); the BR resize handle is a
 // virtual collision hitbox with precedence over DOM routing, so it works even
@@ -120,7 +120,7 @@ test('group resizes over a node, carries it, and persists across reload', async 
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await openWithCleanGraph(page);
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   const groups = page.locator("[data-snapline-type='group']");
@@ -237,7 +237,7 @@ test('group resizes over a node, carries it, and persists across reload', async 
 
 test('group title editing commits, cancels, rejects blanks, and persists', async ({ page }) => {
   await openWithCleanGraph(page, groupRenameGraph);
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   await page.getByRole('button', { name: 'Add node', exact: true }).click();
@@ -302,7 +302,7 @@ test('group title editing commits, cancels, rejects blanks, and persists', async
 
 test('an outer group carries and persists a nested group subtree', async ({ page }) => {
   await openWithCleanGraph(page, nestedGroupGraph);
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
 
@@ -354,7 +354,7 @@ test('an outer group carries and persists a nested group subtree', async ({ page
 test('the restored Meadow Group 79 can be moved and resized', async ({ page }) => {
   test.setTimeout(120_000);
   await openWithCleanGraph(page);
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Meadow', exact: true }).click();
 
   const group = await groupByLabel(page, 'Group 79');
@@ -385,7 +385,7 @@ test('the restored Meadow Group 79 can be moved and resized', async ({ page }) =
   }));
   await page.waitForTimeout(600);
   await page.reload();
-  await expect(page.locator('.painterly-shader')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const restored = await groupByLabel(page, 'Group 79');
   expect(await inlineTranslation(restored)).toEqual(resizedWorld);
   await expect.poll(() => restored.evaluate((element) => ({

@@ -131,7 +131,7 @@
           target="_blank"
           rel="noreferrer"
         >
-          <strong>Painterly Shader</strong>
+          <strong>Painterly Sandbox</strong>
           <span>Created by {CREATOR_CREDIT.name}</span>
         </a>
         {#each GRASS_VIDEO_CREDITS as credit, creditIndex (credit.videoUrl)}

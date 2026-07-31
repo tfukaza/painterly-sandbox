@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 
-test('Painterly Shader publishes social sharing metadata', async ({ page }) => {
+test('Painterly Sandbox publishes social sharing metadata', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
     'href',
@@ -9,11 +9,11 @@ test('Painterly Shader publishes social sharing metadata', async ({ page }) => {
   );
   await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
     'content',
-    'Painterly Shader',
+    'Painterly Sandbox',
   );
   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
     'content',
-    'http://127.0.0.1:5173/og/painterly-shader.png',
+    'http://127.0.0.1:5173/og/painterly-sandbox.png',
   );
   await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute(
     'content',
@@ -34,7 +34,7 @@ async function selectAndPlaceNode(
   await page.mouse.click(canvas!.x + offsetX, canvas!.y + offsetY);
 }
 
-test('Painterly Shader experiment renders and exports independent node and environment configurations', async ({ context, page }, testInfo) => {
+test('Painterly Sandbox experiment renders and exports independent node and environment configurations', async ({ context, page }, testInfo) => {
   test.setTimeout(120_000);
   const consoleErrors: string[] = [];
   page.on('console', (message) => {
@@ -42,7 +42,7 @@ test('Painterly Shader experiment renders and exports independent node and envir
   });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await expect.poll(async () => Number(await lab.getAttribute('data-blade-instances'))).toBeGreaterThan(1_000);
 
@@ -82,7 +82,7 @@ test('Painterly Shader experiment renders and exports independent node and envir
   const photoDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Capture PNG', exact: true }).click();
   const downloadedPhoto = await photoDownload;
-  expect(downloadedPhoto.suggestedFilename()).toBe('painterly-shader.png');
+  expect(downloadedPhoto.suggestedFilename()).toBe('painterly-sandbox.png');
   await downloadedPhoto.saveAs(testInfo.outputPath('terrain-capture.png'));
   await page.getByRole('button', { name: 'rts', exact: true }).click();
 
@@ -132,7 +132,7 @@ test('Meadow exposes the segmented blade and current flower controls', async ({ 
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Meadow', exact: true }).click();
   const rootAdjust = page.locator('.graph-node').filter({
@@ -317,7 +317,7 @@ test('Illustration Meadow shades a flat four-vertex ground with a procedural nor
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   // Fresh sessions start in Illustration Meadow. Both preset buttons must
   // replace the graph and rebuild the renderer when switching in either direction.
@@ -353,7 +353,7 @@ test('meadow soundscape controls remain available in the sidebar', async ({ cont
   test.setTimeout(60_000);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page
     .getByRole('complementary', { name: 'Configuration sidebar' })
@@ -407,7 +407,7 @@ test('meadow soundscape controls remain available in the sidebar', async ({ cont
 
 test('intro gates the scene behind loading, then offers only the painterly shader tour', async ({ page }) => {
   await page.goto('/');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-app-mode', 'public');
   await expect(lab).toHaveAttribute('data-entry-phase', 'loading');
   await expect(page.locator('.workspace')).toHaveAttribute('data-view-mode', 'preview');
@@ -435,7 +435,7 @@ test('intro gates the scene behind loading, then offers only the painterly shade
 
 test('dev mode skips the public entry flow and opens the vertical editor', async ({ page }) => {
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-app-mode', 'dev');
   await expect(lab).toHaveAttribute('data-entry-phase', 'editor');
   await expect(page.getByRole('status', { name: 'Loading' })).toHaveCount(0);
@@ -446,7 +446,7 @@ test('dev mode skips the public entry flow and opens the vertical editor', async
 
 test('configuration credits collect visual references and audio attribution', async ({ page }) => {
   await page.goto('/?dev=true');
-  const lab = page.locator('.painterly-shader');
+  const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const sidebar = page.getByRole('complementary', { name: 'Configuration sidebar' });
   await sidebar.getByRole('tab', { name: 'Credits' }).click();

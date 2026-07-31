@@ -67,7 +67,7 @@ afterEach(() => {
     Reflect.deleteProperty(globalThis, 'localStorage');
 });
 
-describe('Painterly Shader storage namespace migration', () => {
+describe('Painterly Sandbox storage namespace migration', () => {
   it('moves every valid Terrain Lab value to the new namespace', () => {
     const storage = installStorage();
     const graph = createDefaultGraph();

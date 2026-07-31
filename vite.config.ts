@@ -14,10 +14,10 @@ const showcaseMaterialFile = path.resolve(
 
 function localMaterialSavePlugin(): Plugin {
   return {
-    name: 'painterly-shader-local-material-save',
+    name: 'painterly-sandbox-local-material-save',
     configureServer(server) {
       server.middlewares.use(
-        '/__painterly-shader/save-showcase-materials',
+        '/__painterly-sandbox/save-showcase-materials',
         async (request, response, next) => {
           if (request.method !== 'POST') {
             next();
