@@ -20,6 +20,7 @@
     defaultIllustrationGroundSettings,
     GROUND_SHADING_MODES,
   } from '../../generator/config.js';
+  import Icon from '../Icon.svelte';
   import BaseNode from './BaseNode.svelte';
   import ParamRow from './ParamRow.svelte';
   import TypedConnector, { type TypedConnectorMirror } from './TypedConnector.svelte';
@@ -224,16 +225,17 @@ const layerSortConfig = {
             <span aria-hidden="true">⠿</span>
           </div>
           <button
-            class="remove-input"
+            class="remove-input icon-button compact danger"
             aria-label={`Remove layer input ${index + 1}`}
+            title={`Remove layer input ${index + 1}`}
             disabled={node.params.inputs.length <= 1}
             onclick={() => removeOutputInput(input.id)}
-          >✕</button>
+          ><Icon name="trash" size="var(--ui-icon-sm)" /></button>
         </div>
       </SortItem>
     {/snippet}
   </SortContainer>
-  <button class="add-input" onclick={() => addOutputInput()}>+ layer</button>
+  <button class="add-input" aria-label="+ layer" title="Add layer input" onclick={() => addOutputInput()}><Icon name="plus" size="var(--ui-icon-sm)" /> <span>Layer</span></button>
 </BaseNode>
 
 <style>
@@ -290,12 +292,7 @@ const layerSortConfig = {
     gap: 3px;
   }
   .remove-input {
-    padding: 1px 5px;
-    color: var(--ui-text-muted);
-    font-size: 10px;
-  }
-  .remove-input:hover:not(:disabled) {
-    color: #ffb4a4;
+    flex: 0 0 auto;
   }
   .remove-input:disabled {
     opacity: 0.35;
@@ -303,7 +300,5 @@ const layerSortConfig = {
   .add-input {
     width: 100%;
     margin-top: 4px;
-    padding: 3px;
-    font-size: 10px;
   }
 </style>

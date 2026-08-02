@@ -60,14 +60,14 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
 
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
+  const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await outliner.getByLabel('Import GLB models').setInputFiles({
+  await assetBrowser.getByLabel('Import GLB models').setInputFiles({
     name: 'Tiny Arch.glb',
     mimeType: 'model/gltf-binary',
     buffer: tinyTriangleGlb(),
   });
-  const modelAsset = outliner.getByRole('listitem').filter({ hasText: 'Tiny Arch' });
+  const modelAsset = assetBrowser.getByRole('listitem').filter({ hasText: 'Tiny Arch' });
   await expect(modelAsset).toBeVisible();
   await expect(page.locator('.placement-banner')).toContainText('Place Tiny Arch');
   await expect(app).toHaveAttribute('data-viewport-tool', 'place');
@@ -101,8 +101,7 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
   await expect(
     outliner.getByRole('treeitem', { name: 'Tiny Arch copy', exact: true }),
   ).toBeVisible();
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await expect(outliner.getByRole('listitem').filter({ hasText: 'Tiny Arch' })).toBeVisible();
+  await expect(assetBrowser.getByRole('listitem').filter({ hasText: 'Tiny Arch' })).toBeVisible();
 });
 
 test('commits valid files from a mixed batch and rejects duplicate payloads', async ({ page }) => {
@@ -110,7 +109,6 @@ test('commits valid files from a mixed batch and rejects duplicate payloads', as
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   const app = page.locator('.painterly-sandbox');
-  await page.getByRole('complementary', { name: 'Outliner' }).getByRole('tab', { name: 'Assets' }).click();
   const importControl = page.getByLabel('Import GLB models');
   await importControl.setInputFiles([
     {
@@ -125,11 +123,12 @@ test('commits valid files from a mixed batch and rejects duplicate payloads', as
     },
   ]);
   await expect(page.getByRole('alert')).toContainText('Choose a .glb file');
+  await page.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(
-    page.getByRole('region', { name: 'Model asset library' }).getByRole('listitem'),
+    page.getByRole('list', { name: 'Project asset files' }).getByRole('listitem'),
   ).toHaveCount(1);
   await expect(
-    page.getByRole('region', { name: 'Model asset library' }).getByText('Tiny Plaza', { exact: true }),
+    page.getByRole('list', { name: 'Project asset files' }).getByText('Tiny Plaza', { exact: true }),
   ).toBeVisible();
 
   await importControl.setInputFiles({
@@ -139,6 +138,6 @@ test('commits valid files from a mixed batch and rejects duplicate payloads', as
   });
   await expect(page.getByRole('alert')).toContainText('already exists in this project');
   await expect(
-    page.getByRole('region', { name: 'Model asset library' }).getByRole('listitem'),
+    page.getByRole('list', { name: 'Project asset files' }).getByRole('listitem'),
   ).toHaveCount(1);
 });

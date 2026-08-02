@@ -18,6 +18,7 @@ import {
   type ViewportToolMode,
   type WorkspaceSelectionId,
 } from './workspace/store.js';
+import Icon from './Icon.svelte';
 
 type TransformProperty = keyof ProjectTransformV1;
 
@@ -98,10 +99,7 @@ function materialUseCount(id: MaterialAssetId): number {
 
 <aside class="editor-panel inspector-pane" aria-label="Inspector">
   <header class="editor-panel-header">
-    <div>
-      <span>Properties</span>
-      <h2>Inspector</h2>
-    </div>
+    <h2>Inspector</h2>
     <output aria-label="Selection summary">{selectionLabel}</output>
   </header>
 
@@ -160,7 +158,7 @@ function materialUseCount(id: MaterialAssetId): number {
             <label>UV <input aria-label={`${layer.name} UV scale`} type="number" min="0.1" step="0.5" value={layer.uvScale} on:change={(event) => onTerrainLayerUpdate(layer.id, { uvScale: Number(event.currentTarget.value) })} /></label>
           </div>
         {/each}
-        <button on:click={onTerrainLayerAdd}>＋ Surface layer</button>
+        <button on:click={onTerrainLayerAdd}><Icon name="plus" /> Surface layer</button>
       </section>
       <section class="inspector-section">
         <h3>Water</h3>
@@ -174,10 +172,10 @@ function materialUseCount(id: MaterialAssetId): number {
             <label>Z <input aria-label={`${water.name} Z`} type="number" value={water.position[1]} on:change={(event) => onWaterUpdate(water.id, { position: [water.position[0], Number(event.currentTarget.value)] })} /></label>
             <label>Width <input aria-label={`${water.name} width`} type="number" min="0.1" value={water.size[0]} on:change={(event) => onWaterUpdate(water.id, { size: [Number(event.currentTarget.value), water.size[1]] })} /></label>
             <label>Depth <input aria-label={`${water.name} depth`} type="number" min="0.1" value={water.size[1]} on:change={(event) => onWaterUpdate(water.id, { size: [water.size[0], Number(event.currentTarget.value)] })} /></label>
-            <button aria-label={`Delete ${water.name}`} on:click={() => onWaterDelete(water.id)}>Delete water</button>
+            <button class="danger" aria-label={`Delete ${water.name}`} on:click={() => onWaterDelete(water.id)}><Icon name="trash" /> Delete water</button>
           </div>
         {/each}
-        <button on:click={onWaterAdd}>＋ Water body</button>
+        <button on:click={onWaterAdd}><Icon name="plus" /> Water body</button>
       </section>
       <section class="inspector-section">
         <h3>LOD</h3>
@@ -187,7 +185,7 @@ function materialUseCount(id: MaterialAssetId): number {
       <section class="inspector-section">
         <h3>Scatter placement</h3>
         <p class="inspector-note">Terrain strokes stay interactive while dense vegetation remains stable. Reproject when the terrain shape is ready.</p>
-        <button on:click={onTerrainScatterReproject}>Reproject scatter to terrain</button>
+        <button on:click={onTerrainScatterReproject}><Icon name="scatter" /> Reproject scatter to terrain</button>
       </section>
     {:else if activeObject}
       <section class="inspector-section">
@@ -293,12 +291,13 @@ function materialUseCount(id: MaterialAssetId): number {
                 <button
                   aria-label={`Edit material slot ${materialSlot.slot + 1}`}
                   on:click={() => onOpenMaterial(activeObject.id, materialSlot.materialId!)}
-                >Edit</button>
+                ><Icon name="material" /> Edit</button>
                 <button
                   aria-label={`Make material slot ${materialSlot.slot + 1} unique`}
                   disabled={materialUseCount(materialSlot.materialId) <= 1}
                   on:click={() => onMakeMaterialUnique(activeObject.id, materialSlot.slot, materialSlot.materialId!)}
-                >Unique</button>
+                  title={materialUseCount(materialSlot.materialId) <= 1 ? 'This material is already unique' : 'Duplicate this shared material for this slot'}
+                ><Icon name="copy" /> Make unique</button>
               {/if}
             </div>
           {/each}

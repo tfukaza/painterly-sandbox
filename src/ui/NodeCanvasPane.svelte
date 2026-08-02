@@ -29,6 +29,7 @@ import NoiseTextureNode from './nodes/NoiseTextureNode.svelte';
 import OutputNode from './nodes/OutputNode.svelte';
 import RandomFieldNode from './nodes/RandomFieldNode.svelte';
 import { connectorMetadata } from './nodes/TypedConnector.svelte';
+import Icon from './Icon.svelte';
 
 type AddableNodeKind = Exclude<NodeKind, 'output'>;
 type PlacementKind = AddableNodeKind;
@@ -257,8 +258,8 @@ function handleLineChange(request: LineChangeRequest): void {
   }}
 >
   <header class="scatter-context-bar">
-    <div><span>Editing scatter</span><strong>{assetName}</strong></div>
-    {#if inScene}<output>Used in scene</output>{:else}<button class="primary" onclick={onUseInScene}>Use in scene</button>{/if}
+    <strong>{assetName}</strong>
+    {#if inScene}<output>Used in scene</output>{:else}<button class="primary" onclick={onUseInScene}><Icon name="scatter" /> Use in scene</button>{/if}
   </header>
   <Engine id="terrain-node-canvas" bind:engine={snapEngine}>
     <!-- Trackpad two-finger scroll pans; ctrl/cmd+scroll (and pinch) zooms. The
@@ -365,8 +366,8 @@ function handleLineChange(request: LineChangeRequest): void {
       aria-expanded={addMenuOpen}
       onclick={() => (addMenuOpen = !addMenuOpen)}
     >
-      <span aria-hidden="true">＋</span> Add node
-      <span class="menu-caret" aria-hidden="true">{addMenuOpen ? '▴' : '▾'}</span>
+      <Icon name="plus" /> Add node
+      <span class="menu-caret"><Icon name={addMenuOpen ? 'chevron-down' : 'chevron-right'} size="var(--ui-icon-sm)" /></span>
     </button>
     {#if addMenuOpen}
       <div class="add-node-popover" role="menu" aria-label="Add node menu">
@@ -451,8 +452,6 @@ function handleLineChange(request: LineChangeRequest): void {
     background: rgb(31 33 36 / 88%);
     font-size: 11px;
     font-weight: 800;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
   }
   .node-placement-body {
     display: grid;
@@ -501,19 +500,15 @@ function handleLineChange(request: LineChangeRequest): void {
     display: flex;
     min-width: 116px;
     align-items: center;
-    gap: 6px;
-    padding: 7px 9px;
+    gap: var(--ui-space-2);
+    padding: 0 var(--ui-space-2);
     border-color: var(--ui-border);
     background: rgb(29 31 34 / 96%);
     box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
-    font-size: 11px;
-  }
-  .add-node-trigger > span:first-child {
-    color: var(--ui-text-secondary);
-    font-size: 15px;
-    line-height: 1;
+    font-size: var(--ui-font-sm);
   }
   .menu-caret {
+    display: block;
     margin-left: auto;
     color: var(--ui-text-muted);
   }
@@ -541,8 +536,6 @@ function handleLineChange(request: LineChangeRequest): void {
     margin: 0 0 5px;
     color: var(--ui-text-muted);
     font-size: 9px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
   }
   .add-node-items {
     display: grid;

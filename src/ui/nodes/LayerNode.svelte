@@ -160,8 +160,6 @@ function paramValue(key: string): number | string | boolean {
     border-top: 1px solid var(--ui-border-subtle);
     font-size: 10px;
     font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--ui-text-muted);
   }
   details {
@@ -172,8 +170,6 @@ function paramValue(key: string): number | string | boolean {
     cursor: pointer;
     font-size: 10px;
     font-weight: 800;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--ui-text-muted);
     padding: 3px 0;
   }

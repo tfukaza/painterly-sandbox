@@ -33,15 +33,16 @@ import ViewportPane from './ViewportPane.svelte';
 import NodeCanvasPane from './NodeCanvasPane.svelte';
 import MaterialGraphPane from './materials/MaterialGraphPane.svelte';
 import OutlinerPane from './OutlinerPane.svelte';
+import AssetBrowserDock from './AssetBrowserDock.svelte';
 import InspectorPane from './InspectorPane.svelte';
 import ActivityRail from './shell/ActivityRail.svelte';
-import ProjectBar from './shell/ProjectBar.svelte';
 import ProjectEntry from './shell/ProjectEntry.svelte';
 import ReplaceProjectDialog from './shell/ReplaceProjectDialog.svelte';
 import StatusBar from './shell/StatusBar.svelte';
 import OutputPane from './workspaces/OutputPane.svelte';
 import AssetContextPane from './workspaces/AssetContextPane.svelte';
 import { authoringSupportLevel } from './platform-support.js';
+import Icon from './Icon.svelte';
 import {
   currentEnvironment,
   onEnvironmentChange,
@@ -276,6 +277,8 @@ let confirmedProjectStatus: 'ready' | 'saved' | 'opened' = 'ready';
 let confirmedProjectMessage = projectFileMessage;
 let supportLevel = authoringSupportLevel(window.innerWidth, window.innerHeight);
 let pendingProjectReplacement: (() => void) | null = null;
+let assetBrowserCollapsed = false;
+let assetBrowserHeight = 232;
 const groundInitialCube =
   initialProjectStatus.source === 'default' ||
   initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
@@ -1324,24 +1327,17 @@ function saveProjectFile(): void {
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
     errorMessage = '';
-    projectFileStatus = 'exported';
-    projectFileMessage = `${(bytes.byteLength / 1024).toFixed(1)} KB download started`;
-    exportedProjectFingerprint = fingerprintProject(current);
+    confirmedProjectFingerprint = fingerprintProject(current);
+    confirmedProjectStatus = 'saved';
+    confirmedProjectMessage = `${(bytes.byteLength / 1024).toFixed(1)} KB exported`;
+    exportedProjectFingerprint = null;
+    projectFileStatus = 'saved';
+    projectFileMessage = confirmedProjectMessage;
   } catch (error) {
     projectFileStatus = 'error';
     projectFileMessage = 'Save failed';
     errorMessage = error instanceof Error ? error.message : String(error);
   }
-}
-
-function confirmProjectDownload(): void {
-  if (projectFileStatus !== 'exported') return;
-  if (!exportedProjectFingerprint) return;
-  confirmedProjectFingerprint = exportedProjectFingerprint;
-  confirmedProjectStatus = 'saved';
-  confirmedProjectMessage = 'Downloaded copy confirmed';
-  projectFileStatus = 'saved';
-  projectFileMessage = confirmedProjectMessage;
 }
 
 function requestProjectReplacement(action: () => void): void {
@@ -1814,7 +1810,10 @@ async function copyEnvironment(): Promise<void> {
 >
 
   {#if errorMessage}
-    <div class="error-banner" role="alert">{errorMessage}</div>
+    <div class="error-banner" role="alert">
+      <span>{errorMessage}</span>
+      <button class="icon-button compact" aria-label="Dismiss error" title="Dismiss" on:click={() => (errorMessage = '')}><Icon name="close" size="var(--ui-icon-sm)" /></button>
+    </div>
   {/if}
 
   {#if introVisible}
@@ -1840,45 +1839,22 @@ async function copyEnvironment(): Promise<void> {
   {/if}
 
   <div class="editor-shell" data-tour={tourActive}>
-    {#if !tourActive}
-      <ProjectBar
-        projectName={$project.name}
-        workspace={$workspaceStore.activeWorkspace}
-        fileStatus={projectFileStatus}
-        fileMessage={projectFileMessage}
-        recoveryReady={$projectStatus.persistence === 'ready'}
-        recoverySavedAt={$projectStatus.recoverySavedAt}
-        canUndo={$projectHistory.canUndo}
-        canRedo={$projectHistory.canRedo}
-        undoLabel={$projectHistory.undoLabel}
-        redoLabel={$projectHistory.redoLabel}
-        onNew={startNewProject}
-        onOpen={openProjectFile}
-        onSave={saveProjectFile}
-        onConfirmDownload={confirmProjectDownload}
-        onUndo={() => void undoProject()}
-        onRedo={() => void redoProject()}
-        onTour={() => void startTour()}
-      />
-    {/if}
-
     <div class="workspace" data-tour={tourActive} data-support={supportLevel} data-workspace={$workspaceStore.activeWorkspace}>
     {#if !tourActive}
       <ActivityRail
         activeWorkspace={$workspaceStore.activeWorkspace}
+        fileStatus={projectFileStatus}
         onWorkspace={chooseWorkspace}
         onBrowserToggle={() => workspaceStore.setBrowserDrawerOpen(!$workspaceStore.browserDrawerOpen)}
         onInspectorToggle={() => workspaceStore.setInspectorDrawerOpen(!$workspaceStore.inspectorDrawerOpen)}
+        onProjectNew={startNewProject}
+        onProjectOpen={openProjectFile}
+        onProjectExport={saveProjectFile}
+        onHelp={() => void startTour()}
       />
       <div class:drawer-open={$workspaceStore.browserDrawerOpen} class="browser-region">
       <OutlinerPane
-        scope={$workspaceStore.browserScope}
-        workspace={$workspaceStore.activeWorkspace}
-        onScope={(scope) => workspaceStore.setBrowserScope(scope)}
         scene={$project.scene}
-        models={$project.models}
-        materials={$project.materials}
-        scatter={$project.scatter}
         selectedIds={$workspaceStore.selectedIds}
         onSelect={selectWorkspaceItem}
         onVisibility={(id, visible) => setSceneObjectVisibility([id], visible)}
@@ -1888,19 +1864,6 @@ async function copyEnvironment(): Promise<void> {
         onUngroup={ungroupSelectedSceneObject}
         onMove={moveSelectedSceneObject}
         onReparent={reparentSelectedSceneObjects}
-        onImportModels={importModels}
-        onAddModel={beginModelPlacement}
-        onQuickAddModel={quickAddModel}
-        onDeleteModel={deleteModelAsset}
-        onCreateMaterial={createNewMaterial}
-        onOpenMaterial={openMaterialAsset}
-        onDuplicateMaterial={duplicateMaterial}
-        onCreateScatter={createNewScatter}
-        onOpenScatter={openScatterAsset}
-        onActivateScatter={setActiveScatterAsset}
-        onDuplicateScatter={duplicateScatter}
-        onRenameScatter={renameScatterAsset}
-        onDeleteScatter={removeScatter}
       />
       </div>
     {/if}
@@ -2012,6 +1975,30 @@ async function copyEnvironment(): Promise<void> {
       {/if}
       </div>
 
+      <AssetBrowserDock
+        scene={$project.scene}
+        models={$project.models}
+        materials={$project.materials}
+        textures={$project.textures}
+        scatter={$project.scatter}
+        collapsed={assetBrowserCollapsed}
+        height={assetBrowserHeight}
+        onCollapsed={(collapsed) => (assetBrowserCollapsed = collapsed)}
+        onHeight={(height) => (assetBrowserHeight = height)}
+        onImportModels={importModels}
+        onAddModel={beginModelPlacement}
+        onQuickAddModel={quickAddModel}
+        onDeleteModel={deleteModelAsset}
+        onCreateMaterial={createNewMaterial}
+        onOpenMaterial={openMaterialAsset}
+        onDuplicateMaterial={duplicateMaterial}
+        onCreateScatter={createNewScatter}
+        onOpenScatter={openScatterAsset}
+        onActivateScatter={setActiveScatterAsset}
+        onDuplicateScatter={duplicateScatter}
+        onDeleteScatter={removeScatter}
+      />
+
       {#if $workspaceStore.activeWorkspace === 'materials' || $workspaceStore.activeWorkspace === 'scatter'}
       <section
         class:collapsed={$workspaceStore.assetEditor.collapsed}
@@ -2019,16 +2006,13 @@ async function copyEnvironment(): Promise<void> {
         aria-label="Asset editor"
       >
         <header class="asset-editor-header">
-          <div>
-            <span>Asset editor</span>
-            <strong>
-              {$workspaceStore.assetEditor.target?.kind === 'material'
-                ? 'Material'
-                : $workspaceStore.assetEditor.target?.kind === 'scatter'
-                  ? 'Scatter graph'
-                  : 'Closed'}
-            </strong>
-          </div>
+          <strong>
+            {$workspaceStore.assetEditor.target?.kind === 'material'
+              ? 'Material editor'
+              : $workspaceStore.assetEditor.target?.kind === 'scatter'
+                ? 'Scatter graph'
+                : 'Asset editor'}
+          </strong>
           <nav aria-label="Asset editor actions">
             <button
               aria-label={$workspaceStore.assetEditor.collapsed ? 'Expand asset editor' : 'Collapse asset editor'}
@@ -2036,7 +2020,7 @@ async function copyEnvironment(): Promise<void> {
               on:click={toggleAssetEditor}
             >{$workspaceStore.assetEditor.collapsed ? 'Expand' : 'Collapse'}</button>
             {#if $workspaceStore.assetEditor.target}
-              <button aria-label="Close asset editor" on:click={() => workspaceStore.closeAssetEditor()}>×</button>
+              <button class="icon-button compact" aria-label="Close asset editor" title="Close asset editor" on:click={() => workspaceStore.closeAssetEditor()}><Icon name="close" size="var(--ui-icon-sm)" /></button>
             {/if}
           </nav>
         </header>

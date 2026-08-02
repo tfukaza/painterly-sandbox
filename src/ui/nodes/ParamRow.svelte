@@ -108,7 +108,6 @@ function changeNumber(event: Event): void {
     color: #8f7fd8;
     font-size: 9px;
     font-style: normal;
-    text-transform: uppercase;
   }
   .driven {
     opacity: 0.55;

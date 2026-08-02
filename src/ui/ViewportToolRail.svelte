@@ -10,6 +10,7 @@ import type {
 } from '../generator/scene.js';
 import type { CameraId } from '../project/ids.js';
 import type { ProjectCamerasV1 } from '../project/types.js';
+import Icon from './Icon.svelte';
 type ToolPanel = 'camera' | 'preview' | 'debug';
 
 export let diagnostics: PainterlyShaderDiagnostics;
@@ -106,7 +107,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
       title="Tour: How we painted a meadow"
       on:click={onStartTour}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5c3.2-.8 5.8-.2 8 1.8v12c-2.2-2-4.8-2.6-8-1.8zM20 5.5c-3.2-.8-5.8-.2-8 1.8v12c2.2-2 4.8-2.6 8-1.8z" /></svg>
+      <Icon name="book" />
     </button>
     <span class="tool-divider" aria-hidden="true"></span>
     <button
@@ -118,7 +119,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
       title="Camera"
       on:click={() => togglePanel('camera')}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5h4l1.5-2h7l1.5 2h4v10H3z" /><circle cx="12" cy="13.5" r="3.5" /></svg>
+      <Icon name="camera" />
     </button>
     <button
       class:active={activePanel === 'preview'}
@@ -129,7 +130,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
       title="Preview"
       on:click={() => togglePanel('preview')}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></svg>
+      <Icon name="eye" />
     </button>
     <button
       class:active={activePanel === 'debug'}
@@ -140,7 +141,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
       title="Debug and performance"
       on:click={() => togglePanel('debug')}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8.5h8v7a4 4 0 0 1-8 0zM10 8.5V6a2 2 0 0 1 4 0v2.5M5 11h3M16 11h3M5 16h3M16 16h3M7 6 5.5 4.5M17 6l1.5-1.5" /></svg>
+      <Icon name="bug" />
     </button>
   </nav>
 
@@ -148,7 +149,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
     <aside id="viewport-camera-panel" class="viewport-tool-panel" aria-label="Camera tools panel">
       <header>
         <div><strong>Camera</strong><small>Composition and motion</small></div>
-        <button aria-label="Close camera tools" on:click={() => (activePanel = null)}>×</button>
+        <button class="icon-button compact" title="Close" aria-label="Close camera tools" on:click={() => (activePanel = null)}><Icon name="close" size="var(--ui-icon-sm)" /></button>
       </header>
       <div class="tool-panel-content">
         <section>
@@ -172,18 +173,18 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
           {#if activeCamera}
             <label class="tool-field">Name <input aria-label="Camera name" value={activeCamera.name} on:change={(event) => onCameraRename(activeCamera.id, event.currentTarget.value)} /></label>
             <div class="camera-preset-grid">
-              <button on:click={onCameraCreate}>New</button>
-              <button on:click={onCameraSave}>Save view</button>
-              <button disabled={Object.keys(cameras.cameras).length <= 1} on:click={onCameraDelete}>Delete</button>
+              <button on:click={onCameraCreate}><Icon name="plus" /> New</button>
+              <button on:click={onCameraSave}><Icon name="camera" /> Save view</button>
+              <button class="danger" disabled={Object.keys(cameras.cameras).length <= 1} on:click={onCameraDelete}><Icon name="trash" /> Delete</button>
             </div>
             <h3>Keyframes</h3>
             <div class="camera-keyframe-add">
               <input aria-label="Keyframe time" type="number" min="0" step="0.25" bind:value={keyframeTime} />
-              <button on:click={() => onKeyframeAdd(keyframeTime)}>Add frame</button>
+              <button on:click={() => onKeyframeAdd(keyframeTime)}><Icon name="plus" /> Add frame</button>
             </div>
             <div class="camera-keyframe-list">
               {#each activeCamera.keyframes as frame (frame.id)}
-                <div><span>{frame.time.toFixed(2)} s</span><button aria-label={`Delete keyframe at ${frame.time} seconds`} on:click={() => onKeyframeDelete(frame.id)}>×</button></div>
+                <div><span>{frame.time.toFixed(2)} s</span><button class="icon-button compact" title="Delete keyframe" aria-label={`Delete keyframe at ${frame.time} seconds`} on:click={() => onKeyframeDelete(frame.id)}><Icon name="trash" size="var(--ui-icon-sm)" /></button></div>
               {/each}
             </div>
           {/if}
@@ -206,8 +207,8 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
             <label>FPS <input aria-label="Video FPS" type="number" min="1" max="120" step="1" value={cameras.render.fps} on:change={(event) => onRenderSettings({ fps: Number(event.currentTarget.value) })} /></label>
           </div>
           <div class="tool-action-stack">
-            <button disabled={soakStatus === 'running'} on:click={onCapture}><span aria-hidden="true">▣</span> {captureLabel}</button>
-            <button disabled={soakStatus === 'running'} on:click={onVideoExport}><span aria-hidden="true">▶</span> {videoLabel}</button>
+            <button disabled={soakStatus === 'running'} on:click={onCapture}><Icon name="camera" /> {captureLabel}</button>
+            <button disabled={soakStatus === 'running'} on:click={onVideoExport}><Icon name="video" /> {videoLabel}</button>
           </div>
         </section>
       </div>
@@ -216,7 +217,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
     <aside id="viewport-preview-panel" class="viewport-tool-panel" aria-label="Preview tools panel">
       <header>
         <div><strong>Preview</strong><small>Layer and shader inspection</small></div>
-        <button aria-label="Close preview tools" on:click={() => (activePanel = null)}>×</button>
+        <button class="icon-button compact" title="Close" aria-label="Close preview tools" on:click={() => (activePanel = null)}><Icon name="close" size="var(--ui-icon-sm)" /></button>
       </header>
       <div class="tool-panel-content">
         <label class="tool-field">Subject
@@ -281,7 +282,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
     <aside id="viewport-debug-panel" class="viewport-tool-panel debug-panel" aria-label="Debug tools panel">
       <header>
         <div><strong>Debug</strong><small>Rendering and performance</small></div>
-        <button aria-label="Close debug tools" on:click={() => (activePanel = null)}>×</button>
+        <button class="icon-button compact" title="Close" aria-label="Close debug tools" on:click={() => (activePanel = null)}><Icon name="close" size="var(--ui-icon-sm)" /></button>
       </header>
       <div class="tool-panel-content">
         <label class="tool-field">Debug view
@@ -346,6 +347,7 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
           </dl>
           <code>{diagnostics.shaderVariant}</code>
           <button class="profile-button" disabled={profileStatus === 'running' || soakStatus === 'running'} on:click={onRunProfiler}>
+            <Icon name="bug" />
             {profileStatus === 'running' ? 'Profiling…' : 'Run profiler'}
           </button>
           {#if profileResult}
@@ -355,13 +357,14 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
             <pre class="profile-results">{JSON.stringify(profileResult, null, 2)}</pre>
           {/if}
           <button class="profile-button" disabled={profileStatus === 'running'} on:click={onToggleSoak}>
+            <Icon name="video" />
             {soakStatus === 'running' ? 'Stop stutter soak' : 'Run stutter soak (10 min)'}
           </button>
           {#if soakResult}
             <p class:target-hit={soakResult.target60} class="profile-target">
               {soakResult.target60 ? '60 Hz soak passed' : 'Refresh misses detected'} · max {soakResult.frameMaxMs.toFixed(2)} ms
             </p>
-            <button class="profile-button" on:click={onCopySoak}>{soakCopyLabel}</button>
+            <button class="profile-button" on:click={onCopySoak}><Icon name="copy" /> {soakCopyLabel}</button>
             <pre class="profile-results soak-results">{JSON.stringify(soakResult, null, 2)}</pre>
           {/if}
         </section>

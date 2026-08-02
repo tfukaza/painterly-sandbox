@@ -2,6 +2,7 @@
 import { paramSchemaFor, portDescriptorsFor, DRIVEN_KEYS_BY_PORT } from '../graph/param-schema.js';
 import { addRampStop, graph, removeRampStop, setNodeParam, setRampStop } from '../graph/store.js';
 import { RAMP_FACTOR_PORT, RAMP_OUTPUT_PORT, type GraphNode } from '../graph/types.js';
+import Icon from '../Icon.svelte';
 import BaseNode from './BaseNode.svelte';
 import ParamRow from './ParamRow.svelte';
 import TypedConnector, { type TypedConnectorMirror } from './TypedConnector.svelte';
@@ -56,13 +57,15 @@ const gradientCss = $derived.by(() => {
         oninput={(event) => setRampStop(node.id, index, { t: stop.t, color: event.currentTarget.value })}
       />
       <button
+        class="icon-button compact danger"
         aria-label={`Remove stop ${index + 1}`}
+        title={`Remove stop ${index + 1}`}
         disabled={node.params.stops.length <= 2}
         onclick={() => removeRampStop(node.id, index)}
-      >✕</button>
+      ><Icon name="trash" size="var(--ui-icon-sm)" /></button>
     </div>
   {/each}
-  <button class="add-stop" onclick={() => addRampStop(node.id)}>+ stop</button>
+  <button class="add-stop" aria-label="+ stop" title="Add color stop" onclick={() => addRampStop(node.id)}><Icon name="plus" size="var(--ui-icon-sm)" /> <span>Stop</span></button>
   <div class="port-row">
     <TypedConnector
       name={RAMP_FACTOR_PORT.name}
@@ -120,14 +123,11 @@ const gradientCss = $derived.by(() => {
     padding: 1px;
   }
   .stop-row button {
-    padding: 1px 5px;
-    font-size: 10px;
+    justify-self: end;
   }
   .add-stop {
     width: 100%;
     margin: 4px 0 6px;
-    padding: 3px;
-    font-size: 10px;
   }
   .port-param {
     padding: 0 0 4px 21px;

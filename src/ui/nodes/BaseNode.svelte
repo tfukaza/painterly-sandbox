@@ -4,6 +4,7 @@ import type { GeometryChangeEvent, NodeMirror } from '@snap-engine/snapline';
 import { onDestroy, onMount, setContext, type Snippet } from 'svelte';
 import { moveNodes, removeNode } from '../graph/store.js';
 import { NODE_KIND_LABELS, type NodeKind } from '../graph/types.js';
+import Icon from '../Icon.svelte';
 import TypedLine from './TypedLine.svelte';
 
 let {
@@ -80,7 +81,12 @@ const nodeCallbacks = {
   >
     <h3>{label ?? NODE_KIND_LABELS[kind as NodeKind] ?? kind}</h3>
     {#if deletable}
-      <button class="delete-node" aria-label={`Delete ${label ?? kind}`} onclick={() => onDelete(nodeId)}>✕</button>
+      <button
+        class="delete-node icon-button compact danger"
+        aria-label={`Delete ${label ?? kind}`}
+        title={`Delete ${label ?? kind}`}
+        onclick={() => onDelete(nodeId)}
+      ><Icon name="trash" size="var(--ui-icon-sm)" /></button>
     {/if}
   </header>
   <div class="graph-node-body">
@@ -121,17 +127,9 @@ const nodeCallbacks = {
     margin: 0;
     font-size: 11px;
     font-weight: 800;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
   }
   .delete-node {
-    padding: 1px 6px;
-    color: var(--ui-text-muted);
-    font-size: 10px;
-    line-height: 1.4;
-  }
-  .delete-node:hover {
-    color: #ffb4a4;
+    flex: 0 0 auto;
   }
   .graph-node-body {
     padding: 8px 10px;

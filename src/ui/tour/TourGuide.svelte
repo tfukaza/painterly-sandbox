@@ -10,6 +10,7 @@
     resolveTourScrollState,
     type TourScrollState,
   } from './tour-scroll.js';
+  import Icon from '../Icon.svelte';
 
   export let definition: IllustrationTourDefinition;
   export let activeIndex = 0;
@@ -89,7 +90,7 @@
 >
   <div class="tour-controls">
     {#if activeChapterId !== 'credits'}
-      <button class="tour-exit" type="button" on:click={onExit}>End Tour <span aria-hidden="true">×</span></button>
+      <button class="tour-exit" type="button" on:click={onExit}>End Tour <Icon name="close" /></button>
     {/if}
   </div>
 

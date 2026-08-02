@@ -11,6 +11,7 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   const app = page.locator('.painterly-sandbox');
   const viewport = page.getByRole('region', { name: 'Terrain preview' });
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
+  const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await expect(outliner).toBeVisible({ timeout: 30_000 });
   await expect(viewport).toBeVisible();
@@ -30,8 +31,7 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(app).toHaveAttribute('data-viewport-tool', 'select');
   await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await outliner
+  await assetBrowser
     .getByRole('button', { name: 'Open material Painterly specular' })
     .click();
   const materialEditor = page.getByRole('region', {
@@ -87,4 +87,26 @@ test('outliner visibility is a project command with undo', async ({ page }) => {
   await expect(app).toHaveAttribute('data-undo-label', 'Show scene object');
   await page.keyboard.press('Meta+z');
   await expect(page.getByRole('button', { name: 'Show Cube' })).toBeVisible();
+});
+
+test('scene object commands live in a custom context menu', async ({ page }) => {
+  await page.goto('/?dev=true&shell=true');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+
+  const outliner = page.getByRole('complementary', { name: 'Outliner' });
+  await expect(outliner.getByRole('heading', { name: 'Scene' })).toHaveClass(/visually-hidden/);
+  await expect(outliner.getByLabel('Scene object actions')).toHaveCount(0);
+
+  await outliner.getByRole('treeitem', { name: 'Cube', exact: true }).click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Cube actions' });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /Duplicate/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /Delete/ })).toBeVisible();
+  await menu.getByRole('menuitem', { name: /Duplicate/ }).click();
+  await expect(outliner.getByRole('treeitem', { name: 'Cube copy', exact: true })).toBeVisible();
+
+  await outliner.getByRole('treeitem', { name: 'Cube copy', exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /Delete/ }).click();
+  await expect(outliner.getByRole('treeitem', { name: 'Cube copy', exact: true })).toHaveCount(0);
 });

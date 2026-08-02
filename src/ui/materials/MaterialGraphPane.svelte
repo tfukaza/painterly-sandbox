@@ -18,6 +18,7 @@ import {
 } from '../../materials/store.js';
 import type { MaterialNodeKind } from '../../materials/graph.js';
 import MaterialNode from './MaterialNode.svelte';
+import Icon from '../Icon.svelte';
 
 let { assetId, onOpenMaterial, onDeleted }: {
   assetId: MaterialAssetId;
@@ -155,9 +156,9 @@ function confirmRemoveAsset(): void {
         <input aria-label="Material name" value={asset.name}
           onchange={(event) => renameMaterialAsset(assetId, event.currentTarget.value)} />
       </label>
-      <button onclick={() => (addMenuOpen = !addMenuOpen)} aria-haspopup="menu" aria-expanded={addMenuOpen}>＋ Add node</button>
-      <button onclick={duplicate}>Duplicate</button>
-      <button disabled={Object.keys($project.materials.assets).length <= 1} onclick={removeAsset}>Delete</button>
+      <button onclick={() => (addMenuOpen = !addMenuOpen)} aria-label="＋ Add node" aria-haspopup="menu" aria-expanded={addMenuOpen}><Icon name="plus" /> Add node</button>
+      <button onclick={duplicate}><Icon name="copy" /> Duplicate</button>
+      <button class="danger" disabled={Object.keys($project.materials.assets).length <= 1} onclick={removeAsset}><Icon name="trash" /> Delete</button>
       <output class="material-usage">{usage.length === 0 ? 'Unused' : `${usage.length} scene ${usage.length === 1 ? 'use' : 'uses'}`}</output>
       <label class="texture-import">{textureStatus}
         <input class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Import material texture" onchange={importTexture} />
@@ -207,18 +208,18 @@ function confirmRemoveAsset(): void {
   .node-layer :global(.node) { pointer-events: auto; }
   .node-layer :global(#select-container) { z-index: 3; background: rgb(185 189 195 / 16%) !important; border: 1px solid rgb(185 189 195 / 70%); }
   .node-layer-background { position: absolute; inset: -4000px; pointer-events: auto; background: radial-gradient(circle at 1px 1px, #292c30 1px, transparent 0) 0 0 / 24px 24px, var(--ui-canvas); }
-  .material-graph-toolbar { position: absolute; z-index: 1100; top: 10px; left: 12px; display: flex; align-items: end; gap: 5px; }
-  .material-graph-toolbar button, .texture-import { min-height: 30px; padding: 6px 9px; border: 1px solid var(--ui-border); border-radius: 5px; color: var(--ui-text-primary); background: rgb(29 31 34 / 96%); font: inherit; font-size: 10px; cursor: pointer; }
-  .material-name { display: grid; gap: 2px; color: var(--ui-text-muted); font-size: 8px; text-transform: uppercase; }
+  .material-graph-toolbar { position: absolute; z-index: 1100; top: var(--ui-space-3); left: var(--ui-space-3); display: flex; align-items: end; gap: var(--ui-space-1); }
+  .material-graph-toolbar button, .texture-import { min-height: var(--ui-control-md); padding: 0 var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); color: var(--ui-text-primary); background: rgb(29 31 34 / 96%); font: inherit; font-size: var(--ui-font-sm); cursor: pointer; }
+  .material-name { display: grid; gap: var(--ui-space-1); color: var(--ui-text-muted); font-size: var(--ui-font-xs); }
   .material-name input { width: 170px; min-height: 30px; }
-  .add-node-popover { position: absolute; top: 45px; left: 178px; display: grid; width: 180px; gap: 3px; padding: 8px; border: 1px solid var(--ui-border); border-radius: 8px; background: rgb(20 21 23 / 98%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
-  .add-node-popover button { min-height: 26px; border-color: transparent; background: transparent; text-align: left; }
-  .texture-library { position: absolute; z-index: 1000; top: 10px; right: 12px; width: 190px; max-height: calc(100% - 20px); padding: 9px; overflow: auto; border: 1px solid var(--ui-border); border-radius: 7px; color: var(--ui-text-primary); background: rgb(24 25 27 / 94%); box-shadow: 0 4px 14px rgb(0 0 0 / 45%); }
-  .texture-library > span { color: var(--ui-text-muted); font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-  .texture-library p { color: var(--ui-text-dim); font-size: 9px; line-height: 1.35; }
-  .texture-library div { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 6px 0; border-top: 1px solid var(--ui-border-subtle); font-size: 9px; }
+  .add-node-popover { position: absolute; top: 45px; left: 178px; display: grid; width: 180px; gap: var(--ui-space-1); padding: var(--ui-space-2); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); background: rgb(20 21 23 / 98%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
+  .add-node-popover button { min-height: var(--ui-control-sm); border-color: transparent; background: transparent; text-align: left; }
+  .texture-library { position: absolute; z-index: 1000; top: var(--ui-space-3); right: var(--ui-space-3); width: 190px; max-height: calc(100% - 24px); padding: var(--ui-space-2); overflow: auto; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); color: var(--ui-text-primary); background: rgb(24 25 27 / 94%); box-shadow: 0 4px 14px rgb(0 0 0 / 45%); }
+  .texture-library > span { color: var(--ui-text-muted); font-size: var(--ui-font-xs); font-weight: 700; }
+  .texture-library p { color: var(--ui-text-dim); font-size: var(--ui-font-xs); line-height: var(--ui-line-body); }
+  .texture-library div { display: grid; grid-template-columns: 1fr auto; gap: var(--ui-space-2); padding: var(--ui-space-2) 0; border-top: 1px solid var(--ui-border-subtle); font-size: var(--ui-font-xs); }
   .texture-library small { color: var(--ui-text-dim); }
-  .material-usage { padding: 6px 7px; color: var(--ui-text-muted); font-size: 9px; }
+  .material-usage { padding: var(--ui-space-2); color: var(--ui-text-muted); font-size: var(--ui-font-xs); }
   .material-delete-dialog { position: absolute; z-index: 1300; top: 50%; left: 50%; width: min(360px, calc(100% - 32px)); padding: 18px; border: 1px solid var(--ui-border-strong); border-radius: 8px; background: var(--ui-panel-raised); box-shadow: 0 24px 70px rgb(0 0 0 / 60%); transform: translate(-50%, -50%); }
   .material-delete-dialog strong { font-size: 13px; }
   .material-delete-dialog p, .material-delete-dialog li { color: var(--ui-text-secondary); font-size: 10px; line-height: 1.45; }

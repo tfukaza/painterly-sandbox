@@ -65,8 +65,7 @@ test('fresh projects expose only terrain and the lightweight cube', async ({ pag
   await expect(outliner.getByRole('treeitem', { name: 'Terrain', exact: true })).toBeVisible();
   await expect(outliner.getByRole('treeitem', { name: 'Cube', exact: true })).toBeVisible();
   await expect(outliner.locator('[data-scene-object-id]')).toHaveCount(1);
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
   await expect(
-    outliner.getByText('Import a GLB to add reusable model assets.'),
+    page.getByRole('complementary', { name: 'Project assets' }).getByText('Import a GLB to add a model.'),
   ).toBeVisible();
 });

@@ -20,6 +20,7 @@ import type { ParamDescriptor } from './graph/param-schema.js';
 import ParamRow from './nodes/ParamRow.svelte';
 import { GRASS_VIDEO_CREDITS, MEADOW_AUDIO_CREDITS } from './credits.js';
 import { MEADOW_SKYBOX_CATALOG, MEADOW_SKYBOX_IDS } from '../generator/skybox.js';
+import Icon from './Icon.svelte';
 
 type TabId = 'scene' | 'lighting' | 'post' | 'wind' | 'sound' | 'credits';
 type GlobalSection = 'wind' | 'interaction' | 'lighting' | 'postProcessing';
@@ -175,17 +176,19 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     title="Configuration"
     onclick={() => (collapsed = !collapsed)}
   >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h10M18 18h2" />
-      <circle cx="13" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="16" cy="18" r="2" />
-    </svg>
+    <Icon name="sliders" />
   </button>
 
   {#if !collapsed}
     <aside class="global-sidebar" aria-label="Configuration sidebar">
       <header>
         <div><strong>Configuration</strong><small>Nodes and environment</small></div>
-        <button aria-label="Collapse configuration" onclick={() => (collapsed = true)}>×</button>
+        <button
+          class="icon-button compact"
+          aria-label="Collapse configuration"
+          title="Collapse configuration"
+          onclick={() => (collapsed = true)}
+        ><Icon name="close" size="var(--ui-icon-sm)" /></button>
       </header>
 
       <div class="sidebar-tabs" role="tablist" aria-label="Configuration groups">
@@ -530,14 +533,6 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     border-color: var(--ui-border);
     background: rgb(29 31 34 / 96%);
   }
-  .sidebar-toggle svg {
-    width: 18px;
-    height: 18px;
-    fill: var(--ui-canvas);
-    stroke: var(--ui-text-secondary);
-    stroke-linecap: round;
-    stroke-width: 1.7;
-  }
   .global-settings:not(.collapsed) .sidebar-toggle {
     display: none;
   }
@@ -569,18 +564,13 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
   }
   .global-sidebar header strong {
     font-size: 11px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .global-sidebar header small {
     color: var(--ui-text-muted);
     font-size: 9px;
   }
   .global-sidebar header button {
-    padding: 1px 7px;
     color: var(--ui-text-secondary);
-    font-size: 18px;
-    line-height: 1.2;
   }
   .sidebar-tabs {
     display: grid;
@@ -632,8 +622,6 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     margin: 0 0 7px;
     color: var(--ui-text-secondary);
     font-size: 9px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
   }
   .section-hint {
     margin: -2px 0 6px;
@@ -762,7 +750,6 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
   .sound-heading small {
     color: var(--ui-text-muted);
     font-size: 9px;
-    text-transform: uppercase;
   }
   .sound-credit {
     margin: 10px 0 0;

@@ -1,19 +1,16 @@
 <script lang="ts">
-import type { MaterialAssetId, ModelAssetId, ScatterAssetId, SceneObjectId } from '../project/ids.js';
+import { tick } from 'svelte';
+import type { SceneObjectId } from '../project/ids.js';
 import {
   type ProjectSceneObjectV1,
   type ProjectSceneV1,
-  type ProjectModelsV1,
-  type ProjectMaterialsV1,
-  type ProjectScatterV1,
 } from '../project/types.js';
 import { childObjectIds } from '../project/scene-operations.js';
 import {
   TERRAIN_SELECTION_ID,
-  type AuthoringWorkspace,
-  type BrowserScope,
   type WorkspaceSelectionId,
 } from './workspace/store.js';
+import Icon from './Icon.svelte';
 
 interface OutlinerRow {
   object: ProjectSceneObjectV1;
@@ -23,12 +20,6 @@ interface OutlinerRow {
 }
 
 export let scene: ProjectSceneV1;
-export let models: ProjectModelsV1;
-export let materials: ProjectMaterialsV1;
-export let scatter: ProjectScatterV1;
-export let scope: BrowserScope = 'scene';
-export let workspace: AuthoringWorkspace = 'build';
-export let onScope: (scope: BrowserScope) => void;
 export let selectedIds: readonly WorkspaceSelectionId[] = [];
 export let onSelect: (id: WorkspaceSelectionId, event: MouseEvent) => void;
 export let onVisibility: (id: SceneObjectId, visible: boolean) => void;
@@ -38,22 +29,10 @@ export let onGroup: () => void;
 export let onUngroup: () => void;
 export let onMove: (direction: -1 | 1) => void;
 export let onReparent: (parentId: SceneObjectId | null) => void;
-export let onImportModels: (files: readonly File[]) => void | Promise<void>;
-export let onAddModel: (assetId: ModelAssetId) => void;
-export let onQuickAddModel: (assetId: ModelAssetId) => void;
-export let onDeleteModel: (assetId: ModelAssetId) => void;
-export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
-export let onOpenMaterial: (assetId: MaterialAssetId) => void;
-export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
-export let onCreateScatter: () => void;
-export let onOpenScatter: (assetId: ScatterAssetId) => void;
-export let onActivateScatter: (assetId: ScatterAssetId) => void;
-export let onDuplicateScatter: (assetId: ScatterAssetId) => void;
-export let onRenameScatter: (assetId: ScatterAssetId, name: string) => void;
-export let onDeleteScatter: (assetId: ScatterAssetId) => void;
 
 let collapsedIds = new Set<SceneObjectId>();
-let assetQuery = '';
+let contextMenu: { objectId: SceneObjectId; x: number; y: number } | null = null;
+let contextMenuElement: HTMLDivElement;
 
 function flattenScene(value: ProjectSceneV1): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
@@ -85,11 +64,9 @@ function objectKind(object: ProjectSceneObjectV1): string {
   return object.source.kind === 'builtin' ? object.source.builtin : 'model';
 }
 
-function importSelectedFile(event: Event): void {
-  const input = event.currentTarget as HTMLInputElement;
-  const files = [...(input.files ?? [])];
-  if (files.length) void onImportModels(files);
-  input.value = '';
+function objectIcon(object: ProjectSceneObjectV1): 'folder-open' | 'box' {
+  if (object.source.kind === 'group') return 'folder-open';
+  return 'box';
 }
 
 $: rows = flattenScene(scene);
@@ -98,148 +75,47 @@ $: activeObject = activeId?.startsWith('object:')
   ? scene.objects[activeId]
   : undefined;
 $: canUngroup = activeObject?.source.kind === 'group';
-$: normalizedAssetQuery = assetQuery.trim().toLocaleLowerCase();
-$: modelAssets = Object.values(models.assets).filter((asset) => asset.name.toLocaleLowerCase().includes(normalizedAssetQuery)).sort((left, right) =>
-  left.name.localeCompare(right.name),
-);
-$: materialAssets = Object.values(materials.assets).filter((asset) => asset.name.toLocaleLowerCase().includes(normalizedAssetQuery)).sort((left, right) =>
-  left.name.localeCompare(right.name),
-);
-$: scatterAssets = Object.values(scatter.assets).filter((asset) => asset.name.toLocaleLowerCase().includes(normalizedAssetQuery)).sort((left, right) => left.name.localeCompare(right.name));
 
-function modelUsageCount(id: ModelAssetId): number {
-  return Object.values(scene.objects).filter(
-    (object) => object.source.kind === 'model' && object.source.assetId === id,
-  ).length;
+async function openContextMenu(event: MouseEvent, objectId: SceneObjectId): Promise<void> {
+  event.preventDefault();
+  event.stopPropagation();
+  if (!selectedIds.includes(objectId)) onSelect(objectId, event);
+  contextMenu = {
+    objectId,
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 208)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 258)),
+  };
+  await tick();
+  contextMenuElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
 }
 
-function materialUsageCount(id: MaterialAssetId): number {
-  return Object.values(scene.objects).reduce(
-    (count, object) => count + object.materialSlots.filter((slot) => slot.materialId === id).length,
-    0,
-  );
+function closeContextMenu(): void {
+  contextMenu = null;
+}
+
+function runContextAction(action: () => void): void {
+  closeContextMenu();
+  action();
+}
+
+function handleWindowPointerDown(event: PointerEvent): void {
+  if (!contextMenu) return;
+  if (event.target instanceof Element && event.target.closest('.editor-context-menu')) return;
+  closeContextMenu();
+}
+
+function handleWindowKeydown(event: KeyboardEvent): void {
+  if (!contextMenu || event.key !== 'Escape') return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeContextMenu();
 }
 </script>
 
-<aside class="editor-panel outliner-pane" aria-label="Outliner" data-browser-scope={scope}>
-  <header class="editor-panel-header">
-    <div>
-      <span>{scope === 'scene' ? 'Build' : 'Project'}</span>
-      <h2>{scope === 'scene' ? 'Scene' : 'Assets'}</h2>
-    </div>
-    <div class="browser-scope-tabs" role="tablist" aria-label="Browser scope">
-      <button class:active={scope === 'scene'} role="tab" aria-selected={scope === 'scene'} on:click={() => onScope('scene')}>Scene</button>
-      <button class:active={scope === 'assets'} role="tab" aria-selected={scope === 'assets'} on:click={() => onScope('assets')}>Assets</button>
-    </div>
-  </header>
+<svelte:window on:pointerdown={handleWindowPointerDown} on:keydown={handleWindowKeydown} on:blur={closeContextMenu} />
 
-  {#if scope === 'assets'}
-    <label class="asset-search"><span class="visually-hidden">Search assets</span><input type="search" placeholder="Search assets" aria-label="Search assets" bind:value={assetQuery} /></label>
-  {/if}
-
-  {#if scope === 'assets' && (workspace === 'build' || workspace === 'scatter')}
-  <section class="model-library scatter-library" aria-label="Scatter asset library">
-    <header>
-      <div><span>Assets</span><h3>Scatter</h3></div>
-      <button aria-label="Create scatter asset" on:click={onCreateScatter}>＋ Scatter</button>
-    </header>
-    <div class="model-asset-list" role="list">
-      {#each scatterAssets as asset (asset.id)}
-        <div class:active={scatter.activeAssetId === asset.id} class="model-asset-row scatter-asset-row" role="listitem" data-scatter-asset-id={asset.id}>
-          <input aria-label="Scatter asset name" value={asset.name} on:change={(event) => onRenameScatter(asset.id, event.currentTarget.value)} />
-          <span>{asset.graph.nodes.length} nodes</span>
-          <nav>
-            <button aria-label={`Open scatter ${asset.name}`} on:click={() => onOpenScatter(asset.id)}>Open</button>
-            <button aria-label={`Use scatter ${asset.name} in scene`} disabled={scatter.activeAssetId === asset.id} on:click={() => onActivateScatter(asset.id)}>{scatter.activeAssetId === asset.id ? 'In scene' : 'Use'}</button>
-            <button aria-label={`Duplicate scatter ${asset.name}`} on:click={() => onDuplicateScatter(asset.id)}>⧉</button>
-            <button aria-label={`Delete scatter ${asset.name}`} disabled={Object.keys(scatter.assets).length <= 1} on:click={() => onDeleteScatter(asset.id)}>−</button>
-          </nav>
-        </div>
-      {/each}
-    </div>
-  </section>
-  {/if}
-
-  {#if scope === 'scene'}
-  <div class="outliner-actions" aria-label="Scene object actions">
-    <button disabled={!activeObject} aria-label="Duplicate selection" title="Duplicate (Ctrl/Cmd+D)" on:click={onDuplicate}>⧉</button>
-    <button disabled={!activeObject} aria-label="Delete selection" title="Delete" on:click={onDelete}>−</button>
-    <button disabled={!activeObject} aria-label="Group selection" title="Group (Ctrl/Cmd+G)" on:click={onGroup}>G</button>
-    <button disabled={!canUngroup} aria-label="Ungroup selection" on:click={onUngroup}>U</button>
-    <button disabled={!activeObject} aria-label="Move object up" on:click={() => onMove(-1)}>↑</button>
-    <button disabled={!activeObject} aria-label="Move object down" on:click={() => onMove(1)}>↓</button>
-  </div>
-  {/if}
-
-  {#if scope === 'assets' && workspace === 'build'}
-  <section class="model-library" aria-label="Model asset library">
-    <header>
-      <div>
-        <span>Assets</span>
-        <h3>Models</h3>
-      </div>
-      <label class="model-import-button">
-        Import GLB
-        <input
-          class="visually-hidden"
-          type="file"
-          multiple
-          accept=".glb,model/gltf-binary"
-          aria-label="Import GLB models"
-          on:change={importSelectedFile}
-        />
-      </label>
-    </header>
-    {#if modelAssets.length === 0}
-      <p class="model-library-empty">Import a GLB to add reusable model assets.</p>
-    {:else}
-      <div class="model-asset-list" role="list">
-        {#each modelAssets as asset (asset.id)}
-          <div class="model-asset-row" role="listitem" data-model-asset-id={asset.id}>
-            <div>
-              <strong>{asset.name}</strong>
-              <span>{(asset.byteLength / 1024).toFixed(1)} KB · {modelUsageCount(asset.id)} placed</span>
-            </div>
-            <nav>
-              <button aria-label={`Quick add model ${asset.name}`} on:click={() => onQuickAddModel(asset.id)}>Add</button>
-              <button aria-label={`Place model ${asset.name}`} on:click={() => onAddModel(asset.id)}>Place</button>
-              <button aria-label={`Delete model ${asset.name}`} disabled={modelUsageCount(asset.id) > 0} title={modelUsageCount(asset.id) > 0 ? 'Delete placed objects first' : `Delete ${asset.name}`} on:click={() => onDeleteModel(asset.id)}>−</button>
-            </nav>
-          </div>
-        {/each}
-      </div>
-    {/if}
-  </section>
-  {/if}
-
-  {#if scope === 'assets' && (workspace === 'build' || workspace === 'materials')}
-  <section class="model-library material-library" aria-label="Material asset library">
-    <header>
-      <div><span>Assets</span><h3>Materials</h3></div>
-      <div class="material-create-actions">
-        <button aria-label="Create PBR material" on:click={() => onCreateMaterial('pbr')}>＋ PBR</button>
-        <button aria-label="Create painterly material" on:click={() => onCreateMaterial('painterly-reflection')}>＋ Paint</button>
-      </div>
-    </header>
-    <div class="model-asset-list" role="list">
-      {#each materialAssets as asset (asset.id)}
-        <div class="model-asset-row" role="listitem" data-material-asset-id={asset.id}>
-          <div><strong>{asset.name}</strong><span>{asset.graph.nodes.length} nodes · {materialUsageCount(asset.id)} slots</span></div>
-          <nav>
-            <button aria-label={`Open material ${asset.name}`} on:click={() => onOpenMaterial(asset.id)}>Open</button>
-            <button aria-label={`Duplicate material ${asset.name}`} on:click={() => onDuplicateMaterial(asset.id)}>⧉</button>
-          </nav>
-        </div>
-      {/each}
-    </div>
-  </section>
-  {/if}
-
-  {#if scope === 'assets' && workspace === 'output'}
-    <div class="model-library-empty"><strong>Output uses named cameras.</strong><p>Camera and render controls are in the Output inspector.</p></div>
-  {/if}
-
-  {#if scope === 'scene'}
+<aside class="editor-panel outliner-pane" aria-label="Outliner">
+  <h2 class="visually-hidden">Scene</h2>
   <div
     class="outliner-tree"
     role="tree"
@@ -260,7 +136,7 @@ function materialUsageCount(id: MaterialAssetId): number {
       aria-selected={selectedIds.includes(TERRAIN_SELECTION_ID)}
       on:click={(event) => onSelect(TERRAIN_SELECTION_ID, event)}
     >
-      <span class="outliner-disclosure" aria-hidden="true">◇</span>
+      <span class="outliner-disclosure" aria-hidden="true"><Icon name="terrain" /></span>
       <span class="outliner-name">Terrain</span>
       <span class="outliner-kind">heightfield</span>
     </button>
@@ -293,6 +169,7 @@ function materialUsageCount(id: MaterialAssetId): number {
           onReparent(row.object.id);
         }}
         on:click={(event) => onSelect(row.object.id, event)}
+        on:contextmenu={(event) => void openContextMenu(event, row.object.id)}
         on:keydown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
@@ -305,7 +182,7 @@ function materialUsageCount(id: MaterialAssetId): number {
           disabled={!row.hasChildren}
           aria-label={`${row.expanded ? 'Collapse' : 'Expand'} ${row.object.name}`}
           on:click|stopPropagation={() => toggleExpanded(row.object.id)}
-        >{row.hasChildren ? (row.expanded ? '▾' : '▸') : '◇'}</button>
+        >{#if row.hasChildren}<Icon name={row.expanded ? 'chevron-down' : 'chevron-right'} />{:else}<Icon name={objectIcon(row.object)} />{/if}</button>
         <span class="outliner-name">{row.object.name}</span>
         <span class="outliner-kind">{objectKind(row.object)}</span>
         <button
@@ -315,9 +192,27 @@ function materialUsageCount(id: MaterialAssetId): number {
           aria-pressed={row.object.visible}
           title={`${row.object.visible ? 'Hide' : 'Show'} ${row.object.name}`}
           on:click|stopPropagation={() => onVisibility(row.object.id, !row.object.visible)}
-        >{row.object.visible ? '●' : '○'}</button>
+        ><Icon name={row.object.visible ? 'eye' : 'eye-off'} /></button>
       </div>
     {/each}
   </div>
-  {/if}
 </aside>
+
+{#if contextMenu}
+  <div
+    bind:this={contextMenuElement}
+    class="editor-context-menu scene-context-menu"
+    role="menu"
+    aria-label={`${scene.objects[contextMenu.objectId]?.name ?? 'Scene object'} actions`}
+    style={`left: ${contextMenu.x}px; top: ${contextMenu.y}px`}
+  >
+    <button role="menuitem" on:click={() => runContextAction(onDuplicate)}><Icon name="copy" /><span>Duplicate</span><kbd>⌘D</kbd></button>
+    <button role="menuitem" on:click={() => runContextAction(onGroup)}><Icon name="group" /><span>Group selection</span><kbd>⌘G</kbd></button>
+    <button role="menuitem" disabled={!canUngroup} on:click={() => runContextAction(onUngroup)}><Icon name="ungroup" /><span>Ungroup</span></button>
+    <div class="editor-context-menu-separator" role="separator"></div>
+    <button role="menuitem" on:click={() => runContextAction(() => onMove(-1))}><Icon name="arrow-up" /><span>Move up</span></button>
+    <button role="menuitem" on:click={() => runContextAction(() => onMove(1))}><Icon name="arrow-down" /><span>Move down</span></button>
+    <div class="editor-context-menu-separator" role="separator"></div>
+    <button class="danger" role="menuitem" on:click={() => runContextAction(onDelete)}><Icon name="trash" /><span>Delete</span><kbd>⌫</kbd></button>
+  </div>
+{/if}

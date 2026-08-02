@@ -65,30 +65,29 @@ test('saves and reopens a portable project with copied model assets', async ({
 
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
+  const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await outliner.getByRole('treeitem', { name: 'Cube', exact: true }).click();
   const objectName = inspector.getByLabel('Object name');
   await objectName.fill('Portable cube');
   await objectName.press('Tab');
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await outliner.getByLabel('Import GLB models').setInputFiles({
+  await assetBrowser.getByLabel('Import GLB models').setInputFiles({
     name: 'Bundle prop.glb',
     mimeType: 'model/gltf-binary',
     buffer: tinyTriangleGlb(),
   });
-  await expect(outliner.getByRole('listitem').filter({ hasText: 'Bundle prop' })).toBeVisible();
+  await expect(assetBrowser.getByRole('listitem').filter({ hasText: 'Bundle prop' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(app).toHaveAttribute('data-project-file-status', 'modified');
 
   const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export copy' }).click();
+  await page.getByRole('button', { name: 'Project menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export project' }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe('Illustration Meadow.painterly');
   const bundlePath = testInfo.outputPath('Illustration Meadow.painterly');
   await download.saveAs(bundlePath);
   expect((await readFile(bundlePath)).subarray(0, 7).toString('ascii')).toBe('PTLYPRJ');
-  await expect(app).toHaveAttribute('data-project-file-status', 'exported');
-  await page.getByRole('button', { name: 'Confirm download' }).click();
   await expect(app).toHaveAttribute('data-project-file-status', 'saved');
 
   await page.addInitScript(() => {
@@ -98,20 +97,19 @@ test('saves and reopens a portable project with copied model assets', async ({
   });
   await page.reload();
   await expect(outliner.getByRole('treeitem', { name: 'Cube', exact: true })).toBeVisible();
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
+  await assetBrowser.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(
-    outliner.getByRole('region', { name: 'Model asset library' }).getByRole('listitem'),
+    assetBrowser.getByRole('list', { name: 'Project asset files' }).getByRole('listitem'),
   ).toHaveCount(0);
   await expect(app).toHaveAttribute('data-undo-depth', '0');
 
+  await page.getByRole('button', { name: 'Project menu' }).click();
   await page.getByLabel('Open Painterly project').setInputFiles(bundlePath);
   await expect(app).toHaveAttribute('data-project-file-status', 'opened');
-  await outliner.getByRole('tab', { name: 'Scene' }).click();
   await expect(
     outliner.getByRole('treeitem', { name: 'Portable cube', exact: true }),
   ).toBeVisible();
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await expect(outliner.getByRole('listitem').filter({ hasText: 'Bundle prop' })).toBeVisible();
+  await expect(assetBrowser.getByRole('listitem').filter({ hasText: 'Bundle prop' })).toBeVisible();
   await expect(app).toHaveAttribute('data-undo-depth', '0');
   await expect(page.getByRole('alert')).toHaveCount(0);
 
@@ -120,8 +118,7 @@ test('saves and reopens a portable project with copied model assets', async ({
   await expect(
     outliner.getByRole('treeitem', { name: 'Portable cube', exact: true }),
   ).toBeVisible();
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await expect(outliner.getByRole('listitem').filter({ hasText: 'Bundle prop' })).toBeVisible();
+  await expect(assetBrowser.getByRole('listitem').filter({ hasText: 'Bundle prop' })).toBeVisible();
 });
 
 test('rejects a damaged project file without replacing the open project', async ({ page }) => {
@@ -130,6 +127,7 @@ test('rejects a damaged project file without replacing the open project', async 
   await page.reload();
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
+  await page.getByRole('button', { name: 'Project menu' }).click();
   await page.getByLabel('Open Painterly project').setInputFiles({
     name: 'damaged.painterly',
     mimeType: 'application/vnd.painterly-sandbox.project',

@@ -23,12 +23,12 @@ test('a source-only model renders only after import and accepts an authored mate
     outliner.getByRole('treeitem', { name: 'blue-stripe-silver', exact: true }),
   ).toHaveCount(0);
 
-  await outliner.getByRole('tab', { name: 'Assets' }).click();
-  await outliner.getByLabel('Import GLB models').setInputFiles(
+  const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
+  await assetBrowser.getByLabel('Import GLB models').setInputFiles(
     path.resolve('source-assets/import-library/models/blue-stripe-silver.glb'),
   );
   await expect(
-    outliner.getByRole('listitem').filter({ hasText: 'blue-stripe-silver' }),
+    assetBrowser.getByRole('listitem').filter({ hasText: 'blue-stripe-silver' }),
   ).toBeVisible();
   await expect(page.locator('.placement-banner')).toContainText('Place blue-stripe-silver');
 
@@ -37,7 +37,6 @@ test('a source-only model renders only after import and accepts an authored mate
   if (!bounds) throw new Error('Viewport canvas has no bounds.');
   await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
 
-  await outliner.getByRole('tab', { name: 'Scene' }).click();
   const instance = outliner.getByRole('treeitem', {
     name: 'blue-stripe-silver',
     exact: true,

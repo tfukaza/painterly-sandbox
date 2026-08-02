@@ -4,6 +4,7 @@ import type { GeometryChangeEvent, GroupMembershipEvent } from '@snap-engine/sna
 import { tick } from 'svelte';
 import type { GraphNode } from '../graph/types.js';
 import { moveNodes, removeNode, setGroupBounds, setGroupLabel } from '../graph/store.js';
+import Icon from '../Icon.svelte';
 
 let { node }: { node: GraphNode & { kind: 'group' } } = $props();
 let editingTitle = $state(false);
@@ -112,7 +113,12 @@ const nodeCallbacks = {
   id={node.id}
   onGeometryChanged={persistGeometry}
 >
-  <button class="delete-group" aria-label={`Delete ${node.label}`} onclick={() => removeNode(node.id)}>✕</button>
+  <button
+    class="delete-group icon-button compact danger"
+    aria-label={`Delete ${node.label}`}
+    title={`Delete ${node.label}`}
+    onclick={() => removeNode(node.id)}
+  ><Icon name="trash" size="var(--ui-icon-sm)" /></button>
 </Group>
 
 <style>
@@ -137,8 +143,6 @@ const nodeCallbacks = {
     border-radius: 9px 9px 0 0;
     font-size: 11px;
     font-weight: 800;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
   }
   :global(.graph-group .snapline-group-resize) {
     background: transparent;
@@ -172,17 +176,7 @@ const nodeCallbacks = {
     position: absolute;
     top: 5px;
     right: 8px;
-    padding: 0 6px;
-    color: var(--ui-text-muted);
-    font-size: 11px;
-    line-height: 1.4;
-    background: none;
-    border: none;
-    cursor: pointer;
-    /* Re-enabled over the pointer-events:none body so the ✕ stays clickable. */
+    /* Re-enabled over the pointer-events:none body so the action stays clickable. */
     pointer-events: auto;
-  }
-  .delete-group:hover {
-    color: #ffb4a4;
   }
 </style>
