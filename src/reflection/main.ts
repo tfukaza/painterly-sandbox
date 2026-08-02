@@ -63,11 +63,16 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
     proxyRig.update(getDeltaSeconds());
   });
 
-  // The bare scene boots with the stock PBR + probe material on the sphere;
-  // keep it as a ground-truth baseline. Default is the painterly shader.
-  const pbrBaseline = bareTest ? bareTest.sphere.material : null;
-  const spherePainterly = createPainterlyReflectionMaterial(scene, sphereProbe.cubeTexture);
-  const cubePainterly = createPainterlyReflectionMaterial(scene, cubeProbe.cubeTexture);
+  const spherePainterly = createPainterlyReflectionMaterial(
+    scene,
+    sphereProbe.cubeTexture,
+    { surface: 'ibr-glossy' },
+  );
+  const cubePainterly = createPainterlyReflectionMaterial(
+    scene,
+    cubeProbe.cubeTexture,
+    { surface: 'ibr-glossy' },
+  );
   const params = { ...DEFAULT_PAINTERLY_PARAMS };
   const sync = () => {
     applyPainterlyParams(spherePainterly, params);
@@ -104,15 +109,6 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
   };
 
   const gui = new GUI({ title: `Painterly Sandbox · Reflection Test (${sceneMode})` });
-
-  if (bareTest && pbrBaseline) {
-    // A/B against Babylon's ground truth — bare mode only.
-    const lab = bareTest;
-    const materialSwitch = { material: 'painterly' as 'painterly' | 'pbr-baseline' };
-    gui.add(materialSwitch, 'material', ['painterly', 'pbr-baseline']).onChange((value: string) => {
-      lab.setSphereMaterial(value === 'painterly' ? spherePainterly : pbrBaseline);
-    });
-  }
 
   const paintFolder = gui.addFolder('Paint');
   paintFolder.addColor(params, 'baseColor').onChange(sync);

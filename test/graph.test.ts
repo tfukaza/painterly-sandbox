@@ -50,14 +50,14 @@ describe('latest-only meadow node graph', () => {
   const environment = createDefaultEnvironment();
   const compile = (doc: MeadowGraphDoc) => compileGraph(doc, environment);
 
-  it('uses Illustration Meadow as the canonical v39 default and exposes both presets', async () => {
+  it('uses Illustration Meadow as the canonical v40 default and exposes both presets', async () => {
     const defaults = createDefaultGraph();
     const illustration = await loadPresetGraph('illustration-meadow');
     const meadow = await loadPresetGraph('meadow');
     assert.ok(illustration);
     assert.ok(meadow);
     assert.equal(defaults.version, GRAPH_DOC_VERSION);
-    assert.equal(defaults.version, 39);
+    assert.equal(defaults.version, 40);
     assert.deepEqual(illustration, defaults);
     assert.notEqual(illustration, defaults);
     assert.deepEqual(meadow, createMeadowGraph());
@@ -93,7 +93,6 @@ describe('latest-only meadow node graph', () => {
     // Tuning values (heights, offsets, colors) churn with live authoring, so
     // assert structure rather than pinning the artist's latest numbers.
     assert.ok(output.params.normalStrength > 0);
-    assert.equal(output.params.groundShading, 'illustration');
     // The ground normal is wired to SOME field program (the artist rewires its
     // source freely — noise, math chains, ...).
     assert.ok(
@@ -103,7 +102,6 @@ describe('latest-only meadow node graph', () => {
     );
     const { compiled, issues } = compile(illustration);
     assert.deepEqual(issues, []);
-    assert.equal(compiled.groundShading, 'illustration');
     assert.deepEqual(
       Object.keys(compiled.illustration).sort(),
       [
@@ -162,13 +160,8 @@ describe('latest-only meadow node graph', () => {
     assert.ok(shrub.gradientStops && shrub.gradientStops.length >= 2);
     assert.ok(Number.isFinite(shrub.clump.bandCount) && shrub.clump.bandCount >= 2);
     assert.equal(compiled.stages.shrubCover, true);
-    // Every layer resolves a valid per-layer shading mode (the artist flips
-    // these live; don't pin a specific choice).
-    assert.ok(
-      bladeLayers.every((layer) =>
-        ['inherit', 'pbr', 'illustration'].includes(layer.material.shadingMode),
-      ),
-    );
+    // Grass is terrain-owned and always compiles to the dedicated IBR path.
+    assert.ok(bladeLayers.every((layer) => layer.material.kind === 'standard'));
   });
 
   it('ships environment presets plus selectable morning, evening, deep-blue, and night skyboxes', async () => {
@@ -305,11 +298,11 @@ describe('latest-only meadow node graph', () => {
     assert.deepEqual(grass.fields.windInfluence, { kind: 'constant', value: 1 });
   });
 
-  it('backfills defaults for blade-material params missing from older documents', () => {
+  it('uses defaults for absent optional blade-material controls', () => {
     const doc = createMeadowGraph();
     const materialNode = doc.nodes.find((node) => node.kind === 'blade-material');
     assert.ok(materialNode && materialNode.kind === 'blade-material');
-    // Simulate a stored doc authored before the highlight trio existed.
+    // Optional controls can be absent while a node is being authored.
     delete (materialNode.params as Partial<typeof materialNode.params>).highlightBlend;
     delete (materialNode.params as Partial<typeof materialNode.params>).highlightFadeStart;
     delete (materialNode.params as Partial<typeof materialNode.params>).highlightFadeEnd;
@@ -318,7 +311,6 @@ describe('latest-only meadow node graph', () => {
     assert.equal(grass.material.highlightBlend, 0);
     assert.equal(grass.material.highlightFadeStart, 0.35);
     assert.equal(grass.material.highlightFadeEnd, 0.7);
-    assert.equal(grass.material.shadingMode, 'inherit');
   });
 
   it('requires the complete latest-only Shape → Clump → Shrub chain', () => {

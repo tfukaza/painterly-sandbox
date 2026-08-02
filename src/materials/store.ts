@@ -8,9 +8,10 @@ import {
   type MaterialGraphNode,
   type MaterialNodeKind,
 } from './graph.js';
-import { createDefaultShowcaseMaterialState } from '../generator/showcase-material.js';
 import type { ProjectMaterialsV1 } from '../project/types.js';
 import { materialReferences } from '../project/references.js';
+import { createIbrMaterialDefinition, IBR_SURFACE_DESCRIPTORS } from './ibr/presets.js';
+import type { IbrSurfaceKind } from './ibr/types.js';
 
 function mutateMaterial(
   assetId: MaterialAssetId,
@@ -113,13 +114,10 @@ export function applyMaterialLineChange(assetId: MaterialAssetId, request: LineC
   });
 }
 
-export function createMaterialAsset(kind: 'painterly-reflection' | 'pbr' = 'pbr'): MaterialAssetId {
-  const defaults = createDefaultShowcaseMaterialState();
-  const definition = kind === 'pbr'
-    ? structuredClone(defaults.materials['matte-pbr'])
-    : structuredClone(defaults.materials['painterly-specular']);
+export function createMaterialAsset(kind: IbrSurfaceKind = 'ibr-diffuse'): MaterialAssetId {
+  const definition = createIbrMaterialDefinition(kind);
   const existing = currentProject().materials.assets;
-  const base = kind === 'pbr' ? 'New PBR material' : 'New painterly material';
+  const base = `New ${IBR_SURFACE_DESCRIPTORS[kind].label} material`;
   let name = base;
   let suffix = 2;
   const names = new Set(Object.values(existing).map((asset) => asset.name.toLocaleLowerCase()));

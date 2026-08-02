@@ -10,7 +10,6 @@ import {
   MEADOW_NORMALIZATION_TARGET_DB,
   meadowSoundLevel,
   meadowNormalizationGain,
-  migrateMeadowSoundConfig,
   randomizedEventDelaySeconds,
   windSoundMix,
 } from '../src/generator/meadow-soundscape.js';
@@ -107,20 +106,6 @@ describe('meadow soundscape', () => {
     assert.equal(crow.mode, 'loop');
     assert.equal(crow.credit?.authorLabel, 'Spin Opel');
     assert.equal(crow.credit?.sourceLabel, 'Pixabay');
-  });
-
-  it('migrates legacy clock-based settings into an equivalent static mix', () => {
-    const migrated = migrateMeadowSoundConfig({
-      version: 1, enabled: true, timeOfDayHours: 12, masterVolume: 0.65,
-      ambienceVolume: 0.42, windVolume: 0.7, insectsVolume: 0.12,
-      wildlifeVolume: 0.24, rareEventsVolume: 0.22,
-    });
-    assert.equal(migrated.version, 2);
-    assert.equal(migrated.categories.atmosphere.volume, 1);
-    assert.equal(meadowSoundLevel(migrated, 'meadow1').volume, 0.42);
-    assert.equal(meadowSoundLevel(migrated, 'crickets').volume, 0);
-    assert.equal(meadowSoundLevel(migrated, 'owl').volume, 0);
-    assert.ok(meadowSoundLevel(migrated, 'dog').volume > 0);
   });
 
   it('randomizes one-shots within half to one-and-a-half times the average interval', () => {

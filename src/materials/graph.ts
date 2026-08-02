@@ -1,12 +1,14 @@
-import type {
-  ShowcaseMaterialDefinition,
-} from '../generator/showcase-material.js';
-import type { PainterlyParams } from '../reflection/painterly-material.js';
 import type { TextureAssetId } from '../project/ids.js';
+import { IBR_SURFACE_DESCRIPTORS } from './ibr/presets.js';
+import type {
+  IbrMaterialDefinition,
+  IbrMaterialParams,
+  IbrSurfaceKind,
+} from './ibr/types.js';
 
 export const MATERIAL_GRAPH_VERSION = 1 as const;
 
-export type MaterialSurfaceKind = 'painterly-reflection' | 'pbr';
+export type MaterialSurfaceKind = IbrSurfaceKind;
 export type MaterialSocketType = 'color' | 'scalar' | 'uv';
 export type MaterialNodeKind =
   | 'surface-output'
@@ -32,7 +34,7 @@ export interface MaterialSurfaceOutputNode extends MaterialNodeBase {
   kind: 'surface-output';
   surface: MaterialSurfaceKind;
   /** Values remain available when a socket is not connected. */
-  params: ShowcaseMaterialDefinition['params'];
+  params: IbrMaterialParams;
 }
 
 export interface MaterialColorNode extends MaterialNodeBase {
@@ -93,7 +95,7 @@ export interface MaterialGraphDoc {
 }
 
 export interface CompiledMaterialGraph {
-  definition: ShowcaseMaterialDefinition;
+  definition: IbrMaterialDefinition;
   baseColorTextureId: TextureAssetId | null;
   uv: {
     channel: 0 | 1;
@@ -106,7 +108,7 @@ export interface CompiledMaterialGraph {
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 export function createMaterialGraph(
-  definition: ShowcaseMaterialDefinition,
+  definition: IbrMaterialDefinition,
 ): MaterialGraphDoc {
   const output: MaterialSurfaceOutputNode = {
     id: 'node:output',
@@ -206,17 +208,19 @@ export function compileMaterialGraph(
 ): CompiledMaterialGraph {
   const output = materialGraphOutput(graph);
   if (!output) throw new Error('Material graph has no surface output node.');
-  const params = structuredClone(output.params) as Record<string, unknown>;
+  const params = structuredClone(output.params) as unknown as Record<string, unknown>;
   const baseColor = resolveColor(graph, output.id, 'baseColor');
   if (baseColor) params.baseColor = baseColor;
-  for (const key of ['metallic', 'roughness', 'reflectionIntensity', 'specularStrength']) {
+  for (const key of ['reflectionIntensity', 'specularStrength', 'opacity']) {
     const value = resolveScalar(graph, output.id, key);
     if (value !== null) params[key] = value;
   }
   const texture = resolveTexture(graph, output.id, 'baseColor');
-  const definition = output.surface === 'pbr'
-    ? { kind: 'pbr' as const, name, params: params as unknown as { baseColor: string; metallic: number; roughness: number; bevel: number } }
-    : { kind: 'painterly-reflection' as const, name, params: params as unknown as PainterlyParams & { bevel: number } };
+  const definition: IbrMaterialDefinition = {
+    kind: output.surface,
+    name,
+    params: params as unknown as IbrMaterialParams,
+  };
   return {
     definition,
     baseColorTextureId: texture?.textureId ?? null,
@@ -226,7 +230,7 @@ export function compileMaterialGraph(
 
 export function materialNodeTitle(node: MaterialGraphNode): string {
   switch (node.kind) {
-    case 'surface-output': return node.surface === 'pbr' ? 'PBR Surface' : 'Painterly Surface';
+    case 'surface-output': return `${IBR_SURFACE_DESCRIPTORS[node.surface].label} Surface`;
     case 'color': return 'Color';
     case 'scalar': return 'Value';
     case 'texture-sample': return 'Image Texture';

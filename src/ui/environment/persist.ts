@@ -4,14 +4,7 @@ import {
   type MeadowEnvironmentConfig,
 } from './types.js';
 import { MEADOW_SKYBOX_IDS } from '../../generator/skybox.js';
-import {
-  clearStoredValues,
-  finishStorageMigration,
-  readStoredValue,
-} from '../storage-migration.js';
-
 export const ENVIRONMENT_STORAGE_KEY = 'painterly-shader:environment:v5';
-export const LEGACY_ENVIRONMENT_STORAGE_KEY = 'terrain-lab:environment:v5';
 
 const LIGHTING_NUMBER_KEYS = [
   'ambient',
@@ -77,25 +70,14 @@ export function validateEnvironmentConfig(candidate: unknown): MeadowEnvironment
 
 export function loadStoredEnvironment(): MeadowEnvironmentConfig | null {
   if (typeof localStorage === 'undefined') return null;
-  let sourceKey = ENVIRONMENT_STORAGE_KEY;
   try {
-    const stored = readStoredValue(
-      ENVIRONMENT_STORAGE_KEY,
-      LEGACY_ENVIRONMENT_STORAGE_KEY,
-    );
-    if (!stored) return null;
-    sourceKey = stored.sourceKey;
-    const config = validateEnvironmentConfig(JSON.parse(stored.raw));
-    if (!config) localStorage.removeItem(stored.sourceKey);
-    else
-      finishStorageMigration(
-        stored,
-        ENVIRONMENT_STORAGE_KEY,
-        LEGACY_ENVIRONMENT_STORAGE_KEY,
-      );
+    const raw = localStorage.getItem(ENVIRONMENT_STORAGE_KEY);
+    if (!raw) return null;
+    const config = validateEnvironmentConfig(JSON.parse(raw));
+    if (!config) localStorage.removeItem(ENVIRONMENT_STORAGE_KEY);
     return config;
   } catch {
-    localStorage.removeItem(sourceKey);
+    localStorage.removeItem(ENVIRONMENT_STORAGE_KEY);
     return null;
   }
 }
@@ -118,8 +100,5 @@ export function saveEnvironmentDebounced(config: MeadowEnvironmentConfig): void 
 
 export function clearStoredEnvironment(): void {
   if (typeof localStorage === 'undefined') return;
-  clearStoredValues(
-    ENVIRONMENT_STORAGE_KEY,
-    LEGACY_ENVIRONMENT_STORAGE_KEY,
-  );
+  localStorage.removeItem(ENVIRONMENT_STORAGE_KEY);
 }

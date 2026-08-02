@@ -14,6 +14,8 @@ import {
   type BrowserScope,
   type WorkspaceSelectionId,
 } from './workspace/store.js';
+import { IBR_SURFACE_DESCRIPTORS } from '../materials/ibr/presets.js';
+import { IBR_SURFACE_KINDS, type IbrSurfaceKind } from '../materials/ibr/types.js';
 
 interface OutlinerRow {
   object: ProjectSceneObjectV1;
@@ -42,7 +44,7 @@ export let onImportModels: (files: readonly File[]) => void | Promise<void>;
 export let onAddModel: (assetId: ModelAssetId) => void;
 export let onQuickAddModel: (assetId: ModelAssetId) => void;
 export let onDeleteModel: (assetId: ModelAssetId) => void;
-export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
+export let onCreateMaterial: (kind: IbrSurfaceKind) => void;
 export let onOpenMaterial: (assetId: MaterialAssetId) => void;
 export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
 export let onCreateScatter: () => void;
@@ -217,8 +219,9 @@ function materialUsageCount(id: MaterialAssetId): number {
     <header>
       <div><span>Assets</span><h3>Materials</h3></div>
       <div class="material-create-actions">
-        <button aria-label="Create PBR material" on:click={() => onCreateMaterial('pbr')}>＋ PBR</button>
-        <button aria-label="Create painterly material" on:click={() => onCreateMaterial('painterly-reflection')}>＋ Paint</button>
+        {#each IBR_SURFACE_KINDS as kind}
+          <button aria-label={`Create ${IBR_SURFACE_DESCRIPTORS[kind].label} material`} on:click={() => onCreateMaterial(kind)}>＋ {IBR_SURFACE_DESCRIPTORS[kind].shortLabel}</button>
+        {/each}
       </div>
     </header>
     <div class="model-asset-list" role="list">

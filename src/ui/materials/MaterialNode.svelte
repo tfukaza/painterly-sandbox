@@ -16,6 +16,7 @@ import {
 import BaseNode from '../nodes/BaseNode.svelte';
 import TypedConnector from '../nodes/TypedConnector.svelte';
 import type { PortType } from '../graph/types.js';
+import { IBR_SURFACE_DESCRIPTORS } from '../../materials/ibr/presets.js';
 
 let { node, assetId, textures }: {
   node: MaterialGraphNode;
@@ -43,7 +44,7 @@ function setOutputParam(key: string, value: string | number | boolean): void {
 }
 
 const parameterEntries = $derived(node.kind === 'surface-output'
-  ? Object.entries(node.params).filter(([key]) => !['baseColor', 'metallic', 'roughness'].includes(key))
+  ? Object.entries(node.params).filter(([key]) => !['baseColor', 'reflectionIntensity', 'specularStrength', 'opacity'].includes(key))
   : []);
 const uvDescriptors: Array<[string, 'scale' | 'offset', 0 | 1]> = [
   ['Scale X', 'scale', 0],
@@ -64,35 +65,33 @@ const uvDescriptors: Array<[string, 'scale' | 'offset', 0 | 1]> = [
   onDelete={(id) => removeMaterialNode(assetId, id)}
 >
   {#if node.kind === 'surface-output'}
-    <div class="surface-badge">{node.surface === 'pbr' ? 'Physically based' : 'Painterly reflection'}</div>
+    <div class="surface-badge">{IBR_SURFACE_DESCRIPTORS[node.surface].description}</div>
     <div class="port-row input-row">
       <TypedConnector name="baseColor" portType={socketPortType('color')} />
       <span>Base color</span>
       <input aria-label="Fallback base color" type="color" value={node.params.baseColor}
         oninput={(event) => setOutputParam('baseColor', event.currentTarget.value)} />
     </div>
-    {#if node.surface === 'pbr'}
-      {#each ['metallic', 'roughness'] as key}
-        <div class="port-row input-row">
-          <TypedConnector name={key} portType={socketPortType('scalar')} />
-          <label>{key}
-            <input aria-label={key} type="number" min="0" max="1" step="0.01"
-              value={(node.params as Record<string, unknown>)[key] as number}
-              oninput={(event) => { const value = numberValue(event); if (value !== null) setOutputParam(key, value); }} />
-          </label>
-        </div>
-      {/each}
-    {:else}
+    {#if IBR_SURFACE_DESCRIPTORS[node.surface].specular}
       {#each ['reflectionIntensity', 'specularStrength'] as key}
         <div class="port-row input-row">
           <TypedConnector name={key} portType={socketPortType('scalar')} />
           <label>{key === 'reflectionIntensity' ? 'Reflection' : 'Specular'}
             <input aria-label={key} type="number" min="0" max="4" step="0.01"
-              value={(node.params as Record<string, unknown>)[key] as number}
+              value={(node.params as unknown as Record<string, unknown>)[key] as number}
               oninput={(event) => { const value = numberValue(event); if (value !== null) setOutputParam(key, value); }} />
           </label>
         </div>
       {/each}
+    {/if}
+    {#if IBR_SURFACE_DESCRIPTORS[node.surface].transparent}
+      <div class="port-row input-row">
+        <TypedConnector name="opacity" portType={socketPortType('scalar')} />
+        <label>Opacity
+          <input aria-label="opacity" type="number" min="0" max="1" step="0.01" value={node.params.opacity}
+            oninput={(event) => { const value = numberValue(event); if (value !== null) setOutputParam('opacity', value); }} />
+        </label>
+      </div>
     {/if}
     <details class="surface-parameters">
       <summary>Surface parameters</summary>

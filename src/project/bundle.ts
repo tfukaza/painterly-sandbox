@@ -1,5 +1,5 @@
 import { isRuntimeId } from './ids.js';
-import { migrateProjectDocument } from './migrations.js';
+import { loadCurrentProjectDocument } from './load-document.js';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -75,7 +75,6 @@ interface ProjectBundleTextureAssetV1 {
 export interface DecodedProjectBundle {
   project: ProjectDocument;
   bundleVersion: typeof PROJECT_BUNDLE_VERSION;
-  migratedFrom: number | null;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -456,17 +455,16 @@ export function decodeProjectBundle(source: Uint8Array): DecodedProjectBundle {
       assets: textureRecords,
     };
   }
-  const migration = migrateProjectDocument(project);
-  if (!migration.ok) {
-    const details = migration.issues?.length
-      ? ` ${migration.issues.join(' ')}`
+  const loaded = loadCurrentProjectDocument(project);
+  if (!loaded.ok) {
+    const details = loaded.issues?.length
+      ? ` ${loaded.issues.join(' ')}`
       : '';
-    throw new Error(`Project document could not be opened: ${migration.message}${details}`);
+    throw new Error(`Project document could not be opened: ${loaded.message}${details}`);
   }
   return {
-    project: migration.project,
+    project: loaded.project,
     bundleVersion: PROJECT_BUNDLE_VERSION,
-    migratedFrom: migration.migratedFrom,
   };
 }
 

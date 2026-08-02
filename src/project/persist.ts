@@ -1,4 +1,4 @@
-import { migrateProjectDocument } from './migrations.js';
+import { loadCurrentProjectDocument } from './load-document.js';
 import type { ProjectDocument } from './types.js';
 import { validateProjectDocument } from './validate.js';
 
@@ -24,7 +24,6 @@ export type ProjectRecoveryLoadResult =
       status: 'loaded';
       project: ProjectDocument;
       savedAt: string;
-      migratedFrom: number | null;
     }
   | { status: 'error'; message: string; raw: string };
 
@@ -69,19 +68,18 @@ function parseRecoveryEnvelope(raw: string): ProjectRecoveryLoadResult {
   ) {
     return { status: 'error', message: 'Recovery savedAt is invalid.', raw };
   }
-  const migration = migrateProjectDocument(envelope.project);
-  if (!migration.ok) {
+  const loaded = loadCurrentProjectDocument(envelope.project);
+  if (!loaded.ok) {
     return {
       status: 'error',
-      message: migration.message,
+      message: loaded.message,
       raw,
     };
   }
   return {
     status: 'loaded',
-    project: migration.project,
+    project: loaded.project,
     savedAt: envelope.savedAt,
-    migratedFrom: migration.migratedFrom,
   };
 }
 

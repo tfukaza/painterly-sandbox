@@ -277,8 +277,7 @@ let confirmedProjectMessage = projectFileMessage;
 let supportLevel = authoringSupportLevel(window.innerWidth, window.innerHeight);
 let pendingProjectReplacement: (() => void) | null = null;
 const groundInitialCube =
-  initialProjectStatus.source === 'default' ||
-  initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
+  initialProjectStatus.source === 'default';
 
 $: selectedSceneObjectIds = $workspaceStore.selectedIds.filter(
   (id): id is SceneObjectId => id.startsWith('object:'),
@@ -1431,9 +1430,7 @@ async function performOpenProjectFile(file: File): Promise<void> {
     const recovery = flushProjectRecovery();
     errorMessage = recovery.ok ? '' : recovery.message;
     projectFileStatus = 'opened';
-    const openedMessage = decoded.migratedFrom === null
-      ? `${decoded.project.name} opened`
-      : `${decoded.project.name} migrated from v${decoded.migratedFrom}`;
+    const openedMessage = `${decoded.project.name} opened`;
     projectFileMessage = recovery.ok
       ? openedMessage
       : `${openedMessage} · recovery unavailable`;
@@ -1544,7 +1541,7 @@ function removeScatter(id: ScatterAssetId): void {
   if (deleteScatterAsset(id) && wasOpen) openScatterEditor();
 }
 
-function createNewMaterial(kind: 'pbr' | 'painterly-reflection'): void {
+function createNewMaterial(kind: import('../materials/ibr/types.js').IbrSurfaceKind): void {
   const id = createMaterialAsset(kind);
   workspaceStore.openAssetEditor({ kind: 'material', assetId: id, sourceObjectId: null });
 }

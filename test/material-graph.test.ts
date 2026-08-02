@@ -28,26 +28,26 @@ function glbWithMaterials(names: string[]): Uint8Array {
 describe('material graph assets', () => {
   it('compiles connected color, scalar, texture, and transformed UV inputs', () => {
     const project = createDefaultProject();
-    const material = project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]!;
+    const material = project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.ibrGlossy]!;
     const textureId = runtimeId('texture', 'checker');
     material.graph.nodes.push(
       { id: 'node:texture', kind: 'texture-sample', position: { x: 200, y: 80 }, textureId, colorSpace: 'srgb' },
       { id: 'node:uv', kind: 'uv-coordinates', position: { x: 0, y: 260 }, channel: 1 },
       { id: 'node:uv-transform', kind: 'uv-transform', position: { x: 220, y: 260 }, scale: [2, 3], offset: [0.1, -0.2], rotation: 0.5 },
-      { id: 'node:roughness', kind: 'scalar', position: { x: 220, y: 420 }, value: 0.18, minimum: 0, maximum: 1 },
+      { id: 'node:specular', kind: 'scalar', position: { x: 220, y: 420 }, value: 0.18, minimum: 0, maximum: 4 },
     );
     material.graph.edges = material.graph.edges.filter((edge) => edge.to.port !== 'baseColor');
     material.graph.edges.push(
       { id: 'edge:texture', from: { nodeId: 'node:texture', port: 'color' }, to: { nodeId: 'node:output', port: 'baseColor' } },
       { id: 'edge:uv', from: { nodeId: 'node:uv', port: 'uv' }, to: { nodeId: 'node:uv-transform', port: 'uv' } },
       { id: 'edge:transform', from: { nodeId: 'node:uv-transform', port: 'uv' }, to: { nodeId: 'node:texture', port: 'uv' } },
-      { id: 'edge:roughness', from: { nodeId: 'node:roughness', port: 'value' }, to: { nodeId: 'node:output', port: 'roughness' } },
+      { id: 'edge:specular', from: { nodeId: 'node:specular', port: 'value' }, to: { nodeId: 'node:output', port: 'specularStrength' } },
     );
     const compiled = compileMaterialGraph(material.name, material.graph);
     assert.equal(compiled.baseColorTextureId, textureId);
     assert.deepEqual(compiled.uv, { channel: 1, scale: [2, 3], offset: [0.1, -0.2], rotation: 0.5 });
-    assert.equal(compiled.definition.kind, 'pbr');
-    if (compiled.definition.kind === 'pbr') assert.equal(compiled.definition.params.roughness, 0.18);
+    assert.equal(compiled.definition.kind, 'ibr-glossy');
+    assert.equal(compiled.definition.params.specularStrength, 0.18);
   });
 
   it('extracts stable named material slots from imported GLBs', () => {

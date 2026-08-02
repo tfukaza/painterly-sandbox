@@ -5,7 +5,7 @@ import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration.js';
 import type { Material } from '@babylonjs/core/Materials/material.js';
-import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial.js';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
 import { EquiRectangularCubeTexture } from '@babylonjs/core/Materials/Textures/equiRectangularCubeTexture.js';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture.js';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
@@ -16,7 +16,12 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder.js';
 import { ReflectionProbe } from '@babylonjs/core/Probes/reflectionProbe.js';
 import { Scene } from '@babylonjs/core/scene.js';
 import { MEADOW_SKYBOX_CATALOG } from '../generator/skybox.js';
-import { createSpecularPbrMaterial } from './sphere-material.js';
+import { createIbrMaterialDefinition } from '../materials/ibr/presets.js';
+import {
+  applyPainterlyBevelNormal,
+  applyPainterlyParams,
+  createPainterlyReflectionMaterial,
+} from './painterly-material.js';
 import { createTestObjects, SPHERE_DIAMETER } from './test-objects.js';
 
 // Lighting values lifted from the meadow's "cozy" environment preset
@@ -116,10 +121,9 @@ export class ReflectionTestScene {
     // reflected horizon consistent with the meadow background.
     const skybox = MeshBuilder.CreateBox('painterly-reflection-test-skybox', { size: 900 }, this.scene);
     skybox.infiniteDistance = true;
-    const skyboxMaterial = new PBRMaterial('painterly-reflection-test-skybox', this.scene);
+    const skyboxMaterial = new StandardMaterial('painterly-reflection-test-skybox', this.scene);
     skyboxMaterial.backFaceCulling = false;
     skyboxMaterial.disableLighting = true;
-    skyboxMaterial.microSurface = 1;
     const skyboxTexture = environmentTexture.clone();
     skyboxTexture.coordinatesMode = Texture.SKYBOX_MODE;
     skyboxMaterial.reflectionTexture = skyboxTexture;
@@ -130,10 +134,15 @@ export class ReflectionTestScene {
       { width: 256, height: 256, subdivisions: 4 },
       this.scene,
     );
-    const groundMaterial = new PBRMaterial('painterly-reflection-test-ground', this.scene);
-    groundMaterial.albedoColor = Color3.FromHexString(GROUND_COLOR).toLinearSpace();
-    groundMaterial.metallic = 0;
-    groundMaterial.roughness = 0.95;
+    const groundMaterial = createPainterlyReflectionMaterial(
+      this.scene,
+      environmentTexture,
+      { surface: 'ibr-diffuse' },
+    );
+    const groundDefinition = createIbrMaterialDefinition('ibr-diffuse');
+    groundDefinition.params.baseColor = GROUND_COLOR;
+    applyPainterlyParams(groundMaterial, groundDefinition.params);
+    applyPainterlyBevelNormal(groundMaterial, { shape: 0, halfExtents: [1, 1, 1] }, 0);
     ground.material = groundMaterial;
     ground.receiveShadows = true;
 
@@ -162,7 +171,14 @@ export class ReflectionTestScene {
     // so schedule both probes explicitly.
     this.scene.customRenderTargets.push(this.probe.cubeTexture, this.cubeProbe.cubeTexture);
 
-    this.sphere.material = createSpecularPbrMaterial(this.scene, this.probe);
+    const sphereMaterial = createPainterlyReflectionMaterial(
+      this.scene,
+      this.probe.cubeTexture,
+      { surface: 'ibr-glossy' },
+    );
+    applyPainterlyParams(sphereMaterial, createIbrMaterialDefinition('ibr-glossy').params);
+    applyPainterlyBevelNormal(sphereMaterial, { shape: 0, halfExtents: [1, 1, 1] }, 0);
+    this.sphere.material = sphereMaterial;
 
     this.engine.runRenderLoop(() => this.scene.render());
     this.resizeObserver = new ResizeObserver(() => this.engine.resize());

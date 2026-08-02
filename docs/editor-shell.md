@@ -54,10 +54,8 @@ dragging in the viewport does. They do not change what is on screen.
 
 ## Project document
 
-One file replaces the four independent localStorage documents that exist today
-(graph, environment, world editor, showcase materials — each with its own
-version integer and its own single-slot legacy-key migration in
-`src/ui/storage-migration.ts`).
+One project file is authoritative. The older independent graph, environment,
+world-editor, and showcase-material localStorage documents are not imported.
 
 | Section | Holds |
 | --- | --- |
@@ -75,10 +73,9 @@ Rules:
   open project, never the only copy. Save/Open use the versioned `.painterly`
   container; opening a file validates it completely before replacing the live
   document, clears history from the prior project, and refreshes recovery.
-- Each section keeps its own version integer, and the loader migrates forward.
-  Returning `null` on a version mismatch, as `validateGraph`
-  (`src/ui/graph/persist.ts:27`) does today at `GRAPH_DOC_VERSION = 39`, is
-  prohibited: it silently destroys the author's work on every schema change.
+- Each section keeps its own version integer. Early-alpha loaders accept only
+  the exact current schema, preserve incompatible recovery bytes, and report a
+  clear unsupported-version error; they never rewrite old documents.
 - Heightfields, splat maps, and imported meshes are binary. The project is a
   container — a manifest plus binary entries — not a single JSON blob. The
   current container stores GLBs contiguously with per-entry checksums; terrain

@@ -1,14 +1,18 @@
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial.js';
+import { Constants } from '@babylonjs/core/Engines/constants.js';
 import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture.js';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
+import '@babylonjs/core/Shaders/ShadersInclude/instancesDeclaration.js';
+import '@babylonjs/core/Shaders/ShadersInclude/instancesVertex.js';
 import {
   SHOWCASE_BEVEL_NORMAL_GLSL,
   type ShowcaseBevelNormalProfile,
 } from '../generator/showcase-bevel-normal.js';
 import type { FrameUniforms } from '../generator/frame-uniforms.js';
+import type { IbrSurfaceKind } from '../materials/ibr/types.js';
 import {
   SHOWCASE_EFFECTS_BLOOM_SOURCE_DECLARATION_GLSL,
   SHOWCASE_EFFECTS_BLOOM_SOURCE_GLSL,
@@ -40,21 +44,28 @@ attribute vec3 position;
 attribute vec3 normal;
 attribute vec2 uv;
 
-uniform mat4 world;
-uniform mat4 worldView;
-uniform mat4 worldViewProjection;
+#include<instancesDeclaration>
+uniform mat4 view;
+uniform mat4 viewProjection;
 
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
 varying vec3 vLocalNormal;
 varying vec2 vUv;
 varying float vViewDepth;
+varying vec3 vWorldAxisX;
+varying vec3 vWorldAxisY;
+varying vec3 vWorldAxisZ;
 
 void main() {
+  #include<instancesVertex>
   // Everything downstream (reflection vectors, Fresnel) happens in world
   // space, so hand the fragment shader world-space position and normal.
-  vec4 worldPos = world * vec4(position, 1.0);
+  vec4 worldPos = finalWorld * vec4(position, 1.0);
   vWorldPos = worldPos.xyz;
+  vWorldAxisX = vec3(finalWorld[0][0], finalWorld[0][1], finalWorld[0][2]);
+  vWorldAxisY = vec3(finalWorld[1][0], finalWorld[1][1], finalWorld[1][2]);
+  vWorldAxisZ = vec3(finalWorld[2][0], finalWorld[2][1], finalWorld[2][2]);
 
   // Keep the primitive-space inputs for the fragment shader's analytic
   // normal field. Unlike a topology bevel this leaves the silhouette intact.
@@ -62,12 +73,12 @@ void main() {
   vLocalNormal = normal;
   vUv = uv;
 
-  vec4 clipPosition = worldViewProjection * vec4(position, 1.0);
+  vec4 clipPosition = viewProjection * worldPos;
   gl_Position = clipPosition;
   // Positive camera-space distance is the shared contract for every
   // depth-aware painterly pass. abs() keeps the material valid in Babylon
   // scenes using either handedness without changing the projected geometry.
-  vViewDepth = abs((worldView * vec4(position, 1.0)).z);
+  vViewDepth = abs((view * worldPos).z);
 }
 `;
 
@@ -88,9 +99,11 @@ varying vec3 vLocalPos;
 varying vec3 vLocalNormal;
 varying vec2 vUv;
 varying float vViewDepth;
+varying vec3 vWorldAxisX;
+varying vec3 vWorldAxisY;
+varying vec3 vWorldAxisZ;
 
 uniform vec3 cameraPosition;
-uniform mat4 world;
 uniform float uBevelAmount;
 uniform float uBevelShape;
 uniform vec3 uBevelHalfExtents;
@@ -99,6 +112,7 @@ ${SHOWCASE_BEVEL_NORMAL_GLSL}
 
 // Paint
 uniform vec3 uBaseColor;
+uniform float uOpacity;
 uniform sampler2D uBaseColorTex;
 uniform float uBaseColorTextureEnabled;
 uniform vec2 uUvScale;
@@ -560,7 +574,11 @@ void painterlySurfaceFrame(
     uBevelShape,
     uBevelHalfExtents
   );
-  N = normalize(mat3(world) * localNormal);
+  N = normalize(
+    vWorldAxisX * localNormal.x
+      + vWorldAxisY * localNormal.y
+      + vWorldAxisZ * localNormal.z
+  );
   edgeMask = showcaseProceduralEdgeMask(
     vLocalPos,
     vLocalNormal,
@@ -578,6 +596,9 @@ void painterlySurfaceFrame(
 // source image. Keeping this as a separate compile-time entry point lets the
 // GLSL compiler eliminate both 25-sample Kuwahara filters and their samplers.
 vec3 shadePainterlyBloomSource() {
+#ifndef IBR_SPECULAR
+  return vec3(0.0);
+#else
   vec3 N;
   vec3 V;
   float edgeMask;
@@ -596,6 +617,7 @@ vec3 shadePainterlyBloomSource() {
     regularSpecular,
     exaggeratedSpecular
   );
+#endif
 }
 
 vec4 shadePainterly(out vec3 selectiveBloomEmission) {
@@ -740,8 +762,9 @@ vec4 shadePainterly(out vec3 selectiveBloomEmission) {
   // Clearcoat is a dielectric: it reflects without tinting, so the
   // reflection is BLENDED over the lit surface by Fresnel weight —
   // never multiplied by it. A red car reflects a blue sky as blue.
-  vec3 regularSpecular;
-  vec3 exaggeratedSpecular;
+  vec3 regularSpecular = vec3(0.0);
+  vec3 exaggeratedSpecular = vec3(0.0);
+#ifdef IBR_SPECULAR
   painterlySpecularLayers(
     N,
     V,
@@ -749,16 +772,39 @@ vec4 shadePainterly(out vec3 selectiveBloomEmission) {
     regularSpecular,
     exaggeratedSpecular
   );
-  vec3 result = mix(litColor, reflection, fresnel);
+#endif
+  vec3 result = vec3(0.0);
+#ifdef IBR_DIFFUSE
+  result = litColor;
+#endif
+#ifdef IBR_SPECULAR
+#ifdef IBR_DIFFUSE
+  result = mix(result, reflection, fresnel);
+#else
+  // The pure specular surface is the current composite with its diffuse
+  // layer removed. Reflection still follows the authored face/rim response.
+  result = reflection * fresnel;
+#endif
   result += regularSpecular;
   result += exaggeratedSpecular;
+#endif
   result = mix(result, uBorderColor, inwardBorderMask(N, V));
 
+#ifdef IBR_SPECULAR
   selectiveBloomEmission = painterlySelectiveBloomEmission(
     regularSpecular,
     exaggeratedSpecular
   );
+#endif
+#ifdef IBR_TRANSMISSION
+  // Premultiplied transparency keeps the reflected/specular energy visible
+  // while the tinted base reveals the already-rendered scene behind it.
+  float opacity = clamp(uOpacity, 0.0, 1.0);
+  result += surfaceBaseColor() * opacity;
+  return vec4(result, opacity);
+#else
   return vec4(result, 1.0);
+#endif
 }
 
 void main() {
@@ -767,7 +813,11 @@ void main() {
   vec3 selectiveBloomEmission = shadePainterlyBloomSource();
   showcaseWriteBloomSource(
     selectiveBloomEmission,
+#ifdef IBR_TRANSMISSION
+    clamp(uOpacity, 0.0, 1.0),
+#else
     1.0,
+#endif
     vViewDepth,
     uObjectId
   );
@@ -819,6 +869,7 @@ export type ViewMode = (typeof VIEW_MODES)[number];
 
 export interface PainterlyParams {
   baseColor: string;
+  opacity: number;
   borderColor: string;
   borderThicknessPixels: number;
   borderBleedPixels: number;
@@ -876,6 +927,7 @@ export interface PainterlyParams {
 // bloom, Fresnel disabled, and authored diffuse/specular color ramps.
 export const DEFAULT_PAINTERLY_PARAMS: PainterlyParams = {
   baseColor: '#ffffff',
+  opacity: 1,
   borderColor: '#557682',
   borderThicknessPixels: 0,
   borderBleedPixels: 2,
@@ -931,6 +983,7 @@ export const DEFAULT_PAINTERLY_PARAMS: PainterlyParams = {
 
 export function applyPainterlyParams(material: ShaderMaterial, params: PainterlyParams): void {
   material.setColor3('uBaseColor', Color3.FromHexString(params.baseColor));
+  material.setFloat('uOpacity', Math.max(0, Math.min(1, params.opacity)));
   material.setColor3('uBorderColor', Color3.FromHexString(params.borderColor));
   material.setFloat('uBorderBleedPixels', params.borderBleedPixels);
   material.setFloat('uF0', params.f0);
@@ -1072,6 +1125,8 @@ export function applyPainterlyBevelNormal(
 export type PainterlyAuxiliaryMode = 'full' | 'bloom-source';
 
 export interface PainterlyReflectionMaterialOptions {
+  /** Selects which layers of the shared IBR composite are compiled. */
+  surface?: IbrSurfaceKind;
   /**
    * Optional UV-mapped albedo. It replaces the solid `baseColor` in the
    * diffuse layer while leaving reflections and specular overlays unchanged.
@@ -1108,14 +1163,24 @@ export function createPainterlyReflectionMaterial(
   reflectionTexture: BaseTexture,
   options: PainterlyReflectionMaterialOptions = {},
 ): ShaderMaterial {
+  const surface = options.surface ?? 'ibr-glossy';
   const auxiliaryMode =
     options.auxiliaryMode ?? (options.auxiliary ? 'full' : null);
-  const defines =
+  const surfaceDefines = surface === 'ibr-diffuse'
+    ? ['IBR_DIFFUSE']
+    : surface === 'ibr-specular'
+      ? ['IBR_SPECULAR']
+      : surface === 'ibr-glass'
+        ? ['IBR_SPECULAR', 'IBR_TRANSMISSION']
+        : ['IBR_DIFFUSE', 'IBR_SPECULAR'];
+  const auxiliaryDefines =
     auxiliaryMode === 'bloom-source'
       ? ['PAINTERLY_AUXILIARY', 'PAINTERLY_AUXILIARY_BLOOM_SOURCE']
       : auxiliaryMode === 'full'
         ? ['PAINTERLY_AUXILIARY']
         : [];
+  const defines = [...surfaceDefines, ...auxiliaryDefines];
+  const transparentBeauty = surface === 'ibr-glass' && auxiliaryMode === null;
   const material = new ShaderMaterial(
     auxiliaryMode === 'bloom-source'
       ? 'painterly-reflection-bloom-source'
@@ -1128,13 +1193,14 @@ export function createPainterlyReflectionMaterial(
       attributes: ['position', 'normal', 'uv'],
       uniforms: [
         'world',
-        'worldView',
-        'worldViewProjection',
+        'view',
+        'viewProjection',
         'cameraPosition',
         'uBevelAmount',
         'uBevelShape',
         'uBevelHalfExtents',
         'uBaseColor',
+        'uOpacity',
         'uBaseColorTextureEnabled',
         'uUvScale',
         'uUvOffset',
@@ -1180,8 +1246,14 @@ export function createPainterlyReflectionMaterial(
       ],
       samplers: ['uReflectionTex', 'uBaseColorTex'],
       defines,
+      needAlphaBlending: transparentBeauty,
     },
   );
+  if (transparentBeauty) {
+    material.alphaMode = Constants.ALPHA_PREMULTIPLIED_PORTERDUFF;
+    material.disableDepthWrite = true;
+    material.backFaceCulling = false;
+  }
   material.setTexture('uReflectionTex', reflectionTexture);
   setPainterlyBaseColorTexture(material, options.baseColorTexture ?? null);
   material.setVector2('uUvScale', new Vector2(1, 1));

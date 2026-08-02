@@ -1,9 +1,5 @@
 import { createDefaultProject } from './default-project.js';
 import {
-  importLegacyProjectFromStorage,
-  type LegacyProjectDomain,
-} from './legacy-import.js';
-import {
   loadProjectRecovery,
   saveProjectRecovery,
   type ProjectStorage,
@@ -12,7 +8,6 @@ import type { ProjectDocument } from './types.js';
 
 export type ProjectBootstrapSource =
   | 'recovery'
-  | 'legacy'
   | 'default'
   | 'blocked-recovery';
 
@@ -27,7 +22,6 @@ export interface ProjectRuntimeStatus {
   persistence: ProjectPersistenceState;
   message: string | null;
   issues: string[];
-  defaultedLegacyDomains: LegacyProjectDomain[];
   recoverySavedAt: string | null;
 }
 
@@ -54,7 +48,6 @@ function defaultResult(message: string | null): ProjectBootstrapResult {
       persistence: 'unavailable',
       message,
       issues: [],
-      defaultedLegacyDomains: [],
       recoverySavedAt: null,
     },
     persistenceBlocked: true,
@@ -74,27 +67,19 @@ export function bootstrapProject(
         persistence: 'ready',
         message: null,
         issues: [],
-        defaultedLegacyDomains: [],
         recoverySavedAt: recovery.savedAt,
       },
       persistenceBlocked: false,
     };
   }
   if (recovery.status === 'error') {
-    let fallback: ReturnType<typeof importLegacyProjectFromStorage> | null = null;
-    try {
-      fallback = importLegacyProjectFromStorage(storage);
-    } catch {
-      // The recovery payload remains the authority even if fallback reads fail.
-    }
     return {
-      project: fallback?.project ?? createDefaultProject(),
+      project: createDefaultProject(),
       status: {
         source: 'blocked-recovery',
         persistence: 'blocked',
         message: `Stored project recovery could not be loaded: ${recovery.message} Changes will not be saved.`,
-        issues: fallback?.issues ?? [],
-        defaultedLegacyDomains: fallback?.defaultedDomains ?? [],
+        issues: [],
         recoverySavedAt: null,
       },
       persistenceBlocked: true,
@@ -102,22 +87,15 @@ export function bootstrapProject(
   }
   if (recovery.status === 'unavailable') return defaultResult(recovery.message);
 
-  let imported: ReturnType<typeof importLegacyProjectFromStorage>;
-  try {
-    imported = importLegacyProjectFromStorage(storage);
-  } catch (error) {
-    return defaultResult(error instanceof Error ? error.message : String(error));
-  }
-  const hasLegacySources = Object.keys(imported.sourceKeys).length > 0;
-  const save = saveProjectRecovery(imported.project, storage);
+  const project = createDefaultProject();
+  const save = saveProjectRecovery(project, storage);
   return {
-    project: imported.project,
+    project,
     status: {
-      source: hasLegacySources ? 'legacy' : 'default',
+      source: 'default',
       persistence: save.ok ? 'ready' : 'error',
       message: save.ok ? null : save.message,
-      issues: imported.issues,
-      defaultedLegacyDomains: imported.defaultedDomains,
+      issues: [],
       recoverySavedAt: save.ok ? save.savedAt : null,
     },
     persistenceBlocked: !save.ok,

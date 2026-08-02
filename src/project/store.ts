@@ -63,7 +63,6 @@ const DEFAULT_STATUS: ProjectRuntimeStatus = {
   persistence: 'unavailable',
   message: null,
   issues: [],
-  defaultedLegacyDomains: [],
   recoverySavedAt: null,
 };
 

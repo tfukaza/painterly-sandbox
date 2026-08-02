@@ -12,9 +12,9 @@ rule, and position in the frame are recorded here.
   approximation of the scene.
 - Alpha is coverage unless a target contract explicitly says otherwise. Depth,
   object IDs, and coverage use separate channels or attachments.
-- Every pass declares and preserves its color space. Babylon PBR inputs are
-  decoded into its scene working space, while the standalone Painterly shader
-  deliberately composes its LDR reflection probe in display
+- Every pass declares and preserves its color space. Imported source textures
+  are decoded before IBR shading, while the object IBR shader deliberately
+  composes its LDR reflection probe in display
   space. Its auxiliary color/emission and screen-space filters therefore use
   that exact same working space; the compositor never silently converts one
   side of the beauty delta.
@@ -67,16 +67,15 @@ bloom working passes are skipped when their strengths are zero.
 
 | Family | Current implementation | Owner and contract |
 | --- | --- | --- |
-| Terrain surface | `PainterlyShaderMaterialPlugin` injects procedural texture bombing, fBM, warp, blending, debug views, and PBR parameters into Babylon PBR. | **Terrain material.** Owns ground albedo/ORM/normal sampling and PBR composition. It writes only beauty G-buffer outputs and must not own post-processing. |
-| Production foliage | `BladeLightingPlugin` injects authored bend, view-facing width, wind, interaction, transformed normals, two-sided diffuse, GGX glints, and root/tip response into PBR. | **Foliage material.** Owns blade/flower/broadleaf deformation and lighting. Every depth/shadow variant must use the same deformation inputs and frame snapshot. |
-| Illustration ground | `IllustrationGroundMaterial` / `illustrationGround`. | **Illustration ground.** Owns procedural normal response, color banding, edge breakup, and prop-shadow sampling. |
-| Illustration blades | `IllustrationBladeMaterial` / `illustrationBlade`. | **Illustration foliage.** Owns illustration blade deformation and banded lighting. Production and specimen views use the same program and differ only in placement/inspection state. |
+| Terrain surface | `IllustrationGroundMaterial` / `illustrationGround`. | **IBR terrain material.** Owns authored ground color, terrain-normal response, shade ramps, edge breakup, debug shade factor, and prop-shadow sampling. |
+| General foliage | IBR Glossy for catalog foliage; dedicated illustration materials for shrubs. | **IBR foliage.** Owns thin-instance appearance without a stock physical-material fallback. |
+| IBR Grass | `IbrGrassMaterial` / `ibrGrass` in `src/terrain/materials/`. | **Terrain-only IBR material.** Owns segmented blade bend, wind, terrain paint/normal sampling, banding, highlight fade, and prop shadows. It is not a project object-material kind. |
 | Shrub shell cards | `ShrubIllustrationMaterial` / `illustrationShrub`. | **Shrub material.** Owns billboard/deformation, density rejection, alpha cutout, tint, banding, rim, and prop shadows. |
 | Shrub leaves | `ShrubLeafMaterial` / `illustrationShrubLeaf`. | **Shrub material.** Owns leaf distribution/cutout, deformation, lighting, and prop shadows. |
 | Shrub core | `ShrubCoreMaterial` / `illustrationShrubCore`. | **Shrub material.** Owns the opaque interior volume and its band/rim response. |
 | Shrub shadow cutout | `ShrubDepthMaterial` / `illustrationShrubDepth` is the standalone base material for `ShadowDepthWrapper`. | **Shadow pipeline only.** It reproduces shrub card deformation, density rejection, and alpha cutout so cards cast shaped shadows. It never supplies camera depth or Painterly-composite visibility. |
-| Painterly reflection | `createPainterlyReflectionMaterial` is a standalone shader containing reflection, optional UV base-color texturing, diffuse/specular bands, procedural bevel normals and mask, exaggerated specular, debug views, and source-output modes. | **Painterly material family.** One parameter binder owns beauty and auxiliary variants. Its probe/color composition is deliberately display-space; regular and exaggerated specular emission are working-space data outputs, not independently rendered display layers. |
-| Painterly PBR bevel | `ShowcasePbrBevelNormalPlugin`; shared bevel GLSL also feeds the Painterly shader. | **Painterly normal feature.** Procedural normal and edge-mask math has one GLSL source plus the CPU test twin. |
+| Object IBR family | `createPainterlyReflectionMaterial` compiles IBR Diffuse, Specular, Glossy, and Glass from one shader containing optional UV base-color texturing, diffuse/specular bands, procedural bevel normals and mask, exaggerated specular, transparency, debug views, and source-output modes. | **IBR object materials.** One parameter binder owns beauty and auxiliary variants. Regular and exaggerated specular emission are working-space data outputs, not independently rendered display layers. |
+| IBR bevel | Shared bevel GLSL feeds the IBR shader and its CPU test twin. | **IBR normal feature.** Procedural normal and edge-mask math has one source and supports thin-instance transforms. |
 | Painterly outline | Inverted-hull `screen-space-outline` material on depth-tested outline clones. | **Scene beauty pipeline.** The expanded back faces render with the scene and therefore use normal hardware depth against terrain and foliage. |
 | Final material Kuwahara | Full-resolution `ShowcaseEffectsPipeline` color and emission filter targets driven by `SHOWCASE_EFFECTS_KUWAHARA_FRAGMENT`. | **Painterly effects pipeline.** Every center and neighbor sample is checked against beauty depth; a missing or occluded neighbor repeats the visible center instead of importing background color. |
 | Selective bloom | Half-resolution extract plus horizontal/vertical `ShowcaseEffectsPipeline` blur MRTs. | **Painterly effects pipeline.** Regular and exaggerated specular share the emission attachment. Blur taps and the final merge are rejected against beauty depth. |
@@ -84,7 +83,7 @@ bloom working passes are skipped when their strengths are zero.
 | Global grade | `terrainGlobalColorGrade` post-process. | **Presentation pipeline.** Runs once after all scene-space effects and never alters depth/data attachments. |
 | Global bloom/DOF | Babylon `DefaultRenderingPipeline`. | **Presentation pipeline.** These affect the completed scene, not material auxiliary buffers. |
 | Shadows | Babylon PCF sun shadow plus the cube-only prop shadow sampled by illustration shaders. | **Lighting pipeline.** Shadow casters use the exact visible deformation/cutout. Prop-shadow projection and map size are pass inputs, not frame globals. |
-| Sky/environment/reflections | Standard/PBR skybox, environment texture, and lazily allocated per-object `ReflectionProbe`. | **Environment pipeline.** Cubemap color is linear while sampled; probe targets render before the auxiliary and beauty passes. |
+| Sky/environment/reflections | Unlit standard skybox, environment texture, and lazily allocated per-object `ReflectionProbe`. | **Environment pipeline.** Cubemap color is linear while sampled; probe targets render before the auxiliary and beauty passes. |
 
 ## Pass and attachment contracts
 
@@ -113,9 +112,9 @@ view depth and bloom contributor depth always use float32. The source MRT has
 its own depth buffer only to select the frontmost registered Painterly fragment
 within that pass; that buffer is never used as scene depth.
 
-Painterly materials may optionally sample an sRGB base-color texture
-through the mesh's authored UVs. Imported GLBs retain their embedded PBR
-base-color texture before the loader material is replaced, and beauty and
+IBR materials may optionally sample an sRGB base-color texture through the
+mesh's authored UVs. Imported GLBs retain their embedded source base-color
+texture before the loader material is replaced, and beauty and
 auxiliary variants bind the same texture and enable flag. When no texture is
 assigned, the shader falls back to the shared solid `baseColor` parameter.
 Reusable model examples are retained only under
@@ -202,8 +201,8 @@ shared `shaderContracts` instance; use its `registerInclude` method for a
 standalone reusable include. Do not write new sources directly into Babylon's
 global shader stores. Identical registration remains safe during Vite hot
 reload, while a conflicting contract or source throws immediately.
-Babylon-generated PBR programs remain owned by Babylon, while each plugin
-documents its injected hook names and external resources.
+Third-party loader materials are source metadata only and are translated to
+IBR before rendering; application shader programs own their declared resources.
 
 Every shader change must pass:
 

@@ -57,7 +57,6 @@ describe('portable Painterly project bundles', () => {
 
     const decoded = decodeProjectBundle(first);
     assert.equal(decoded.bundleVersion, PROJECT_BUNDLE_VERSION);
-    assert.equal(decoded.migratedFrom, null);
     assert.deepEqual(decoded.project, project);
     assert.notEqual(decoded.project, project);
   });

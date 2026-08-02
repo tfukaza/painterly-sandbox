@@ -2,12 +2,6 @@ import {
   normalizeWorldEditorState,
   type WorldEditorState,
 } from '../generator/world-editor.js';
-import {
-  clearStoredValues,
-  finishStorageMigration,
-  readStoredValue,
-} from './storage-migration.js';
-
 export {
   EDITOR_CUBE_MAX_SIZE,
   EDITOR_CUBE_MIN_SIZE,
@@ -22,29 +16,17 @@ export {
 } from '../generator/world-editor.js';
 
 export const WORLD_EDITOR_STORAGE_KEY = 'painterly-shader:world-editor:v2';
-export const LEGACY_WORLD_EDITOR_STORAGE_KEY = 'terrain-lab:world-editor:v2';
 
 export function loadStoredWorldEditorState(): WorldEditorState | null {
   if (typeof localStorage === 'undefined') return null;
-  let sourceKey = WORLD_EDITOR_STORAGE_KEY;
   try {
-    const stored = readStoredValue(
-      WORLD_EDITOR_STORAGE_KEY,
-      LEGACY_WORLD_EDITOR_STORAGE_KEY,
-    );
-    if (!stored) return null;
-    sourceKey = stored.sourceKey;
-    const state = normalizeWorldEditorState(JSON.parse(stored.raw));
-    if (!state) localStorage.removeItem(stored.sourceKey);
-    else
-      finishStorageMigration(
-        stored,
-        WORLD_EDITOR_STORAGE_KEY,
-        LEGACY_WORLD_EDITOR_STORAGE_KEY,
-      );
+    const raw = localStorage.getItem(WORLD_EDITOR_STORAGE_KEY);
+    if (!raw) return null;
+    const state = normalizeWorldEditorState(JSON.parse(raw));
+    if (!state) localStorage.removeItem(WORLD_EDITOR_STORAGE_KEY);
     return state;
   } catch {
-    localStorage.removeItem(sourceKey);
+    localStorage.removeItem(WORLD_EDITOR_STORAGE_KEY);
     return null;
   }
 }
@@ -71,8 +53,5 @@ export function clearStoredWorldEditorState(): void {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  clearStoredValues(
-    WORLD_EDITOR_STORAGE_KEY,
-    LEGACY_WORLD_EDITOR_STORAGE_KEY,
-  );
+  localStorage.removeItem(WORLD_EDITOR_STORAGE_KEY);
 }

@@ -15,8 +15,8 @@ import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imagePro
 import { ShaderStore } from '@babylonjs/core/Engines/shaderStore.js';
 import { LoadAssetContainerAsync } from '@babylonjs/core/Loading/sceneLoader.js';
 import { Material } from '@babylonjs/core/Materials/material.js';
-import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial.js';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial.js';
+import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture.js';
 import { EquiRectangularCubeTexture } from '@babylonjs/core/Materials/Textures/equiRectangularCubeTexture.js';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
@@ -58,10 +58,6 @@ import {
   type BladeVertexData,
 } from './blade-geometry.js';
 import {
-  BladeLightingPlugin,
-  type BladeAmbientBoostSettings,
-} from './blade-lighting-plugin.js';
-import {
   bladeDensityProbability,
   bladeTiltRadians,
   bladeWindInfluenceMultiplier,
@@ -80,7 +76,6 @@ import {
   SHADE_RAMP_TEXTURE_RESOLUTION,
 } from './ground-color.js';
 import {
-  IllustrationBladeMaterial,
   IllustrationGroundMaterial,
   ShrubCoreMaterial,
   ShrubDepthMaterial,
@@ -88,6 +83,7 @@ import {
   ShrubLeafMaterial,
   type ShrubWindConfig,
 } from './illustration-material.js';
+import { IbrGrassMaterial } from '../terrain/materials/ibr-grass-material.js';
 import { ShadowDepthWrapper } from '@babylonjs/core/Materials/shadowDepthWrapper.js';
 import {
   buildShrubSurface,
@@ -156,7 +152,6 @@ import {
   type CompiledMeadow,
   type CompiledPlantLayer,
   type CompiledShrubLayer,
-  type GroundShadingMode,
   type IllustrationGroundSettings,
   type InteractionSettings,
   type LightingSettings,
@@ -164,7 +159,6 @@ import {
   type TerrainDebugView,
   type WindSettings,
 } from './config.js';
-import { PainterlyShaderMaterialPlugin } from './terrain-plugin.js';
 import { FrameCadenceTracker, passesSixtyHertzCadence } from './frame-cadence.js';
 import { FrameUniforms } from './frame-uniforms.js';
 import {
@@ -207,12 +201,14 @@ import type {
 } from '../project/types.js';
 import { sampleTerrainHeight, terrainByteField, terrainHeights } from '../terrain/heightfield.js';
 import { compileMaterialGraph } from '../materials/graph.js';
+import type { IbrMaterialParams } from '../materials/ibr/types.js';
+import { createIbrMaterialDefinition } from '../materials/ibr/presets.js';
 import { textureAssetDataUrl } from '../project/texture-assets.js';
 import {
   applyPainterlyBevelNormal,
   applyPainterlyParams,
   createPainterlyReflectionMaterial,
-  type PainterlyParams,
+  setPainterlyBaseColorTexture,
 } from '../reflection/painterly-material.js';
 import {
   MEADOW_SKYBOX_CATALOG,
@@ -463,27 +459,6 @@ function setAllBladeViewFacing(config: CompiledMeadow, viewFacing: number): void
   for (const layer of config.layers) if (layer.kind === 'blades') layer.material.viewFacing = viewFacing;
 }
 
-function bladeAmbientBoostSettings(
-  lighting: LightingSettings,
-  strength: number,
-): BladeAmbientBoostSettings {
-  const azimuth = (lighting.sunAzimuth * Math.PI) / 180;
-  const elevation = (lighting.sunElevation * Math.PI) / 180;
-  const ambientColor = Color3.FromHexString(lighting.ambientColor).toLinearSpace();
-  return {
-    strength,
-    ambientIntensity: lighting.ambient,
-    ambientColor,
-    // Direction from the fragment toward the sun; DirectionalLight.direction
-    // stores the opposite direction in which the incoming rays travel.
-    sunLightDirection: {
-      x: Math.cos(elevation) * Math.cos(azimuth),
-      y: Math.sin(elevation),
-      z: Math.cos(elevation) * Math.sin(azimuth),
-    },
-  };
-}
-
 // Per-apply bundle of the genuinely global systems every foliage layer shares.
 interface FoliageGlobals {
   seed: number;
@@ -494,7 +469,6 @@ interface FoliageGlobals {
   interaction: InteractionSettings;
   terrain: FlatTerrainSurface;
   normalField: GroundNormalField;
-  groundShading: GroundShadingMode;
   illustration: IllustrationGroundSettings;
 }
 
@@ -666,14 +640,11 @@ class PainterlyGroundCover {
  */
 class PainterlyFoliageCover {
   private mesh: Mesh | null = null;
-  private material: PBRMaterial | null = null;
+  private material: ReturnType<typeof createPainterlyReflectionMaterial> | null = null;
   private albedoTexture: RawTexture | null = null;
-  private lightingPlugin: BladeLightingPlugin | null = null;
   private profileKey = '';
   private buildKey = '';
   private castsShadows = false;
-  private lastInteractionX = 12;
-  private lastInteractionZ = 0;
   instanceCount = 0;
   plantCount = 0;
   modelId: FoliageModelId = 'flower-disc';
@@ -681,7 +652,7 @@ class PainterlyFoliageCover {
   constructor(
     private scene: Scene,
     private shadowGenerator: ShadowGenerator,
-    private interactionTrail: Texture,
+    private reflectionTexture: EquiRectangularCubeTexture,
     private layerId: string,
   ) {}
 
@@ -696,45 +667,11 @@ class PainterlyFoliageCover {
     const entry = FOLIAGE_CATALOG[layer.model.model] ?? FOLIAGE_CATALOG['flower-disc'];
     this.modelId = entry.id;
     const params = layer.params;
-    const { material, plugin } = this.ensureMaterial(entry);
-    material.roughness = params.roughness;
-    const lighting = entry.lightingUpdate(layer.model.params, layer.uvMap);
-    plugin.update(
-      entry.lighting.diffuseDirectionality,
-      viewFacingEnabled ? entry.lighting.viewFacing : 0,
-      entry.lighting.glintSpread,
-      lighting.glintColor,
-      0,
-      {
-        diffuseEnabled: true,
-        specularEnabled: true,
-        translucencyEnabled: true,
-        translucencyStrength: 1,
-      },
-      bladeAmbientBoostSettings(globals.lighting, 0),
-      lighting.rootOcclusion,
-      lighting.authoredHeight,
-      layer.rootColorExpr !== null,
-      {
-        noisePatchSize: globals.wind.noisePatchSize,
-        tiltDegrees: windEnabled ? globals.wind.tiltDegrees * params.windInfluence : 0,
-        tiltInfluence: 1,
-        bendInfluence: 0,
-        speed: globals.wind.speed,
-        azimuth: globals.wind.azimuth,
-        directionBias: globals.wind.directionBias,
-        bendExponent: globals.wind.bendExponent,
-      },
-      {
-        radius: globals.interaction.sphereRadius,
-        pushStrength: globals.interaction.pushStrength,
-        squashStrength: globals.interaction.squashStrength,
-        maxTiltDegrees: globals.interaction.maxTiltDegrees,
-        groundClearance: globals.interaction.groundClearance,
-      },
-      globals.seed,
-      null,
-    );
+    const material = this.ensureMaterial(entry);
+    const definition = createIbrMaterialDefinition('ibr-glossy');
+    definition.params.specularRoughness = Math.max(0, Math.min(1, params.roughness));
+    definition.params.reflectionIntensity = entry.lighting.environmentIntensity;
+    applyPainterlyParams(material, definition.params);
 
     const { castShadows, ...buildParams } = params;
     const key = JSON.stringify([
@@ -823,34 +760,25 @@ class PainterlyFoliageCover {
     this.castsShadows = enabled;
   }
 
-  /** Material, plugin, and albedo texture follow the catalog entry's profile; a model swap recreates them. */
-  private ensureMaterial(entry: FoliageCatalogEntry): { material: PBRMaterial; plugin: BladeLightingPlugin } {
-    if (this.material && this.lightingPlugin && this.profileKey === entry.id)
-      return { material: this.material, plugin: this.lightingPlugin };
+  /** IBR material and albedo texture follow the catalog entry's profile. */
+  private ensureMaterial(entry: FoliageCatalogEntry): ReturnType<typeof createPainterlyReflectionMaterial> {
+    if (this.material && this.profileKey === entry.id) return this.material;
     this.clear();
     this.albedoTexture?.dispose();
     this.albedoTexture = null;
     this.material?.dispose(false, false);
     this.profileKey = entry.id;
     this.buildKey = '';
-    const material = new PBRMaterial(`foliage-cover-material:${this.layerId}`, this.scene);
-    material.albedoColor = Color3.White();
-    material.metallic = 0;
-    material.roughness = 0.68;
-    material.environmentIntensity = entry.lighting.environmentIntensity;
-    material.backFaceCulling = entry.lighting.backFaceCulling;
-    material.twoSidedLighting = entry.lighting.twoSidedLighting;
-    this.material = material;
-    this.lightingPlugin = new BladeLightingPlugin(
-      material,
-      entry.lighting.diffuseDirectionality,
-      entry.lighting.viewFacing,
-      entry.lighting.glintSpread,
-      this.interactionTrail,
-      entry.lighting.stemMode,
+    const material = createPainterlyReflectionMaterial(
+      this.scene,
+      this.reflectionTexture,
+      { surface: 'ibr-glossy' },
     );
-    this.lightingPlugin.setInteractionCenter(this.lastInteractionX, this.lastInteractionZ);
-    return { material, plugin: this.lightingPlugin };
+    material.name = `ibr-foliage-material:${this.layerId}`;
+    material.backFaceCulling = entry.lighting.backFaceCulling;
+    applyPainterlyBevelNormal(material, { shape: 0, halfExtents: [1, 1, 1] }, 0);
+    this.material = material;
+    return material;
   }
 
   private applyAlbedo(albedo: FoliageAlbedo): void {
@@ -876,7 +804,7 @@ class PainterlyFoliageCover {
     this.albedoTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
     this.albedoTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.albedoTexture.gammaSpace = true;
-    if (this.material) this.material.albedoTexture = this.albedoTexture;
+    if (this.material) setPainterlyBaseColorTexture(this.material, this.albedoTexture);
   }
 
   private createMesh(entry: FoliageCatalogEntry, geometryParams: Record<string, number>): Mesh {
@@ -1135,14 +1063,10 @@ class PainterlyFoliageCover {
     this.mesh.thinInstanceSetBuffer('bladeBend', bendAndWind, 2, true);
   }
 
-  advanceWind(deltaSeconds: number): void {
-    this.lightingPlugin?.advanceWind(deltaSeconds);
+  advanceWind(_deltaSeconds: number): void {
   }
 
-  setInteractionCenter(x: number, z: number): void {
-    this.lastInteractionX = x;
-    this.lastInteractionZ = z;
-    this.lightingPlugin?.setInteractionCenter(x, z);
+  setInteractionCenter(_x: number, _z: number): void {
   }
 
   setPresentationEnabled(enabled: boolean): void {
@@ -1187,9 +1111,7 @@ class PainterlyBladeCover {
   private darkSideAmbientBoost = 0;
   private ambientIntensity = 0;
   private ambientLuminance = 0;
-  private material: PBRMaterial;
-  private illustrationMaterial: IllustrationBladeMaterial;
-  private lightingPlugin: BladeLightingPlugin;
+  private ibrGrassMaterial: IbrGrassMaterial;
   private buildKey = '';
   instanceCount = 0;
   lastBuildMs = 0;
@@ -1197,7 +1119,6 @@ class PainterlyBladeCover {
 
   constructor(
     private scene: Scene,
-    interactionTrail: Texture,
     private layerId: string,
     groundTexture: RawTexture,
     terrainNormalTexture: RawTexture,
@@ -1205,7 +1126,7 @@ class PainterlyBladeCover {
     shadeNoiseTexture: RawTexture,
     shadowGenerator: ShadowGenerator,
   ) {
-    this.illustrationMaterial = new IllustrationBladeMaterial(
+    this.ibrGrassMaterial = new IbrGrassMaterial(
       scene,
       layerId,
       groundTexture,
@@ -1214,21 +1135,7 @@ class PainterlyBladeCover {
       shadeNoiseTexture,
       GROUND_WORLD_SIZE,
     );
-    this.illustrationMaterial.enablePropShadow(shadowGenerator);
-    this.material = new PBRMaterial(`blade-cover-material:${layerId}`, scene);
-    // Vertex colors carry the adjustable root-to-tip gradient; white albedo
-    // keeps the material from tinting that authored gradient a second time.
-    this.material.albedoColor = Color3.White();
-    this.material.emissiveColor = Color3.FromHexString('#52663a');
-    this.material.emissiveIntensity = 0.08;
-    this.material.metallic = 0;
-    this.material.roughness = 0.72;
-    this.material.specularIntensity = 0.35;
-    this.material.environmentIntensity = 0;
-    // The mesh duplicates vertices and normals for the reverse face, so keep
-    // culling enabled and let each visible side use its natural face normal.
-    this.material.backFaceCulling = true;
-    this.lightingPlugin = new BladeLightingPlugin(this.material, 0.08, 0.6, 0.25, interactionTrail, false, true);
+    this.ibrGrassMaterial.enablePropShadow(shadowGenerator);
   }
 
   update(
@@ -1242,9 +1149,6 @@ class PainterlyBladeCover {
     const blade = layer.params;
     const material = layer.material;
     const model = layer.models[0]!.params;
-    this.material.roughness = material.roughness;
-    this.material.specularIntensity = material.specularIntensity;
-    this.material.environmentIntensity = 0;
     this.diffuseDirectionality = material.diffuseDirectionality;
     this.diffuseEnabled = material.diffuseEnabled;
     this.translucencyEnabled = material.translucencyEnabled;
@@ -1257,65 +1161,15 @@ class PainterlyBladeCover {
     // This affects the CPU normal diagnostic even when no mesh rebuild is
     // needed, so update it before the build-key early return below.
     this.specimenViewFacing = specimen && viewFacingEnabled ? material.viewFacing : 0;
-    this.lightingPlugin.update(
-      material.diffuseDirectionality,
-      viewFacingEnabled ? material.viewFacing : 0,
-      material.glintSpread,
-      Color3.FromHexString(material.glintColor).toLinearSpace(),
-      material.glintTipBias,
-      {
-        diffuseEnabled: material.diffuseEnabled,
-        specularEnabled: material.specularEnabled,
-        translucencyEnabled: material.translucencyEnabled,
-        translucencyStrength: material.translucencyStrength,
-      },
-      bladeAmbientBoostSettings(globals.lighting, material.darkSideAmbientBoost),
-      material.rootOcclusion,
-      model.height,
-      false,
-      {
-        noisePatchSize: globals.wind.noisePatchSize,
-        tiltDegrees: windEnabled ? globals.wind.tiltDegrees : 0,
-        tiltInfluence: blade.tiltWindInfluence,
-        bendInfluence: blade.bendWindInfluence,
-        speed: globals.wind.speed,
-        azimuth: globals.wind.azimuth,
-        directionBias: globals.wind.directionBias,
-        bendExponent: globals.wind.bendExponent,
-      },
-      {
-        radius: globals.interaction.sphereRadius,
-        pushStrength: globals.interaction.pushStrength,
-        squashStrength: globals.interaction.squashStrength,
-        maxTiltDegrees: globals.interaction.maxTiltDegrees,
-        groundClearance: globals.interaction.groundClearance,
-      },
-      globals.seed,
-      buildBladeBendProfile(
-        model.height,
-        model.segments,
-        model.tipDropRatio,
-        model.subdivisionDistribution,
-      ),
-    );
-    // Placement style follows the SCENE's shading (contour concentration is
-    // part of the illustration look), while the layer's material node may
-    // override which PIPELINE shades its blades — e.g. PBR highlight blades
-    // still clustered along the illustration contours.
-    const sceneIllustration = !specimen && globals.groundShading === 'illustration';
-    const layerShadingMode = material.shadingMode ?? 'inherit';
-    const illustrationShaded =
-      !specimen
-      && (layerShadingMode === 'illustration'
-        || (layerShadingMode === 'inherit' && globals.groundShading === 'illustration'));
-    this.illustrationMaterial.updateFromConfig(globals);
-    this.illustrationMaterial.setAuthoredHeight(model.height);
-    this.illustrationMaterial.setHighlight(
+    const contourPlacementActive = !specimen;
+    this.ibrGrassMaterial.updateFromConfig(globals);
+    this.ibrGrassMaterial.setAuthoredHeight(model.height);
+    this.ibrGrassMaterial.setHighlight(
       material.highlightBlend,
       material.highlightFadeStart,
       material.highlightFadeEnd,
     );
-    this.illustrationMaterial.setWind(
+    this.ibrGrassMaterial.setWind(
       globals.seed,
       globals.wind.noisePatchSize,
       windEnabled ? globals.wind.tiltDegrees : 0,
@@ -1325,7 +1179,7 @@ class PainterlyBladeCover {
       globals.wind.bendExponent,
       globals.wind.speed,
     );
-    this.illustrationMaterial.setBendProfile(
+    this.ibrGrassMaterial.setBendProfile(
       buildBladeBendProfile(
         model.height,
         model.segments,
@@ -1334,7 +1188,7 @@ class PainterlyBladeCover {
       ),
     );
     if (this.mesh) {
-      this.mesh.material = illustrationShaded ? this.illustrationMaterial : this.material;
+      this.mesh.material = this.ibrGrassMaterial;
     }
     // Shader-only material settings update uniforms above without paying to
     // regenerate the static geometry, placement matrices, or patch colors.
@@ -1360,9 +1214,9 @@ class PainterlyBladeCover {
       material.tipColorExpr,
       layer.fields,
       globals.terrain.key,
-      // Contour placement inputs only bind in illustration scenes, so PBR
-      // scenes keep their no-rebuild-on-lighting behavior.
-      sceneIllustration
+      // Specimen previews use deterministic placement; meadow blades rebuild
+      // when their terrain contour inputs change.
+      contourPlacementActive
         ? [
             globals.lighting.sunAzimuth,
             globals.lighting.sunElevation,
@@ -1404,7 +1258,7 @@ class PainterlyBladeCover {
       '#ffffff',
       model.tipDropRatio,
     );
-    this.mesh.material = illustrationShaded ? this.illustrationMaterial : this.material;
+    this.mesh.material = this.ibrGrassMaterial;
     this.mesh.receiveShadows = true;
     this.mesh.doNotSyncBoundingInfo = true;
     this.mesh.alwaysSelectAsActiveMesh = true;
@@ -1450,8 +1304,8 @@ class PainterlyBladeCover {
     // Illustration mode concentrates blades along the band terminator (both
     // sides) and on convex crests — the world-space contour rule. Thinning
     // only rejects, so authored density is the candidate budget.
-    const contourSun = sceneIllustration ? terrainSunDirection(globals.lighting) : null;
-    const contourThreshold = sceneIllustration
+    const contourSun = contourPlacementActive ? terrainSunDirection(globals.lighting) : null;
+    const contourThreshold = contourPlacementActive
       ? illustrationBandThreshold(globals.lighting, globals.illustration.bandOffset)
       : 0;
     let accepted = 0;
@@ -1575,12 +1429,10 @@ class PainterlyBladeCover {
   }
 
   advanceWind(deltaSeconds: number): void {
-    this.lightingPlugin.advanceWind(deltaSeconds);
-    this.illustrationMaterial.advanceWind(deltaSeconds);
+    this.ibrGrassMaterial.advanceWind(deltaSeconds);
   }
 
-  setInteractionCenter(x: number, z: number): void {
-    this.lightingPlugin.setInteractionCenter(x, z);
+  setInteractionCenter(_x: number, _z: number): void {
   }
 
   private createBladeMesh(
@@ -1853,8 +1705,7 @@ class PainterlyBladeCover {
     this.clear();
     this.normalResponseMaterial?.dispose();
     this.normalResponseMaterial = null;
-    this.material.dispose();
-    this.illustrationMaterial.dispose();
+    this.ibrGrassMaterial.dispose();
   }
 }
 
@@ -2290,8 +2141,7 @@ class PainterlyShrubCover {
       );
     }
 
-    const active =
-      enabled && (specimen || (globals.groundShading === 'illustration' && placement.density > 0));
+    const active = enabled && (specimen || placement.density > 0);
     if (!active) {
       if (this.variantSets.length > 0) this.clear();
       this.buildKey = JSON.stringify([false, specimen]);
@@ -4117,7 +3967,7 @@ interface ImportedModelTemplate extends SceneRuntimeTemplate {
 
 interface RuntimePainterlyMaterialBundle {
   materialId: MaterialAssetId;
-  params: PainterlyParams & { bevel: number };
+  params: IbrMaterialParams;
   texture: Texture | null;
   beauty: ReturnType<typeof createPainterlyReflectionMaterial>;
   auxiliary: ReturnType<typeof createPainterlyReflectionMaterial>;
@@ -4175,9 +4025,7 @@ export class PainterlyShaderScene {
   private terrainAuthoringEnabled = false;
   private onTerrainBrushStroke: (worldX: number, worldZ: number, continued: boolean) => void;
   private groundNormalField: GroundNormalField;
-  private material: PBRMaterial;
   private illustrationMaterial: IllustrationGroundMaterial;
-  private plugin: PainterlyShaderMaterialPlugin;
   private groundTexture: RawTexture;
   private terrainNormalTexture: RawTexture;
   private shadeRampTexture: RawTexture;
@@ -4194,7 +4042,7 @@ export class PainterlyShaderScene {
   private editorCubeShadowLight: DirectionalLight;
   private editorCubeShadowGenerator: ShadowGenerator;
   private editorCube: Mesh;
-  private editorCubeMaterial: PBRMaterial;
+  private editorCubeMaterial: ReturnType<typeof createPainterlyReflectionMaterial>;
   private editorCubeGizmos: GizmoManager;
   private editorCubePointerAbort = new AbortController();
   private editorCubeSelected = true;
@@ -4218,6 +4066,8 @@ export class PainterlyShaderScene {
   private projectMaterials: ProjectMaterialsV1 | null = null;
   private projectTextures: ProjectTexturesV1 | null = null;
   private projectMaterialCache = new Map<MaterialAssetId, Material>();
+  private authoredIbrMaterialCache = new Map<Material, Material>();
+  private authoredIbrFallbackMaterial: Material | null = null;
   private runtimePainterlyObjects = new Map<
     SceneObjectId,
     RuntimePainterlyObjectResources
@@ -4260,10 +4110,6 @@ export class PainterlyShaderScene {
   private foliage = new Map<string, PainterlyBladeCover | PainterlyFoliageCover | PainterlyShrubCover>();
   private shrubAssetCache: ShrubAssetGeometryCache;
   private textures = new Map<string, Texture>();
-  private productionAlbedo: Texture;
-  private productionNormal: Texture;
-  private productionOrm: Texture;
-  private sharedDetail: Texture;
   private config: CompiledMeadow;
   private tourGeometryConfig: CompiledMeadow | null = null;
   private debugView: TerrainDebugView = 'final';
@@ -4524,10 +4370,6 @@ export class PainterlyShaderScene {
     this.editorCubeShadowGenerator.normalBias = 0.02;
     this.editorCubeShadowGenerator.setDarkness(0);
 
-    this.sharedDetail = this.loadTexture(TERRAIN_REFERENCE_ASSETS.sharedDetail, false);
-    this.productionAlbedo = this.loadTexture(TERRAIN_REFERENCE_ASSETS.productionAlbedo, true);
-    this.productionNormal = this.loadTexture(TERRAIN_REFERENCE_ASSETS.productionNormal, false);
-    this.productionOrm = this.loadTexture(TERRAIN_REFERENCE_ASSETS.productionOrm, false);
     this.groundKey = JSON.stringify(initialConfig.groundColorExpr);
     const groundBuildStartedAt = performance.now();
     const initialGroundData = generateGroundTextureData(
@@ -4599,18 +4441,6 @@ export class PainterlyShaderScene {
       false,
       Texture.BILINEAR_SAMPLINGMODE,
     );
-    this.material = new PBRMaterial('painterly-sandbox-material', this.scene);
-    this.material.albedoColor = Color3.White();
-    this.material.albedoTexture = this.groundTexture;
-    this.material.metallic = 0;
-    this.material.roughness = initialConfig.pbr.baseRoughness;
-    this.plugin = new PainterlyShaderMaterialPlugin(
-      this.material,
-      this.sharedDetail,
-      this.groundTexture,
-      this.bladeDebugTexture,
-      initialConfig,
-    );
     this.terrain = MeshBuilder.CreateGround(
       'painterly-sandbox-field',
       {
@@ -4630,8 +4460,7 @@ export class PainterlyShaderScene {
     );
     this.illustrationMaterial.enablePropShadow(this.shadowGenerator);
     this.illustrationMaterial.updateFromConfig(initialConfig);
-    this.terrain.material =
-      initialConfig.groundShading === 'illustration' ? this.illustrationMaterial : this.material;
+    this.terrain.material = this.illustrationMaterial;
     // The old crossed-card silhouette testbed is retired: the shrub layer
     // (PainterlyShrubCover + ShrubIllustrationMaterial) is its formalized successor.
     this.terrain.receiveShadows = true;
@@ -4652,10 +4481,19 @@ export class PainterlyShaderScene {
         0,
       );
     }
-    this.editorCubeMaterial = new PBRMaterial('terrain-editor-cube-material', this.scene);
-    this.editorCubeMaterial.albedoColor = Color3.FromHexString('#c9894b');
-    this.editorCubeMaterial.metallic = 0;
-    this.editorCubeMaterial.roughness = 0.72;
+    this.editorCubeMaterial = createPainterlyReflectionMaterial(
+      this.scene,
+      this.environmentTexture,
+      { surface: 'ibr-diffuse', frameUniforms: this.frameUniforms },
+    );
+    const editorCubeDefinition = createIbrMaterialDefinition('ibr-diffuse');
+    editorCubeDefinition.params.baseColor = '#c9894b';
+    applyPainterlyParams(this.editorCubeMaterial, editorCubeDefinition.params);
+    applyPainterlyBevelNormal(
+      this.editorCubeMaterial,
+      { shape: 0, halfExtents: [1, 1, 1] },
+      0,
+    );
     this.editorCube = MeshBuilder.CreateBox(
       'terrain-editor-cube',
       { size: 1 },
@@ -5521,6 +5359,7 @@ export class PainterlyShaderScene {
 
   setProjectModels(models: ProjectModelsV1): void {
     this.projectModels = structuredClone(models);
+    this.disposeAuthoredIbrMaterialCache();
     for (const [assetId, template] of this.importedModelTemplates) {
       const asset = this.projectModels.assets[assetId];
       if (!asset || modelAssetSignature(asset) !== template.signature) {
@@ -5533,6 +5372,7 @@ export class PainterlyShaderScene {
     }
     if (this.placementSource?.kind === 'model')
       this.ensureImportedModelTemplate(this.placementSource.assetId);
+    this.applyProjectMaterialAssignments();
   }
 
   private isTerrainMesh(mesh: AbstractMesh): boolean {
@@ -5765,7 +5605,6 @@ export class PainterlyShaderScene {
       this.terrainSurfaceTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
       this.terrainSurfaceTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
     }
-    this.material.albedoTexture = this.terrainSurfaceTexture;
     this.illustrationMaterial.setTexture('groundTexture', this.terrainSurfaceTexture);
     void this.updateTexturedTerrainSurface(terrain, surfaceRevision).catch((error: unknown) =>
       this.onError(`Terrain surface texture failed: ${error instanceof Error ? error.message : String(error)}`),
@@ -5777,12 +5616,18 @@ export class PainterlyShaderScene {
         this.scene,
       );
       mesh.position.set(water.position[0], water.height, water.position[1]);
-      const material = new StandardMaterial(`terrain-water-material:${water.id}`, this.scene);
-      material.diffuseColor = Color3.FromHexString(water.color);
-      material.specularColor = new Color3(0.7, 0.8, 0.9);
-      material.alpha = Math.max(0, Math.min(1, water.opacity));
-      material.backFaceCulling = false;
+      const material = createPainterlyReflectionMaterial(
+        this.scene,
+        this.environmentTexture,
+        { surface: 'ibr-glass', frameUniforms: this.frameUniforms },
+      );
+      const glass = createIbrMaterialDefinition('ibr-glass');
+      glass.params.baseColor = water.color;
+      glass.params.opacity = Math.max(0, Math.min(1, water.opacity));
+      applyPainterlyParams(material, glass.params);
+      applyPainterlyBevelNormal(material, { shape: 0, halfExtents: [1, 1, 1] }, 0);
       mesh.material = material;
+      mesh.onDisposeObservable.add(() => material.dispose(false, true));
       mesh.isPickable = false;
       this.terrainWaterMeshes.push(mesh);
     }
@@ -5804,6 +5649,84 @@ export class PainterlyShaderScene {
     for (const material of this.projectMaterialCache.values())
       material.dispose(false, true);
     this.projectMaterialCache.clear();
+  }
+
+  private disposeAuthoredIbrMaterialCache(): void {
+    for (const material of this.authoredIbrMaterialCache.values())
+      material.dispose(false, false);
+    this.authoredIbrMaterialCache.clear();
+    this.authoredIbrFallbackMaterial?.dispose(false, false);
+    this.authoredIbrFallbackMaterial = null;
+  }
+
+  /**
+   * Imported material metadata is an input format, never a rendering path.
+   * Preserve the authored base color, texture, and alpha while translating
+   * every unassigned model slot to a built-in IBR surface before it is shown.
+   */
+  private createAuthoredIbrMaterial(authored: Material | null): Material {
+    if (!authored && this.authoredIbrFallbackMaterial)
+      return this.authoredIbrFallbackMaterial;
+    if (authored) {
+      const cached = this.authoredIbrMaterialCache.get(authored);
+      if (cached) return cached;
+    }
+
+    type AuthoredAppearance = Material & {
+      albedoColor?: Color3;
+      diffuseColor?: Color3;
+      albedoTexture?: BaseTexture | null;
+      diffuseTexture?: BaseTexture | null;
+      opacityTexture?: BaseTexture | null;
+      subSurface?: { isRefractionEnabled?: boolean };
+    };
+    const source = authored as AuthoredAppearance | null;
+    const color = source?.albedoColor ?? source?.diffuseColor ?? Color3.White();
+    const texture = source?.albedoTexture ?? source?.diffuseTexture ?? null;
+    const opacity = Math.max(0, Math.min(1, source?.alpha ?? 1));
+    const transparent =
+      opacity < 0.999 ||
+      Boolean(source?.opacityTexture) ||
+      source?.subSurface?.isRefractionEnabled === true ||
+      source?.needAlphaBlending() === true;
+    const definition = createIbrMaterialDefinition(
+      transparent ? 'ibr-glass' : 'ibr-diffuse',
+    );
+    definition.params.baseColor = color.toHexString();
+    definition.params.opacity = transparent ? opacity : 1;
+    const material = createPainterlyReflectionMaterial(
+      this.scene,
+      this.environmentTexture,
+      {
+        surface: definition.kind,
+        baseColorTexture: texture,
+        frameUniforms: this.frameUniforms,
+      },
+    );
+    material.name = `${authored?.name?.trim() || 'Imported material'} (IBR)`;
+    if (!transparent) material.backFaceCulling = source?.backFaceCulling ?? true;
+    applyPainterlyParams(material, definition.params);
+    const uvTexture = texture as (BaseTexture & {
+      uScale?: number;
+      vScale?: number;
+      uOffset?: number;
+      vOffset?: number;
+      wAng?: number;
+    }) | null;
+    material.setVector2(
+      'uUvScale',
+      new Vector2(uvTexture?.uScale ?? 1, uvTexture?.vScale ?? 1),
+    );
+    material.setVector2(
+      'uUvOffset',
+      new Vector2(uvTexture?.uOffset ?? 0, uvTexture?.vOffset ?? 0),
+    );
+    material.setFloat('uUvRotation', uvTexture?.wAng ?? 0);
+    applyPainterlyBevelNormal(material, { shape: 0, halfExtents: [1, 1, 1] }, 0);
+
+    if (authored) this.authoredIbrMaterialCache.set(authored, material);
+    else this.authoredIbrFallbackMaterial = material;
+    return material;
   }
 
   private disposeRuntimePainterlyObject(objectId: SceneObjectId): void {
@@ -5895,11 +5818,11 @@ export class PainterlyShaderScene {
     const asset = this.projectMaterials?.assets[materialId];
     if (!asset) return null;
     const compiled = compileMaterialGraph(asset.name, asset.graph);
-    if (compiled.definition.kind !== 'painterly-reflection') return null;
     const texture = this.createCompiledMaterialTexture(compiled);
     const materialOptions = {
       baseColorTexture: texture,
       frameUniforms: this.frameUniforms,
+      surface: compiled.definition.kind,
     };
     const beauty = createPainterlyReflectionMaterial(
       this.scene,
@@ -5959,28 +5882,20 @@ export class PainterlyShaderScene {
     if (!asset) return null;
     const compiled = compileMaterialGraph(asset.name, asset.graph);
     const texture = this.createCompiledMaterialTexture(compiled);
-    let material: Material;
-    if (compiled.definition.kind === 'pbr') {
-      const pbr = new PBRMaterial(`project-material:${materialId}`, this.scene);
-      pbr.name = asset.name;
-      pbr.albedoColor = Color3.FromHexString(compiled.definition.params.baseColor);
-      pbr.albedoTexture = texture;
-      pbr.metallic = compiled.definition.params.metallic;
-      pbr.roughness = compiled.definition.params.roughness;
-      material = pbr;
-    } else {
-      const painterly = createPainterlyReflectionMaterial(
-        this.scene,
-        this.environmentTexture,
-        { baseColorTexture: texture, frameUniforms: this.frameUniforms },
-      );
-      painterly.name = asset.name;
-      applyPainterlyParams(painterly, compiled.definition.params);
-      painterly.setVector2('uUvScale', Vector2.FromArray(compiled.uv.scale));
-      painterly.setVector2('uUvOffset', Vector2.FromArray(compiled.uv.offset));
-      painterly.setFloat('uUvRotation', compiled.uv.rotation);
-      material = painterly;
-    }
+    const material = createPainterlyReflectionMaterial(
+      this.scene,
+      this.environmentTexture,
+      {
+        baseColorTexture: texture,
+        frameUniforms: this.frameUniforms,
+        surface: compiled.definition.kind,
+      },
+    );
+    material.name = asset.name;
+    applyPainterlyParams(material, compiled.definition.params);
+    material.setVector2('uUvScale', Vector2.FromArray(compiled.uv.scale));
+    material.setVector2('uUvOffset', Vector2.FromArray(compiled.uv.offset));
+    material.setFloat('uUvRotation', compiled.uv.rotation);
     this.projectMaterialCache.set(materialId, material);
     return material;
   }
@@ -6027,10 +5942,7 @@ export class PainterlyShaderScene {
         const materialAsset = assignment?.materialId
           ? this.projectMaterials?.assets[assignment.materialId]
           : null;
-        const painterly = materialAsset
-          ? compileMaterialGraph(materialAsset.name, materialAsset.graph).definition.kind ===
-            'painterly-reflection'
-          : false;
+        const painterly = Boolean(materialAsset);
         meshes.push({
           mesh,
           authored,
@@ -6081,7 +5993,7 @@ export class PainterlyShaderScene {
         }
         meshPlan.mesh.material = meshPlan.materialId
           ? this.createProjectMaterial(meshPlan.materialId)
-          : meshPlan.authored;
+          : this.createAuthoredIbrMaterial(meshPlan.authored);
       }
     }
     for (const objectId of [...this.runtimePainterlyObjects.keys()]) {
@@ -6893,25 +6805,6 @@ export class PainterlyShaderScene {
         );
       }
     }
-    this.plugin.update(config, debugView, referenceMode);
-    this.material.albedoTexture = referenceMode
-      ? this.productionAlbedo
-      : this.terrainSurfaceTexture ?? this.groundTexture;
-    this.material.bumpTexture = referenceMode ? this.productionNormal : this.terrainNormalTexture;
-    this.material.bumpTexture.level = referenceMode ? 0.55 : 1;
-    this.material.metallicTexture = referenceMode ? this.productionOrm : null;
-    this.material.useAmbientOcclusionFromMetallicTextureRed = referenceMode;
-    this.material.useRoughnessFromMetallicTextureGreen = referenceMode;
-    this.material.useMetallnessFromMetallicTextureBlue = referenceMode;
-    this.material.metallic = config.pbr.metallic;
-    this.material.roughness = config.pbr.baseRoughness;
-    this.sharedDetail.uScale = config.detail.tiling;
-    this.sharedDetail.vScale = config.detail.tiling;
-    this.material.detailMap.texture = referenceMode || config.stages.detailPbr ? this.sharedDetail : null;
-    this.material.detailMap.isEnabled = referenceMode || config.stages.detailPbr;
-    this.material.detailMap.diffuseBlendLevel = config.detail.diffuse;
-    this.material.detailMap.bumpLevel = config.detail.bump;
-    this.material.detailMap.roughnessBlendLevel = config.detail.roughness;
     this.illustrationMaterial.updateFromConfig(config);
     if (!specimen) {
       this.setTerrainMaterial(this.activeTerrainMaterial());
@@ -6944,7 +6837,6 @@ export class PainterlyShaderScene {
       interaction: specimen ? { ...config.interaction, sphereRadius: 0 } : config.interaction,
       terrain: this.scatterTerrainSurface(specimen),
       normalField: specimen ? FLAT_GROUND_NORMAL_FIELD : this.groundNormalField,
-      groundShading: specimen ? 'pbr' : config.groundShading,
       illustration: config.illustration,
     };
     const liveLayerIds = new Set<string>();
@@ -6999,7 +6891,6 @@ export class PainterlyShaderScene {
             ? cover
             : new PainterlyBladeCover(
                 this.scene,
-                this.interactionTrailTexture,
                 layer.id,
                 this.groundTexture,
                 this.terrainNormalTexture,
@@ -7026,7 +6917,7 @@ export class PainterlyShaderScene {
         const foliageCover =
           cover instanceof PainterlyFoliageCover
             ? cover
-            : new PainterlyFoliageCover(this.scene, this.shadowGenerator, this.interactionTrailTexture, layer.id);
+            : new PainterlyFoliageCover(this.scene, this.shadowGenerator, this.environmentTexture, layer.id);
         this.registerFoliageCover(layer.id, foliageCover, cover === undefined);
         // The stage flag tracks the layer's resolved model: flower-disc
         // layers ride flowerCover, broadleaf layers ride leafCover.
@@ -7150,7 +7041,6 @@ export class PainterlyShaderScene {
         : this.config.interaction,
       terrain: this.scatterTerrainSurface(specimen),
       normalField: specimen ? FLAT_GROUND_NORMAL_FIELD : this.groundNormalField,
-      groundShading: specimen ? 'pbr' : this.config.groundShading,
       illustration: this.config.illustration,
     };
     for (const layer of this.config.layers) {
@@ -7302,12 +7192,8 @@ export class PainterlyShaderScene {
     }
   }
 
-  /** Reference mode always shows the production PBR ground; the illustration
-   *  material only applies to the live composed terrain. */
   private activeTerrainMaterial(): Material {
-    return this.config.groundShading === 'illustration' && !this.referenceMode
-      ? this.illustrationMaterial
-      : this.material;
+    return this.illustrationMaterial;
   }
 
   private framePreviewSpecimen(layerId: string): void {
@@ -8085,7 +7971,7 @@ export class PainterlyShaderScene {
       groundVertices: this.terrainChunks.length
         ? this.terrainChunks.reduce((total, chunk) => total + chunk.getTotalVertices(), 0)
         : this.terrain.getTotalVertices(),
-      ready: this.scene.isReady() && this.material.isReady(this.terrain),
+      ready: this.scene.isReady() && this.illustrationMaterial.isReady(this.terrain),
       bladeRebuilds: foliage.bladeRebuilds,
       shrubRebuilds: foliage.shrubRebuilds,
     };
@@ -8424,6 +8310,7 @@ export class PainterlyShaderScene {
     this.importedModelLoads.clear();
     this.disposeRuntimePainterlyObjects();
     this.disposeProjectMaterialCache();
+    this.disposeAuthoredIbrMaterialCache();
     this.colorGradePostProcess.dispose(this.camera);
     this.postProcessingPipeline.dispose();
     this.editorCubePointerAbort.abort();

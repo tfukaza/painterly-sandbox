@@ -12,7 +12,6 @@ import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { Vector2, Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector.js';
 import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
-import type { BladeBendProfile } from './blade-geometry.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import type { CompiledMeadow } from './config.js';
 import {
@@ -22,7 +21,7 @@ import {
 import { terrainSunDirection } from './illustration-shading-math.js';
 
 // ---------------------------------------------------------------------------
-// Illustration materials: the "painted" look. Unlike the PBR path they bypass
+// Illustration materials implement the painted IBR look directly. They bypass
 // Babylon's light loop AND image processing (ACES/exposure), so authored
 // colors reach the screen unmodified — the shadow side is dark because it is
 // painted dark, not because less light arrives.
@@ -668,161 +667,6 @@ ${SHRUB_CARD_CUTOUT}
 }
 `;
 
-const BLADE_VERTEX_SHADER = `
-precision highp float;
-attribute vec3 position;
-attribute vec2 bladeBend;
-attribute float bladeRowIndex;
-attribute vec3 bladeTipColor;
-#include<instancesDeclaration>
-uniform mat4 viewProjection;
-uniform mat4 propShadowLightMatrix;
-uniform vec2 propShadowDepthValues;
-uniform float propShadowStrength;
-uniform float bladeAuthoredHeight;
-uniform float bladeSegmentLengths[12];
-uniform float bladeSegmentAngleWeights[12];
-uniform float ilWindSeed;
-uniform float ilWindAzimuth;
-uniform vec2 ilWindOffset;
-// x: tilt radians * layer influence, y: patch size, z: direction bias, w: bend exponent.
-uniform vec4 ilWindParams;
-varying vec3 vRootWorld;
-varying float vHeightRatio;
-varying vec4 vPositionFromLight;
-varying float vDepthMetric;
-varying vec3 vBladeTipColor;
-
-// Same wind field as the PBR blade plugin (bladeWindHash/bladeWindRgbNoise),
-// so mixed illustration/PBR layers sway to one coherent gust pattern.
-vec3 ilWindHash(vec2 lattice) {
-  vec3 projections = vec3(
-    dot(lattice, vec2(127.1, 311.7)),
-    dot(lattice, vec2(269.5, 183.3)),
-    dot(lattice, vec2(419.2, 371.9))
-  );
-  vec3 seedOffset = ilWindSeed * vec3(0.1031, 0.11369, 0.13787);
-  return fract(sin(projections + seedOffset) * 43758.5453);
-}
-vec3 ilWindNoise(vec2 point) {
-  vec2 cell = floor(point);
-  vec2 local = fract(point);
-  vec2 smoothLocal = local * local * local * (local * (local * 6.0 - 15.0) + 10.0);
-  vec3 lower = mix(ilWindHash(cell), ilWindHash(cell + vec2(1.0, 0.0)), smoothLocal.x);
-  vec3 upper = mix(ilWindHash(cell + vec2(0.0, 1.0)), ilWindHash(cell + vec2(1.0)), smoothLocal.x);
-  return mix(lower, upper, smoothLocal.y);
-}
-vec3 ilRotateAroundAxis(vec3 value, vec3 axis, float angle) {
-  float cosine = cos(angle);
-  float sine = sin(angle);
-  return value * cosine + cross(axis, value) * sine + axis * dot(axis, value) * (1.0 - cosine);
-}
-
-void main() {
-  #include<instancesVertex>
-  // Static bend/droop: rebuild the centerline from the authored segment
-  // profile exactly like the PBR blade plugin, so tip angle and droop read
-  // identically in both pipelines. Zeroed profile (not yet pushed) keeps the
-  // authored straight geometry.
-  vec3 positionUpdated = position;
-  if (bladeSegmentLengths[0] > 0.0) {
-    vec2 bentCenter = vec2(0.0);
-    for (int bladeSegment = 0; bladeSegment < 12; bladeSegment++) {
-      float segmentActive = step(float(bladeSegment) + 0.5, bladeRowIndex);
-      float segmentAngle = bladeBend.x * bladeSegmentAngleWeights[bladeSegment];
-      bentCenter += vec2(cos(segmentAngle), sin(segmentAngle)) * (bladeSegmentLengths[bladeSegment] * segmentActive);
-    }
-    positionUpdated.y = bentCenter.x;
-    positionUpdated.z = bentCenter.y;
-  }
-  vec4 worldPos = finalWorld * vec4(positionUpdated, 1.0);
-  // The instance translation IS the blade root; the whole blade colors itself
-  // from the ground at that one point so the root seam is invisible.
-  vRootWorld = vec3(finalWorld[3][0], finalWorld[3][1], finalWorld[3][2]);
-  vHeightRatio = clamp(position.y / max(bladeAuthoredHeight, 0.001), 0.0, 1.0);
-  // Per-instance authored tip color (the material node's Tip color port,
-  // ramp/random driven), evaluated per blade at build time. Stored linear
-  // for the PBR pipeline; gamma-encoded in the fragment for WYSIWYG paint.
-  vBladeTipColor = bladeTipColor;
-  // Wind sway: a rigid lean of the whole non-root blade around its root
-  // (the PBR plugin's tilt term; the progressive curl is not ported yet).
-  if (ilWindParams.x > 0.0 && position.y > 0.0001) {
-    vec2 travel = vec2(cos(ilWindAzimuth), sin(ilWindAzimuth));
-    vec2 point = (vRootWorld.xz - ilWindOffset) / max(ilWindParams.y, 0.0001);
-    vec3 gust = ilWindNoise(point);
-    vec2 encoded = gust.rg * 2.0 - 1.0;
-    float encodedLength = length(encoded);
-    vec2 localDirection = encodedLength > 0.0001 ? encoded / encodedLength : travel;
-    vec2 mixed = mix(localDirection, travel, ilWindParams.z);
-    float mixedLength = length(mixed);
-    vec2 direction = mixedLength > 0.0001 ? mixed / mixedLength : travel;
-    float magnitude = pow(gust.b, ilWindParams.w);
-    float angle = ilWindParams.x * magnitude * bladeBend.y;
-    vec3 axis = normalize(vec3(direction.y, 0.0, -direction.x));
-    worldPos.xyz = vRootWorld + ilRotateAroundAxis(worldPos.xyz - vRootWorld, axis, angle);
-  }
-${PROP_SHADOW_VERTEX}
-  gl_Position = viewProjection * worldPos;
-}
-`;
-
-const BLADE_FRAGMENT_SHADER = `
-precision highp float;
-#include<${BAND_INCLUDE}>
-#include<${EDGE_BREAK_INCLUDE}>
-#include<${PROP_SHADOW_INCLUDE}>
-varying vec3 vRootWorld;
-varying float vHeightRatio;
-varying vec4 vPositionFromLight;
-varying float vDepthMetric;
-varying vec3 vBladeTipColor;
-uniform sampler2D groundTexture;
-uniform sampler2D terrainNormalTexture;
-uniform sampler2D edgeBrushTexture;
-uniform sampler2D shadeRampTexture;
-uniform sampler2D shadeNoiseTexture;
-uniform highp sampler2DShadow propShadowSampler;
-uniform vec2 propShadowMapSizeAndInverse;
-uniform float propShadowStrength;
-uniform vec3 sunDirection;
-uniform vec3 bandParams;
-uniform vec4 edgeBreakParams;
-uniform float bladeWorldSize;
-uniform float bladeTipLift;
-uniform vec3 bladeHighlightParams;
-void main() {
-  vec2 uv = vRootWorld.xz / bladeWorldSize + 0.5;
-  vec3 paint = texture2D(groundTexture, uv).rgb;
-  // Shade with the GROUND's normal at the root, not the blade's own — the
-  // blade must be the exact color of the terrain pixel beneath it, so the
-  // only visible contrast is where the blade crosses a band boundary.
-  vec3 tangentGroundNormal = texture2D(terrainNormalTexture, uv).rgb * 2.0 - 1.0;
-  vec3 groundNormal = normalize(
-    vec3(tangentGroundNormal.x, tangentGroundNormal.z, tangentGroundNormal.y)
-  );
-  float jag = illustrationEdgeBreak(vRootWorld.xz, edgeBrushTexture, edgeBreakParams);
-  float factor = illustrationShadeFactor(groundNormal, sunDirection, bandParams.x + jag, bandParams.y, bandParams.z);
-  float visibility = illustrationPropShadow(
-    vPositionFromLight, vDepthMetric, propShadowSampler, propShadowMapSizeAndInverse,
-    propShadowStrength);
-  factor = min(factor, mix(1.0, visibility, propShadowStrength));
-  float shadeNoise = texture2D(shadeNoiseTexture, uv).r;
-  factor = clamp(factor + (shadeNoise - 0.5) * (1.0 - factor), 0.0, 1.0);
-  vec3 tint = texture2D(shadeRampTexture, vec2(factor, 0.5)).rgb;
-  vec3 color = paint * tint;
-  color *= mix(1.0, bladeTipLift, vHeightRatio);
-  // Fake-alpha highlight: the tip color fades in up the blade while the lower
-  // blade stays painted as the ground beneath it, so roots melt away without
-  // alpha blending. Scaled by the final shade factor: lit side only. The tip
-  // color is the per-instance authored Tip color (port-driven ramps included),
-  // gamma-encoded from its linear buffer form for WYSIWYG paint.
-  vec3 highlightColor = pow(max(vBladeTipColor, vec3(0.0)), vec3(1.0 / 2.2));
-  float highlightFade = smoothstep(bladeHighlightParams.y, bladeHighlightParams.z, vHeightRatio);
-  color = mix(color, highlightColor, highlightFade * bladeHighlightParams.x * factor);
-  gl_FragColor = vec4(color, 1.0);
-}
-`;
-
 const SHRUB_CORE_VERTEX_SHADER = `
 precision highp float;
 attribute vec3 position;
@@ -964,7 +808,7 @@ void main() {
 
 let shadersRegistered = false;
 
-function registerShaders(): void {
+export function registerShaders(): void {
   if (shadersRegistered) return;
   shadersRegistered = true;
   Effect.IncludesShadersStore[BAND_INCLUDE] = `
@@ -1070,8 +914,6 @@ float illustrationPropShadow(
   Effect.ShadersStore['illustrationShrubLeafFragmentShader'] = SHRUB_LEAF_FRAGMENT_SHADER;
   Effect.ShadersStore['illustrationShrubCoreVertexShader'] = SHRUB_CORE_VERTEX_SHADER;
   Effect.ShadersStore['illustrationShrubCoreFragmentShader'] = SHRUB_CORE_FRAGMENT_SHADER;
-  Effect.ShadersStore['illustrationBladeVertexShader'] = BLADE_VERTEX_SHADER;
-  Effect.ShadersStore['illustrationBladeFragmentShader'] = BLADE_FRAGMENT_SHADER;
 }
 
 /**
@@ -1079,7 +921,7 @@ float illustrationPropShadow(
  * texture later without a shader recompile. Gray (not white) keeps the signed
  * `value - 0.5` perturbation neutral at any mix.
  */
-function brushFallbackTexture(scene: Scene): RawTexture {
+export function brushFallbackTexture(scene: Scene): RawTexture {
   const cached = BRUSH_FALLBACKS.get(scene);
   if (cached) return cached;
   const texture = new RawTexture(
@@ -1245,13 +1087,13 @@ function attachCameraPosition(material: ShaderMaterial, scene: Scene): void {
 }
 
 /** Uniform/sampler names shared by every material that takes the PCF tap. */
-const PROP_SHADOW_UNIFORMS = [
+export const PROP_SHADOW_UNIFORMS = [
   'propShadowLightMatrix',
   'propShadowDepthValues',
   'propShadowMapSizeAndInverse',
   'propShadowStrength',
 ];
-const PROP_SHADOW_SAMPLER = 'propShadowSampler';
+export const PROP_SHADOW_SAMPLER = 'propShadowSampler';
 
 /**
  * Per-frame manual binding of the scene ShadowGenerator: the stock
@@ -1259,7 +1101,7 @@ const PROP_SHADOW_SAMPLER = 'propShadowSampler';
  * ShaderMaterials do not carry, so the transform/map/depth range are pushed
  * as ordinary uniforms on every bind instead.
  */
-function attachPropShadow(material: ShaderMaterial, generator: ShadowGenerator): void {
+export function attachPropShadow(material: ShaderMaterial, generator: ShadowGenerator): void {
   const size = generator.getShadowMap()?.getSize().width ?? 1;
   material.setVector2('propShadowMapSizeAndInverse', new Vector2(size, 1 / size));
   material.onBindObservable.add(() => {
@@ -1351,7 +1193,7 @@ export class IllustrationGroundMaterial extends ShaderMaterial {
 
 /** Sun, band, and jag uniforms — shared by ground and blades so both evaluate
  *  byte-identical shading. Shade colors live in the baked ramp LUT. */
-function applyIllustrationShadingUniforms(
+export function applyIllustrationShadingUniforms(
   material: ShaderMaterial,
   config: IllustrationShadingConfig,
 ): void {
@@ -1371,165 +1213,6 @@ function applyEdgeBreakUniform(material: ShaderMaterial, config: IllustrationSha
   );
 }
 
-/**
- * Contour-blade material: renders the existing thin-instanced blade meshes
- * with the terrain's own paint. Each blade samples ground color and ground
- * normal at its root, so roots vanish into the terrain and contrast appears
- * only where a blade crosses a band boundary on screen.
- */
-export class IllustrationBladeMaterial extends ShaderMaterial {
-  constructor(
-    scene: Scene,
-    layerId: string,
-    groundTexture: BaseTexture,
-    terrainNormalTexture: BaseTexture,
-    shadeRampTexture: BaseTexture,
-    shadeNoiseTexture: BaseTexture,
-    worldSize: number,
-  ) {
-    registerShaders();
-    super(`illustration-blade-material:${layerId}`, scene, 'illustrationBlade', {
-      attributes: ['position', 'bladeBend', 'bladeRowIndex', 'bladeTipColor'],
-      uniforms: [
-        'world',
-        'viewProjection',
-        'sunDirection',
-        'bandParams',
-        'edgeBreakParams',
-        'bladeWorldSize',
-        'bladeTipLift',
-        'bladeAuthoredHeight',
-        'bladeSegmentLengths',
-        'bladeSegmentAngleWeights',
-        'bladeHighlightParams',
-        'ilWindSeed',
-        'ilWindAzimuth',
-        'ilWindOffset',
-        'ilWindParams',
-        ...PROP_SHADOW_UNIFORMS,
-      ],
-      samplers: [
-        'groundTexture',
-        'terrainNormalTexture',
-        'edgeBrushTexture',
-        'shadeRampTexture',
-        'shadeNoiseTexture',
-        PROP_SHADOW_SAMPLER,
-      ],
-    });
-    this.setFloat('propShadowStrength', 1);
-    // The blade mesh carries explicit front and back faces.
-    this.backFaceCulling = true;
-    this.setTexture('groundTexture', groundTexture);
-    this.setTexture('terrainNormalTexture', terrainNormalTexture);
-    this.setTexture('edgeBrushTexture', brushFallbackTexture(scene));
-    this.setTexture('shadeRampTexture', shadeRampTexture);
-    this.setTexture('shadeNoiseTexture', shadeNoiseTexture);
-    this.setFloat('bladeWorldSize', worldSize);
-    // Slight value lift toward the tip keeps blades legible inside a band
-    // without breaking the root color match.
-    this.setFloat('bladeTipLift', 1.06);
-    this.setFloat('bladeAuthoredHeight', 1);
-    this.setVector3('sunDirection', new Vector3(0, 1, 0));
-    this.setVector3('bandParams', new Vector3(0.25, 0.06, 0));
-    this.setVector4('edgeBreakParams', new Vector4(0.35, 0.12, 0.05, 0));
-    this.setVector3('bladeHighlightParams', new Vector3(0, 0.35, 0.7));
-    this.setFloat('ilWindSeed', 0);
-    this.setFloat('ilWindAzimuth', 0);
-    this.setVector2('ilWindOffset', new Vector2(0, 0));
-    this.setVector4('ilWindParams', new Vector4(0, 12, 0.5, 1));
-  }
-
-  private windSpeed = 0;
-  private windAzimuthRadians = 0;
-  private windOffsetX = 0;
-  private windOffsetZ = 0;
-
-  setAuthoredHeight(height: number): void {
-    this.setFloat('bladeAuthoredHeight', Math.max(0.001, height));
-  }
-
-  /** The authored segment bend profile, zero-padded like the PBR plugin's. */
-  setBendProfile(profile: BladeBendProfile): void {
-    const lengths = new Array<number>(12).fill(0);
-    const weights = new Array<number>(12).fill(0);
-    profile.segmentLengths.slice(0, 12).forEach((value, index) => (lengths[index] = value));
-    profile.segmentAngleWeights.slice(0, 12).forEach((value, index) => (weights[index] = value));
-    this.setFloats('bladeSegmentLengths', lengths);
-    this.setFloats('bladeSegmentAngleWeights', weights);
-  }
-
-  /** Mirrors the PBR plugin's wind uniforms so both pipelines share one gust field. */
-  setWind(
-    seed: number,
-    patchSize: number,
-    tiltDegrees: number,
-    layerInfluence: number,
-    azimuthDegrees: number,
-    directionBias: number,
-    bendExponent: number,
-    speed: number,
-  ): void {
-    this.windAzimuthRadians = (azimuthDegrees * Math.PI) / 180;
-    this.windSpeed = Math.max(0, speed);
-    this.setFloat('ilWindSeed', seed);
-    this.setFloat('ilWindAzimuth', this.windAzimuthRadians);
-    this.setVector4(
-      'ilWindParams',
-      new Vector4(
-        Math.max(0, (tiltDegrees * Math.PI) / 180) * Math.max(0, layerInfluence),
-        Math.max(0.0001, patchSize),
-        Math.max(0, Math.min(1, directionBias)),
-        Math.max(0.05, bendExponent),
-      ),
-    );
-  }
-
-  /** Scrolls the gust field exactly like BladeLightingPlugin.advanceWind. */
-  advanceWind(deltaSeconds: number): void {
-    const step = Math.max(0, Math.min(0.05, Number.isFinite(deltaSeconds) ? deltaSeconds : 0));
-    const distance = this.windSpeed * step;
-    if (distance === 0) return;
-    this.windOffsetX += Math.cos(this.windAzimuthRadians) * distance;
-    this.windOffsetZ += Math.sin(this.windAzimuthRadians) * distance;
-    this.setVector2('ilWindOffset', new Vector2(this.windOffsetX, this.windOffsetZ));
-  }
-
-  /**
-   * The fake-alpha bright-tip mix; blend 0 keeps the ordinary contour look.
-   * The highlight color itself rides the per-instance bladeTipColor buffer
-   * (the material node's Tip color port), not a uniform.
-   */
-  setHighlight(blend: number, fadeStart: number, fadeEnd: number): void {
-    // A single NaN uniform corrupts every blade's color mix, so non-finite
-    // inputs (e.g. params missing from an older document) disable the
-    // highlight instead of propagating.
-    const safe = (value: number, fallback: number): number =>
-      Number.isFinite(value) ? value : fallback;
-    const start = Math.max(0, Math.min(1, safe(fadeStart, 0.35)));
-    this.setVector3(
-      'bladeHighlightParams',
-      new Vector3(
-        Math.max(0, Math.min(1, safe(blend, 0))),
-        start,
-        Math.max(start + 0.001, safe(fadeEnd, 0.7)),
-      ),
-    );
-  }
-
-  enablePropShadow(generator: ShadowGenerator): void {
-    attachPropShadow(this, generator);
-  }
-
-  updateFromConfig(config: IllustrationShadingConfig): void {
-    applyIllustrationShadingUniforms(this, config);
-  }
-}
-
-/**
- * The shrub's solid center: a real source mesh with crisp toon banding whose
- * terminator is bitten by adjustable fractal noise anchored to its surface.
- */
 export class ShrubCoreMaterial extends ShaderMaterial {
   constructor(
     scene: Scene,
