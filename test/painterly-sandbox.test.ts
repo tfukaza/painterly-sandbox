@@ -163,6 +163,44 @@ describe('independent Painterly Sandbox experiment', () => {
     }
   });
 
+  it('ships the showcase train and loads it through the shared specular pipeline', () => {
+    const asset = 'public/models/terrain/train.glb';
+    assert.equal(fs.existsSync(asset), true);
+    assert.equal(fs.readFileSync(asset).subarray(0, 4).toString('ascii'), 'glTF');
+    const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+    assert.match(scene, /experimentAssetUrl\('models\/terrain\/train\.glb'\)/);
+    assert.match(scene, /'specular-train': train/);
+    assert.match(scene, /SHOWCASE_TRAIN_TARGET_LENGTH = 24/);
+    assert.match(
+      scene,
+      /VertexData\.ComputeNormals\(positions, geometry\.indices, geometry\.normals\)/,
+    );
+  });
+
+  it('ships the railway scenery with standard diffuse materials', () => {
+    for (const asset of [
+      'public/models/terrain/railroad-track.glb',
+      'public/models/terrain/wooden-station.glb',
+    ]) {
+      assert.equal(fs.existsSync(asset), true);
+      assert.equal(fs.readFileSync(asset).subarray(0, 4).toString('ascii'), 'glTF');
+    }
+
+    const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+    assert.match(
+      scene,
+      /experimentAssetUrl\('models\/terrain\/railroad-track\.glb'\)/,
+    );
+    assert.match(
+      scene,
+      /experimentAssetUrl\('models\/terrain\/wooden-station\.glb'\)/,
+    );
+    assert.match(scene, /prop\.root\.rotation\.y = Math\.PI \/ 2/);
+    assert.match(scene, /applyStandardDiffuseModel\(prop\)/);
+    assert.match(scene, /material = new StandardMaterial/);
+    assert.match(scene, /material\.specularColor = Color3\.Black\(\)/);
+  });
+
   it('keeps the blue-stripe train as a source-only asset outside the client build', async () => {
     const file = 'source-assets/showcase/blue-stripe-silver.glb';
     assert.equal(fs.existsSync(file), true);

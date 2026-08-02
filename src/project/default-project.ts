@@ -29,6 +29,7 @@ import {
   PROJECT_DOCUMENT_VERSION,
   PROJECT_ENVIRONMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
+  PROJECT_MODELS_VERSION,
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
@@ -225,6 +226,10 @@ export function createProjectFromCurrentState(
       kind: 'flat',
       size: [TERRAIN_WORLD_SIZE, TERRAIN_WORLD_SIZE],
       height: 0,
+    },
+    models: {
+      version: PROJECT_MODELS_VERSION,
+      assets: {},
     },
     materials: {
       version: PROJECT_MATERIALS_VERSION,

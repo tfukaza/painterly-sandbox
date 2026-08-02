@@ -317,7 +317,7 @@ function handleLineChange(request: LineChangeRequest): void {
               class:group-placement-ghost={snapshot.payload.kind === 'group'}
               class="node-placement-ghost"
               data-node-placement-preview={snapshot.payload.kind}
-              style={`width:${snapshot.size.width}px;height:${snapshot.size.height}px;transform:translate3d(${snapshot.position.x}px, ${snapshot.position.y}px, 0);`}
+              style={`width:${snapshot.size.width}px;height:${snapshot.size.height}px;`}
               aria-hidden="true"
             >
               <header>{snapshot.payload.label}</header>
@@ -510,7 +510,7 @@ function handleLineChange(request: LineChangeRequest): void {
   .add-node-popover {
     display: grid;
     width: min(350px, calc(50vw - 32px));
-    max-height: calc(100vh - 118px);
+    max-height: min(280px, calc(100vh - 118px));
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 12px;
     margin-top: 6px;

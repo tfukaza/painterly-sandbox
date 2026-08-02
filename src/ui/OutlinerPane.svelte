@@ -1,10 +1,11 @@
 <script lang="ts">
-import type { SceneObjectId } from '../project/ids.js';
+import type { ModelAssetId, SceneObjectId } from '../project/ids.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
   type BuiltinSceneObjectKind,
   type ProjectSceneObjectV1,
   type ProjectSceneV1,
+  type ProjectModelsV1,
 } from '../project/types.js';
 import { childObjectIds } from '../project/scene-operations.js';
 import {
@@ -20,6 +21,7 @@ interface OutlinerRow {
 }
 
 export let scene: ProjectSceneV1;
+export let models: ProjectModelsV1;
 export let selectedIds: readonly WorkspaceSelectionId[] = [];
 export let onSelect: (id: WorkspaceSelectionId, event: MouseEvent) => void;
 export let onVisibility: (id: SceneObjectId, visible: boolean) => void;
@@ -30,6 +32,8 @@ export let onUngroup: () => void;
 export let onMove: (direction: -1 | 1) => void;
 export let onReparent: (parentId: SceneObjectId | null) => void;
 export let onAdd: (builtin: BuiltinSceneObjectKind) => void;
+export let onImportModel: (file: File) => void | Promise<void>;
+export let onAddModel: (assetId: ModelAssetId) => void;
 
 let collapsedIds = new Set<SceneObjectId>();
 let addKind = '';
@@ -66,7 +70,15 @@ function addSelected(): void {
 }
 
 function objectKind(object: ProjectSceneObjectV1): string {
-  return object.source.kind === 'group' ? 'group' : object.source.builtin;
+  if (object.source.kind === 'group') return 'group';
+  return object.source.kind === 'builtin' ? object.source.builtin : 'model';
+}
+
+function importSelectedFile(event: Event): void {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) void onImportModel(file);
+  input.value = '';
 }
 
 $: rows = flattenScene(scene);
@@ -75,6 +87,9 @@ $: activeObject = activeId?.startsWith('object:')
   ? scene.objects[activeId]
   : undefined;
 $: canUngroup = activeObject?.source.kind === 'group';
+$: modelAssets = Object.values(models.assets).sort((left, right) =>
+  left.name.localeCompare(right.name),
+);
 </script>
 
 <aside class="editor-panel outliner-pane" aria-label="Outliner">
@@ -101,6 +116,43 @@ $: canUngroup = activeObject?.source.kind === 'group';
     <button disabled={!activeObject} aria-label="Move object up" on:click={() => onMove(-1)}>↑</button>
     <button disabled={!activeObject} aria-label="Move object down" on:click={() => onMove(1)}>↓</button>
   </div>
+
+  <section class="model-library" aria-label="Model asset library">
+    <header>
+      <div>
+        <span>Assets</span>
+        <h3>Models</h3>
+      </div>
+      <label class="model-import-button">
+        Import GLB
+        <input
+          class="visually-hidden"
+          type="file"
+          accept=".glb,model/gltf-binary"
+          aria-label="Import GLB model"
+          on:change={importSelectedFile}
+        />
+      </label>
+    </header>
+    {#if modelAssets.length === 0}
+      <p class="model-library-empty">Import a GLB to add reusable model assets.</p>
+    {:else}
+      <div class="model-asset-list" role="list">
+        {#each modelAssets as asset (asset.id)}
+          <div class="model-asset-row" role="listitem" data-model-asset-id={asset.id}>
+            <div>
+              <strong>{asset.name}</strong>
+              <span>{(asset.byteLength / 1024).toFixed(1)} KB · {asset.fileName}</span>
+            </div>
+            <button
+              aria-label={`Place model ${asset.name}`}
+              on:click={() => onAddModel(asset.id)}
+            >Place</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
 
   <div
     class="outliner-tree"

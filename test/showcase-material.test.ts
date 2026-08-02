@@ -34,7 +34,7 @@ describe('showcase material library', () => {
         3.200000047683716,
         2,
       ],
-      'specular-train': [48, 0.03, 2],
+      'specular-train': [48, 2.32, 2],
     });
     assert.equal(state.materials['painterly-specular'].params.bevel, 0.3);
     assert.equal(state.materials['painterly-specular'].params.baseColor, '#ffffff');

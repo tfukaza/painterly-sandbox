@@ -27,6 +27,7 @@ import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Frustum } from '@babylonjs/core/Maths/math.frustum.js';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { CreateScreenshotAsync } from '@babylonjs/core/Misc/screenshotTools.js';
+import type { AssetContainer } from '@babylonjs/core/assetContainer.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { BoundingInfo } from '@babylonjs/core/Culling/boundingInfo.js';
 import '@babylonjs/core/Culling/ray.js';
@@ -202,10 +203,14 @@ import {
 import { encodeShowcaseObjectId } from './showcase-object-id.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
+  type ModelAssetId,
   type SceneObjectId,
 } from '../project/ids.js';
+import { modelAssetBytes } from '../project/model-assets.js';
 import type {
   BuiltinSceneObjectKind,
+  ProjectModelsV1,
+  ProjectPlaceableSceneSourceV1,
   ProjectSceneObjectV1,
   ProjectSceneV1,
   ProjectTransformV1,
@@ -232,6 +237,16 @@ const STOP_SIGN_PROP = {
   height: 21.45,
 } as const;
 const SHOWCASE_TRAIN_TARGET_LENGTH = 24;
+const RAILROAD_TRACK_PROP = {
+  x: 48,
+  z: 2,
+  length: 30,
+} as const;
+const WOODEN_STATION_PROP = {
+  x: 64,
+  z: 2,
+  length: 20,
+} as const;
 
 export { CAMERA_PRESETS };
 export type { CameraPreset };
@@ -4098,11 +4113,12 @@ export interface PainterlyShaderSceneOptions {
     modifiers: SceneSelectionModifiers,
   ) => void;
   initialProjectScene?: ProjectSceneV1;
+  initialProjectModels?: ProjectModelsV1;
   onSceneObjectTransformsChange?: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
   ) => void;
   onSceneObjectPlacement?: (
-    builtin: BuiltinSceneObjectKind,
+    source: ProjectPlaceableSceneSourceV1,
     position: ProjectVector3,
   ) => void;
   showcaseEnabled?: boolean;
@@ -4116,8 +4132,7 @@ export interface SceneSelectionModifiers {
 
 export type SceneViewportToolMode = 'select' | 'move' | 'rotate' | 'scale';
 
-interface SceneRuntimeHandle {
-  objectId: SceneObjectId;
+interface SceneRuntimeTemplate {
   sourceKey: string;
   root: TransformNode;
   pickMeshes: AbstractMesh[];
@@ -4125,6 +4140,16 @@ interface SceneRuntimeHandle {
   rotationOffset: Vector3;
   scaleFactor: Vector3;
   owned: boolean;
+}
+
+interface SceneRuntimeHandle extends SceneRuntimeTemplate {
+  objectId: SceneObjectId;
+}
+
+interface ImportedModelTemplate extends SceneRuntimeTemplate {
+  assetId: ModelAssetId;
+  signature: string;
+  container: AssetContainer;
 }
 
 const BUILTIN_SOURCE_SCENE_IDS: Record<
@@ -4145,9 +4170,26 @@ const BUILTIN_SOURCE_SCENE_IDS: Record<
 };
 
 function sceneSourceKey(object: ProjectSceneObjectV1): string {
-  return object.source.kind === 'group'
-    ? 'group'
-    : `builtin:${object.source.builtin}`;
+  if (object.source.kind === 'group') return 'group';
+  return object.source.kind === 'builtin'
+    ? `builtin:${object.source.builtin}`
+    : `model:${object.source.assetId}`;
+}
+
+function placementSourceKey(source: ProjectPlaceableSceneSourceV1): string {
+  return source.kind === 'builtin'
+    ? `builtin:${source.builtin}`
+    : `model:${source.assetId}`;
+}
+
+function modelAssetSignature(
+  asset: ProjectModelsV1['assets'][string],
+): string {
+  return [
+    asset.byteLength,
+    asset.contentBase64.slice(0, 32),
+    asset.contentBase64.slice(-32),
+  ].join(':');
 }
 
 const SHOWCASE_SCENE_OBJECT_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
@@ -4234,20 +4276,23 @@ export class PainterlyShaderScene {
     modifiers: SceneSelectionModifiers,
   ) => void;
   private projectScene: ProjectSceneV1 | null = null;
+  private projectModels: ProjectModelsV1 | null = null;
   private onSceneObjectTransformsChange: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
   ) => void;
   private sceneRuntimeHandles = new Map<SceneObjectId, SceneRuntimeHandle>();
+  private importedModelTemplates = new Map<ModelAssetId, ImportedModelTemplate>();
+  private importedModelLoads = new Map<ModelAssetId, Promise<void>>();
   private sceneTransformDrag: {
     activeId: SceneObjectId;
     pivot: ProjectTransformV1;
     transforms: Map<SceneObjectId, ProjectTransformV1>;
   } | null = null;
-  private placementBuiltin: BuiltinSceneObjectKind | null = null;
-  private placementPreview: SceneRuntimeHandle | null = null;
+  private placementSource: ProjectPlaceableSceneSourceV1 | null = null;
+  private placementPreview: SceneRuntimeTemplate | null = null;
   private placementPosition: ProjectVector3 = [0, 0, 0];
   private onSceneObjectPlacement: (
-    builtin: BuiltinSceneObjectKind,
+    source: ProjectPlaceableSceneSourceV1,
     position: ProjectVector3,
   ) => void;
   private showcaseObjectVisibility = Object.fromEntries(
@@ -4262,6 +4307,9 @@ export class PainterlyShaderScene {
   private showcaseProbeInvalidationTimer: number | null = null;
   private showcaseProbePendingInvalidations = new Set<ShowcaseObjectId>();
   private showcaseTrainLoadStarted = false;
+  private railwaySceneLoadStarted = false;
+  private railroadTrack: GroundedProp | null = null;
+  private woodenStation: GroundedProp | null = null;
   private rustedCar: GroundedProp | null = null;
   private stopSign: GroundedProp | null = null;
   private relicReady = false;
@@ -4358,6 +4406,9 @@ export class PainterlyShaderScene {
     this.onSceneObjectPlacement = options.onSceneObjectPlacement ?? (() => {});
     this.projectScene = options.initialProjectScene
       ? structuredClone(options.initialProjectScene)
+      : null;
+    this.projectModels = options.initialProjectModels
+      ? structuredClone(options.initialProjectModels)
       : null;
     this.config = structuredClone(initialConfig);
     this.postProcessingSettings = structuredClone(initialConfig.postProcessing);
@@ -5422,10 +5473,13 @@ export class PainterlyShaderScene {
         );
         pointerStart = null;
         if (moved > 5) return;
-        if (this.placementBuiltin) {
+        if (this.placementSource) {
           const position = this.updatePlacementPreviewFromPointer();
           if (position) {
-            this.onSceneObjectPlacement(this.placementBuiltin, position);
+            this.onSceneObjectPlacement(
+              structuredClone(this.placementSource),
+              position,
+            );
           }
           return;
         }
@@ -5563,6 +5617,80 @@ export class PainterlyShaderScene {
         `Specular train failed: ${error instanceof Error ? error.message : String(error)}`,
       ),
     );
+  }
+
+  private applyStandardDiffuseModel(prop: GroundedProp): void {
+    const replacements = new Map<Material | null, StandardMaterial>();
+    for (const [index, mesh] of prop.meshes.entries()) {
+      const source = mesh.material;
+      let material = replacements.get(source) ?? null;
+      if (!material) {
+        material = new StandardMaterial(
+          `${prop.name}-diffuse-${index}`,
+          this.scene,
+        );
+        material.specularColor = Color3.Black();
+        if (source instanceof PBRMaterial) {
+          material.diffuseColor.copyFrom(source.albedoColor);
+          material.diffuseTexture = source.albedoTexture;
+          material.alpha = source.alpha;
+          material.backFaceCulling = source.backFaceCulling;
+        } else if (source instanceof StandardMaterial) {
+          material.diffuseColor.copyFrom(source.diffuseColor);
+          material.diffuseTexture = source.diffuseTexture;
+          material.alpha = source.alpha;
+          material.backFaceCulling = source.backFaceCulling;
+        } else {
+          material.diffuseColor = Color3.FromHexString('#8f806c').toLinearSpace();
+        }
+        replacements.set(source, material);
+      }
+      mesh.material = material;
+    }
+  }
+
+  private ensureRailwaySceneLoaded(): void {
+    if (this.railwaySceneLoadStarted) return;
+    this.railwaySceneLoadStarted = true;
+    void this.loadGroundedProp(
+      experimentAssetUrl('models/terrain/railroad-track.glb'),
+      'terrain-railroad-track',
+      RAILROAD_TRACK_PROP.length,
+      'horizontal',
+      RAILROAD_TRACK_PROP.x,
+      RAILROAD_TRACK_PROP.z,
+    )
+      .then((prop) => {
+        prop.root.rotation.y = Math.PI / 2;
+        this.applyStandardDiffuseModel(prop);
+        this.railroadTrack = prop;
+        this.applyEditorObjectVisibility();
+        this.invalidateShowcaseProbes();
+      })
+      .catch((error: unknown) =>
+        this.onError(
+          `Railroad track failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+    void this.loadGroundedProp(
+      experimentAssetUrl('models/terrain/wooden-station.glb'),
+      'terrain-wooden-station',
+      WOODEN_STATION_PROP.length,
+      'horizontal',
+      WOODEN_STATION_PROP.x,
+      WOODEN_STATION_PROP.z,
+    )
+      .then((prop) => {
+        this.applyStandardDiffuseModel(prop);
+        this.woodenStation = prop;
+        this.applyEditorObjectVisibility();
+        this.invalidateShowcaseProbes();
+      })
+      .catch((error: unknown) =>
+        this.onError(
+          `Wooden station failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
   }
 
   private applyShowcaseMaterials(): void {
@@ -5829,6 +5957,109 @@ export class PainterlyShaderScene {
     this.invalidateShowcaseProbes(moved);
   }
 
+  private disposeImportedModelTemplate(assetId: ModelAssetId): void {
+    const sourceKey = `model:${assetId}`;
+    for (const [objectId, handle] of this.sceneRuntimeHandles) {
+      if (!handle.owned || handle.sourceKey !== sourceKey) continue;
+      handle.root.dispose(false);
+      this.sceneRuntimeHandles.delete(objectId);
+    }
+    const template = this.importedModelTemplates.get(assetId);
+    if (!template) return;
+    template.container.dispose();
+    this.importedModelTemplates.delete(assetId);
+  }
+
+  private async loadImportedModelTemplate(assetId: ModelAssetId): Promise<void> {
+    const asset = this.projectModels?.assets[assetId];
+    if (!asset) return;
+    const signature = modelAssetSignature(asset);
+    const container = await LoadAssetContainerAsync(
+      modelAssetBytes(asset),
+      this.scene,
+      { pluginExtension: '.glb', name: asset.fileName },
+    );
+    const current = this.projectModels?.assets[assetId];
+    if (!current || modelAssetSignature(current) !== signature) {
+      container.dispose();
+      return;
+    }
+    const root = container.createRootMesh();
+    root.name = `project-model-template-${assetId}`;
+    container.addAllToScene();
+    const pickMeshes = container.meshes.filter(
+      (mesh) => mesh !== root && mesh.getTotalVertices() > 0,
+    );
+    if (!pickMeshes.length) {
+      container.dispose();
+      throw new Error('the GLB contains no renderable meshes');
+    }
+    root.setEnabled(true);
+    root.computeWorldMatrix(true);
+    const bounds = root.getHierarchyBoundingVectors(true);
+    const centerX = (bounds.min.x + bounds.max.x) * 0.5;
+    const centerZ = (bounds.min.z + bounds.max.z) * 0.5;
+    root.position.set(-centerX, -bounds.min.y, -centerZ);
+    root.computeWorldMatrix(true);
+    root.setEnabled(false);
+    for (const mesh of pickMeshes) mesh.isPickable = false;
+    this.disposeImportedModelTemplate(assetId);
+    this.importedModelTemplates.set(assetId, {
+      assetId,
+      signature,
+      container,
+      sourceKey: `model:${assetId}`,
+      root,
+      pickMeshes,
+      positionOffset: root.position.clone(),
+      rotationOffset: Vector3.Zero(),
+      scaleFactor: Vector3.One(),
+      owned: false,
+    });
+    if (this.projectScene) this.setProjectScene(this.projectScene);
+    if (
+      this.placementSource?.kind === 'model' &&
+      this.placementSource.assetId === assetId
+    ) {
+      this.createPlacementPreview();
+    }
+  }
+
+  private ensureImportedModelTemplate(assetId: ModelAssetId): void {
+    const asset = this.projectModels?.assets[assetId];
+    if (!asset) return;
+    const loaded = this.importedModelTemplates.get(assetId);
+    if (loaded?.signature === modelAssetSignature(asset)) return;
+    if (this.importedModelLoads.has(assetId)) return;
+    const task = this.loadImportedModelTemplate(assetId)
+      .catch((error: unknown) =>
+        this.onError(
+          `Model ${asset.name} failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+      .finally(() => {
+        if (this.importedModelLoads.get(assetId) === task)
+          this.importedModelLoads.delete(assetId);
+      });
+    this.importedModelLoads.set(assetId, task);
+  }
+
+  setProjectModels(models: ProjectModelsV1): void {
+    this.projectModels = structuredClone(models);
+    for (const [assetId, template] of this.importedModelTemplates) {
+      const asset = this.projectModels.assets[assetId];
+      if (!asset || modelAssetSignature(asset) !== template.signature) {
+        this.disposeImportedModelTemplate(assetId);
+      }
+    }
+    for (const object of Object.values(this.projectScene?.objects ?? {})) {
+      if (object.source.kind === 'model')
+        this.ensureImportedModelTemplate(object.source.assetId);
+    }
+    if (this.placementSource?.kind === 'model')
+      this.ensureImportedModelTemplate(this.placementSource.assetId);
+  }
+
   private registerCanonicalSceneObject(
     objectId: SceneObjectId,
     root: TransformNode,
@@ -5862,19 +6093,29 @@ export class PainterlyShaderScene {
       owned: false,
     });
     if (
-      this.placementBuiltin &&
-      BUILTIN_SOURCE_SCENE_IDS[this.placementBuiltin] === objectId &&
+      this.placementSource?.kind === 'builtin' &&
+      BUILTIN_SOURCE_SCENE_IDS[this.placementSource.builtin] === objectId &&
       !this.placementPreview
     ) {
       this.createPlacementPreview();
     }
   }
 
+  private templateForPlacementSource(
+    source: ProjectPlaceableSceneSourceV1,
+  ): SceneRuntimeTemplate | null {
+    if (source.kind === 'model') {
+      this.ensureImportedModelTemplate(source.assetId);
+      return this.importedModelTemplates.get(source.assetId) ?? null;
+    }
+    return this.sceneRuntimeHandles.get(
+      BUILTIN_SOURCE_SCENE_IDS[source.builtin],
+    ) ?? null;
+  }
+
   private createPlacementPreview(): void {
-    if (!this.placementBuiltin || this.placementPreview) return;
-    const template = this.sceneRuntimeHandles.get(
-      BUILTIN_SOURCE_SCENE_IDS[this.placementBuiltin],
-    );
+    if (!this.placementSource || this.placementPreview) return;
+    const template = this.templateForPlacementSource(this.placementSource);
     if (!template) return;
     const root = template.root.clone('project-placement-preview', null, false);
     if (!root) return;
@@ -5888,7 +6129,6 @@ export class PainterlyShaderScene {
       mesh.isPickable = false;
     }
     this.placementPreview = {
-      objectId: template.objectId,
       sourceKey: template.sourceKey,
       root,
       pickMeshes,
@@ -5897,7 +6137,11 @@ export class PainterlyShaderScene {
       scaleFactor: template.scaleFactor.clone(),
       owned: true,
     };
-    const source = this.projectScene?.objects[template.objectId];
+    const source = this.placementSource.kind === 'builtin'
+      ? this.projectScene?.objects[
+          BUILTIN_SOURCE_SCENE_IDS[this.placementSource.builtin]
+        ]
+      : null;
     this.applyRuntimeTransform(this.placementPreview, {
       position: [...this.placementPosition],
       rotation: source ? [...source.transform.rotation] : [0, 0, 0],
@@ -5905,20 +6149,22 @@ export class PainterlyShaderScene {
     });
   }
 
-  setPlacementMode(builtin: BuiltinSceneObjectKind | null): void {
+  setPlacementMode(source: ProjectPlaceableSceneSourceV1 | null): void {
     this.placementPreview?.root.dispose(false);
     this.placementPreview = null;
-    this.placementBuiltin = builtin;
+    this.placementSource = source ? structuredClone(source) : null;
     this.placementPosition = [
       this.camera.target.x,
       0,
       this.camera.target.z,
     ];
-    if (builtin) this.createPlacementPreview();
+    if (this.placementSource?.kind === 'model')
+      this.ensureImportedModelTemplate(this.placementSource.assetId);
+    if (this.placementSource) this.createPlacementPreview();
   }
 
   private updatePlacementPreviewFromPointer(): ProjectVector3 | null {
-    if (!this.placementBuiltin) return null;
+    if (!this.placementSource) return null;
     const point = this.scene.pick(
       this.scene.pointerX,
       this.scene.pointerY,
@@ -5950,8 +6196,13 @@ export class PainterlyShaderScene {
         owned: true,
       };
     }
-    const templateId = BUILTIN_SOURCE_SCENE_IDS[object.source.builtin];
-    const template = this.sceneRuntimeHandles.get(templateId);
+    const template = object.source.kind === 'builtin'
+      ? this.sceneRuntimeHandles.get(
+          BUILTIN_SOURCE_SCENE_IDS[object.source.builtin],
+        )
+      : this.importedModelTemplates.get(object.source.assetId);
+    if (object.source.kind === 'model' && !template)
+      this.ensureImportedModelTemplate(object.source.assetId);
     if (!template) return null;
     const root = template.root.clone(`project-${object.id}`, null, false);
     if (!root) return null;
@@ -5990,7 +6241,7 @@ export class PainterlyShaderScene {
   }
 
   private applyRuntimeTransform(
-    handle: SceneRuntimeHandle,
+    handle: SceneRuntimeTemplate,
     transform: ProjectTransformV1,
   ): void {
     handle.root.position.set(
@@ -6013,7 +6264,7 @@ export class PainterlyShaderScene {
   }
 
   private readRuntimeTransform(
-    handle: SceneRuntimeHandle,
+    handle: SceneRuntimeTemplate,
   ): ProjectTransformV1 {
     const euler = handle.root.rotationQuaternion?.toEulerAngles() ?? handle.root.rotation;
     return {
@@ -6535,6 +6786,7 @@ export class PainterlyShaderScene {
         );
       if (showcaseVisible) {
         this.ensureShowcaseTrainLoaded();
+        this.ensureRailwaySceneLoaded();
       }
       if (!showcaseVisible) this.setSelectedShowcaseObject(null);
       this.applyShowcaseMaterials();
@@ -6570,6 +6822,20 @@ export class PainterlyShaderScene {
         this.setGroundedPropVisibility(
           this.stopSign,
           available && this.worldEditorState.stopSignVisible,
+        ) || reflectionSceneChanged;
+    const railwayVisible =
+      available && this.worldEditorState.showcaseObjectsVisible;
+    if (this.railroadTrack)
+      reflectionSceneChanged =
+        this.setGroundedPropVisibility(
+          this.railroadTrack,
+          railwayVisible,
+        ) || reflectionSceneChanged;
+    if (this.woodenStation)
+      reflectionSceneChanged =
+        this.setGroundedPropVisibility(
+          this.woodenStation,
+          railwayVisible,
         ) || reflectionSceneChanged;
     this.interactionSphere.setEnabled(
       available && this.worldEditorState.interactionSphereVisible,
@@ -8255,6 +8521,9 @@ export class PainterlyShaderScene {
     this.showcaseProbePendingInvalidations.clear();
     this.showcaseProbeScheduler?.setEnabled(false);
     this.showcaseEffectsPipeline?.dispose();
+    for (const assetId of [...this.importedModelTemplates.keys()])
+      this.disposeImportedModelTemplate(assetId);
+    this.importedModelLoads.clear();
     this.colorGradePostProcess.dispose(this.camera);
     this.postProcessingPipeline.dispose();
     this.showcaseSelectionHighlight?.dispose();

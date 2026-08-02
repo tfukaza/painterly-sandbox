@@ -47,8 +47,8 @@ declined rather than deferred.
 ## Invariants
 
 - The scene is the document. The scatter graph is one asset inside it, not the
-  document itself. Today `MeadowGraphDoc` (`src/ui/graph/types.ts:258`) is the
-  entire persisted authority; that inverts.
+  document itself. `ProjectDocument` is now the persisted authority; the
+  scatter graph is one versioned asset section inside it.
 - Direct manipulation owns scene authoring — outliner, viewport, gizmos,
   inspector. Object placement is never expressed as a node graph.
 - Node graphs own two jobs and no others: material authoring and procedural
@@ -73,7 +73,7 @@ declined rather than deferred.
 | --- | --- | --- |
 | **Materials** | Two materials fixed in a type union; `ShowcaseMaterialState.materials` is a two-key struct (`showcase-material.ts:98`). A 54-slider panel, disjoint from the node graph. Assignable only to four built-in primitives. | A named library with create, duplicate, rename, delete. Each material authored as a node graph. Assignable per object and per material slot, including the slots of an imported multi-material mesh. Texture and UV inputs are first-class. |
 | **Terrain** | One 256×256 m plane at `subdivisions: 1` — four vertices. All relief is a normal map; `config.ts:856` states geometry always remains flat. Exactly four surface slots, tuple-typed (`config.ts:843`). | A chunked, sculptable heightfield with LOD. Brush-based sculpting and splat-map surface painting across an unbounded layer count. Water bodies. A hole mask so placed meshes can open caves through it. |
-| **Objects** | No import path in the UI. Two GLBs at hardcoded paths, four procedural primitives, one grey cube with gizmos. No delete, duplicate, rotate, naming, or hierarchy. | Import glTF/GLB from disk. Place, transform, duplicate, delete, name, group. Multi-select. Snapping and ground conforming. |
+| **Objects** | A runtime-id scene supports naming, visibility, hierarchy, grouping, multi-select, duplicate/delete, and move/rotate/scale gizmos. Authors can import a self-contained GLB into the project model library and place grounded instances from it. External-file `.gltf`, snapping, and terrain-normal conforming remain. | Import glTF/GLB from disk. Place, transform, duplicate, delete, name, group. Multi-select. Snapping and ground conforming. |
 | **Scatter** | The existing node graph. Meadow-specific vocabulary throughout, but the architecture is sound. | The same graph, re-scoped as one asset type among several rather than the app document. Scatters across sculpted terrain instead of a flat square field. |
 | **Output** | `Capture PNG` writes one fixed 1600×900 file (`scene.ts:6856`). | Still rendering with explicit camera, resolution, and framing control. Video export driven by camera keyframes. |
 
@@ -84,11 +84,11 @@ here because each is larger than it looks.
 
 | Chokepoint | Why it is hard |
 | --- | --- |
-| `SHOWCASE_OBJECT_IDS` as a compile-time union | It types six `Record<>` maps in `scene.ts`, the persisted assignments and positions, the reflection-probe scheduler, and the GPU object-ID encoding (`showcase-object-id.ts:17` computes `indexOf(objectId) + 1`). That last one reaches the auxiliary MRT attachment contract in `shader-pipeline.md`. Arbitrary imported objects require a runtime id space that survives all the way to the shader. |
+| `SHOWCASE_OBJECT_IDS` as a compile-time union | Scene authoring and picking now use arbitrary stable runtime ids, including imported models. The showcase-only reflection scheduler and GPU auxiliary object-ID encoding remain fixed unions, so imported objects do not yet participate in per-object painterly reflection effects. |
 | Flat ground | There is no heightfield to sculpt — the ground is four vertices. The four-slot surface tuple is baked into the terrain material's shader contract, so widening it is a shader-pipeline change, not a config change. |
 | Reflection probes | One 512³ probe per showcase object, created eagerly, with a scheduler tuned for four (`scene.ts:5146`). Fifty imported props is a different problem and needs a shared or lazily-refreshed environment capture. |
-| Four disjoint documents | Graph, environment, world editor, and showcase materials persist to four independent localStorage keys with four independent version integers and no bundling. Nothing today can represent "a project". |
-| No undo, single selection | Undo does not exist anywhere in `src/`. Viewport selection is `ShowcaseObjectId \| null` (`scene.ts:4141`) — singular. Both must exist before object authoring is usable, and both are cross-cutting. |
+| Project container | The versioned `ProjectDocument` and one recovery envelope now replace the four disjoint authorities. Imported GLB bytes are copied into its model section during this transitional phase; save/open still needs to lift binary payloads into a zip-like project container. |
+| Painterly effects for arbitrary objects | Undo, ordered-set selection, and generic scene runtime handles are implemented. Imported meshes still render with their authored materials and are not registered in the showcase-only auxiliary MRT/reflection-probe path. |
 
 ## What already generalizes
 

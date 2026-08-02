@@ -3,6 +3,7 @@ import {
   PROJECT_DOCUMENT_VERSION,
   PROJECT_ENVIRONMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
+  PROJECT_MODELS_VERSION,
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
@@ -85,9 +86,28 @@ const migrateV1ToV2: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV2ToV3: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scene = object(candidate.scene);
+  if (scene) scene.version = PROJECT_SCENE_VERSION;
+  const models = object(candidate.models);
+  if (models) {
+    models.version = PROJECT_MODELS_VERSION;
+    if (!object(models.assets)) models.assets = {};
+  } else {
+    candidate.models = {
+      version: PROJECT_MODELS_VERSION,
+      assets: {},
+    };
+  }
+  candidate.formatVersion = 3;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
+  [2, migrateV2ToV3],
 ]);
 
 export function migrateProjectDocument(

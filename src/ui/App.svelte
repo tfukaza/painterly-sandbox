@@ -87,15 +87,19 @@ import {
 import {
   BUILTIN_SCENE_OBJECT_IDS,
   type MaterialAssetId,
+  type ModelAssetId,
   type SceneObjectId,
 } from '../project/ids.js';
+import { createModelAssetFromFile } from '../project/model-assets.js';
 import type {
   BuiltinSceneObjectKind,
+  ProjectPlaceableSceneSourceV1,
   ProjectSceneV1,
   ProjectTransformV1,
 } from '../project/types.js';
 import {
   createBuiltinSceneObject,
+  createModelSceneObject,
   deleteSceneObjects,
   duplicateSceneObjects,
   groupSceneObjects,
@@ -210,7 +214,7 @@ let showcaseMaterialState = selectShowcaseMaterialState(currentProject());
 let selectedShowcaseObject: ShowcaseObjectId | null = null;
 let showcasePreviewMode: ShowcasePreviewMode = 'composite';
 let applyingProjectRendererState = false;
-let placingBuiltin: BuiltinSceneObjectKind | null = null;
+let placingSource: ProjectPlaceableSceneSourceV1 | null = null;
 const groundInitialCube =
   initialProjectStatus.source === 'default' ||
   initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
@@ -223,6 +227,11 @@ $: cubeSelected = activeSceneObjectId === BUILTIN_SCENE_OBJECT_IDS.editorCube;
 $: selectedShowcaseObject = activeSceneObjectId
   ? showcaseObjectIdForRuntimeId(activeSceneObjectId)
   : null;
+$: placementLabel = placingSource?.kind === 'builtin'
+  ? placingSource.builtin
+  : placingSource?.kind === 'model'
+    ? $project.models.assets[placingSource.assetId]?.name ?? 'imported model'
+    : '';
 $: materialEditorObject =
   $workspaceStore.assetEditor.target?.kind === 'material'
     ? $workspaceStore.assetEditor.target.sourceObjectId
@@ -388,6 +397,7 @@ onMount(() => {
             else if (intent === 'replace') workspaceStore.clearSelection();
           },
           initialProjectScene: currentProject().scene,
+          initialProjectModels: currentProject().models,
           onSceneObjectTransformsChange: (transforms) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
             mutateScene(
@@ -401,9 +411,9 @@ onMount(() => {
               'scene:gizmo',
             );
           },
-          onSceneObjectPlacement: (builtin, position) => {
+          onSceneObjectPlacement: (source, position) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
-            addBuiltinSceneObject(builtin, position);
+            addPlacedSceneObject(source, position);
             finishPlacement();
           },
         },
@@ -412,8 +422,9 @@ onMount(() => {
       // renderer?.* calls during that window were silent no-ops.
       synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
       synchronizeProjectRenderer(() => {
+        renderer?.setProjectModels(currentProject().models);
         renderer?.setProjectScene(currentProject().scene);
-        renderer?.setPlacementMode(placingBuiltin);
+        renderer?.setPlacementMode(placingSource);
         renderer?.setShowcaseObjectVisibility(
           showcaseVisibility(currentProject().scene),
         );
@@ -456,6 +467,19 @@ onMount(() => {
     }
   });
   const unsubscribeProjectState = onProjectChange((change, project) => {
+    if (projectChangeTouches(change, 'models') && !tourActive && renderer) {
+      synchronizeProjectRenderer(() => {
+        renderer?.setProjectModels(project.models);
+        renderer?.setProjectScene(project.scene);
+      });
+    }
+    if (
+      projectChangeTouches(change, 'models') &&
+      placingSource?.kind === 'model' &&
+      !project.models.assets[placingSource.assetId]
+    ) {
+      cancelPlacement();
+    }
     if (projectChangeTouches(change, 'scene')) {
       worldEditorState = selectWorldEditorState(project);
       workspaceStore.pruneSelection(validWorkspaceSelectionIds(project.scene));
@@ -497,7 +521,7 @@ onMount(() => {
   const handleProjectHistoryKeydown = (event: KeyboardEvent): void => {
     if (editableTarget(event.target) || event.altKey) return;
     if (event.key === 'Escape') {
-      if (placingBuiltin) cancelPlacement();
+      if (placingSource) cancelPlacement();
       else workspaceStore.cancelTool();
       return;
     }
@@ -690,6 +714,7 @@ function restoreEditorRendererState(): void {
     renderer.setShowcaseObjectVisibility(
       showcaseVisibility(currentProject().scene),
     );
+    renderer.setProjectModels(currentProject().models);
     renderer.setProjectScene(currentProject().scene);
     renderer.setSceneObjectSelection(
       selectedSceneObjectIds,
@@ -1076,33 +1101,83 @@ function reparentSelectedSceneObjects(parentId: SceneObjectId | null): void {
   });
 }
 
-function addBuiltinSceneObject(
-  builtin: BuiltinSceneObjectKind,
+function addPlacedSceneObject(
+  source: ProjectPlaceableSceneSourceV1,
   position: ProjectTransformV1['position'] = [0, 0, 0],
 ): void {
   let nextSelection: SceneObjectId[] = [];
   mutateScene('Place scene object', (scene) => {
-    nextSelection = createBuiltinSceneObject(scene, builtin, position).selectedIds;
+    if (source.kind === 'builtin') {
+      nextSelection = createBuiltinSceneObject(
+        scene,
+        source.builtin,
+        position,
+      ).selectedIds;
+      return;
+    }
+    const asset = currentProject().models.assets[source.assetId];
+    if (!asset) return;
+    nextSelection = createModelSceneObject(
+      scene,
+      asset.id,
+      asset.name,
+      position,
+    ).selectedIds;
   });
   if (nextSelection.length) workspaceStore.selectMany(nextSelection);
 }
 
 function beginPlacement(builtin: BuiltinSceneObjectKind): void {
-  placingBuiltin = builtin;
+  beginSourcePlacement({ kind: 'builtin', builtin });
+}
+
+function beginModelPlacement(assetId: ModelAssetId): void {
+  if (!currentProject().models.assets[assetId]) return;
+  beginSourcePlacement({ kind: 'model', assetId });
+}
+
+function beginSourcePlacement(source: ProjectPlaceableSceneSourceV1): void {
+  placingSource = structuredClone(source);
   workspaceStore.setToolMode('place');
-  renderer?.setPlacementMode(builtin);
+  renderer?.setPlacementMode(source);
 }
 
 function finishPlacement(): void {
-  placingBuiltin = null;
+  placingSource = null;
   renderer?.setPlacementMode(null);
   workspaceStore.setToolMode('move');
 }
 
 function cancelPlacement(): void {
-  placingBuiltin = null;
+  placingSource = null;
   renderer?.setPlacementMode(null);
   workspaceStore.cancelTool();
+}
+
+async function importModel(file: File): Promise<void> {
+  try {
+    const current = currentProject();
+    const asset = await createModelAssetFromFile(file, {
+      existingNames: Object.values(current.models.assets).map(
+        (candidate) => candidate.name,
+      ),
+    });
+    errorMessage = '';
+    const imported = mutateProjectSlice({
+      label: 'Import model asset',
+      change: projectChange('models'),
+      select: (project) => project.models,
+      replace: (project, models) => {
+        project.models = models;
+      },
+      mutate: (models) => {
+        models.assets[asset.id] = structuredClone(asset);
+      },
+    });
+    if (imported) beginModelPlacement(asset.id);
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : String(error);
+  }
 }
 
 function openMaterialEditor(
@@ -1134,6 +1209,7 @@ function toggleAssetEditor(): void {
 }
 
 function resetAll(): void {
+  if (placingSource) cancelPlacement();
   if (autoFlyby) renderer?.setAutoFlyby(false);
   autoFlyby = false;
   debugView = 'final';
@@ -1263,6 +1339,7 @@ async function copyEnvironment(): Promise<void> {
     {#if !tourActive}
       <OutlinerPane
         scene={$project.scene}
+        models={$project.models}
         selectedIds={$workspaceStore.selectedIds}
         onSelect={selectWorkspaceItem}
         onVisibility={(id, visible) => setSceneObjectVisibility([id], visible)}
@@ -1273,6 +1350,8 @@ async function copyEnvironment(): Promise<void> {
         onMove={moveSelectedSceneObject}
         onReparent={reparentSelectedSceneObjects}
         onAdd={beginPlacement}
+        onImportModel={importModel}
+        onAddModel={beginModelPlacement}
       />
     {/if}
 
@@ -1307,9 +1386,9 @@ async function copyEnvironment(): Promise<void> {
       onToggleSoak={runOrCancelStutterSoak}
       onCopySoak={copySoakJson}
       />
-      {#if placingBuiltin}
+      {#if placingSource}
         <div class="placement-banner" role="status">
-          <span>Place <strong>{placingBuiltin}</strong> · click the terrain to confirm</span>
+          <span>Place <strong>{placementLabel}</strong> · click the terrain to confirm</span>
           <button on:click={cancelPlacement}>Cancel <kbd>Esc</kbd></button>
         </div>
       {/if}

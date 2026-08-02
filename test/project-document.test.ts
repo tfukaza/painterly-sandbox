@@ -18,6 +18,7 @@ import { importLegacyProjectState } from '../src/project/legacy-import.js';
 import { migrateProjectDocument } from '../src/project/migrations.js';
 import {
   PROJECT_DOCUMENT_VERSION,
+  PROJECT_SCENE_VERSION,
   type ProjectDocument,
 } from '../src/project/types.js';
 import { validateProjectDocument } from '../src/project/validate.js';
@@ -36,8 +37,9 @@ describe('project document foundation', () => {
     assert.equal(project.formatVersion, PROJECT_DOCUMENT_VERSION);
     assert.equal(project.id, TEST_PROJECT_ID);
     assert.equal(project.name, 'Phase 1A Test');
-    assert.equal(project.scene.version, 2);
+    assert.equal(project.scene.version, PROJECT_SCENE_VERSION);
     assert.equal(project.terrain.version, 1);
+    assert.equal(project.models.version, 1);
     assert.equal(project.materials.version, 1);
     assert.equal(project.scatter.version, 1);
     assert.equal(project.environment.version, 1);
@@ -163,13 +165,14 @@ describe('project document foundation', () => {
     assert.equal(validateProjectDocument(empty.project).ok, true);
   });
 
-  it('migrates the unversioned-section v0 draft sequentially to v2', () => {
+  it('migrates the unversioned-section v0 draft sequentially to v3', () => {
     const current = createDefaultProject({ id: TEST_PROJECT_ID });
     const draft = structuredClone(current) as unknown as Record<string, unknown>;
     draft.formatVersion = 0;
     for (const key of [
       'scene',
       'terrain',
+      'models',
       'materials',
       'scatter',
       'environment',
@@ -200,6 +203,21 @@ describe('project document foundation', () => {
     assert.equal(result.ok, true);
     if (result.ok) {
       assert.equal(result.migratedFrom, 1);
+      assert.deepEqual(result.project, current);
+    }
+  });
+
+  it('migrates v2 projects with an empty model library', () => {
+    const current = createDefaultProject({ id: TEST_PROJECT_ID });
+    const legacy = structuredClone(current) as unknown as Record<string, unknown>;
+    legacy.formatVersion = 2;
+    delete legacy.models;
+    (legacy.scene as Record<string, unknown>).version = 2;
+
+    const result = migrateProjectDocument(legacy);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.migratedFrom, 2);
       assert.deepEqual(result.project, current);
     }
   });

@@ -1,12 +1,14 @@
 import { validateEnvironmentConfig } from '../ui/environment/persist.js';
 import { validateGraph } from '../ui/graph/persist.js';
 import { isRuntimeId } from './ids.js';
+import { validateStoredModelAsset } from './model-assets.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
   PROJECT_CAMERAS_VERSION,
   PROJECT_DOCUMENT_VERSION,
   PROJECT_ENVIRONMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
+  PROJECT_MODELS_VERSION,
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
@@ -92,6 +94,7 @@ function validateSceneObject(
   value: unknown,
   key: string,
   materialIds: Set<string>,
+  modelIds: Set<string>,
   issues: string[],
 ): ProjectSceneObjectV1 | null {
   const object = record(value);
@@ -121,12 +124,15 @@ function validateSceneObject(
   if (
     !source ||
     (source.kind !== 'group' &&
-      (source.kind !== 'builtin' ||
-        !BUILTIN_SCENE_OBJECT_KINDS.includes(
-          source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
-        )))
+      (source.kind === 'builtin'
+        ? !BUILTIN_SCENE_OBJECT_KINDS.includes(
+            source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
+          )
+        : source.kind !== 'model' || !isRuntimeId(source.assetId, 'model')))
   ) {
     issues.push(`${path}.source is invalid.`);
+  } else if (source.kind === 'model' && !modelIds.has(source.assetId as string)) {
+    issues.push(`${path} references missing model ${String(source.assetId)}.`);
   }
   const transform = record(object.transform);
   if (
@@ -166,6 +172,7 @@ function validateVersions(document: Record<string, unknown>, issues: string[]): 
   const versions = [
     ['scene', PROJECT_SCENE_VERSION],
     ['terrain', PROJECT_TERRAIN_VERSION],
+    ['models', PROJECT_MODELS_VERSION],
     ['materials', PROJECT_MATERIALS_VERSION],
     ['scatter', PROJECT_SCATTER_VERSION],
     ['environment', PROJECT_ENVIRONMENT_VERSION],
@@ -211,6 +218,47 @@ export function validateProjectDocument(
     }
   }
 
+  const models = record(document.models);
+  const modelAssets = models ? record(models.assets) : null;
+  const modelIds = new Set<string>();
+  if (!modelAssets) {
+    issues.push('models.assets must be an object.');
+  } else {
+    for (const [key, value] of Object.entries(modelAssets)) {
+      const asset = record(value);
+      const path = `models.assets.${key}`;
+      if (!asset || !isRuntimeId(asset.id, 'model')) {
+        issues.push(`${path}.id is invalid.`);
+        continue;
+      }
+      if (asset.id !== key) issues.push(`${path}.id must match its record key.`);
+      modelIds.add(asset.id);
+      if (typeof asset.name !== 'string' || !asset.name.trim())
+        issues.push(`${path}.name must be a non-empty string.`);
+      if (typeof asset.fileName !== 'string' || !/\.glb$/i.test(asset.fileName.trim()))
+        issues.push(`${path}.fileName must end in .glb.`);
+      if (asset.format !== 'glb') issues.push(`${path}.format must be glb.`);
+      if (!Number.isInteger(asset.byteLength) || (asset.byteLength as number) < 12)
+        issues.push(`${path}.byteLength must be an integer of at least 12.`);
+      if (typeof asset.contentBase64 !== 'string') {
+        issues.push(`${path}.contentBase64 must be a string.`);
+      } else if (
+        Number.isInteger(asset.byteLength) &&
+        (asset.byteLength as number) >= 12
+      ) {
+        try {
+          validateStoredModelAsset(
+            asset as unknown as ProjectDocument['models']['assets'][string],
+          );
+        } catch (error) {
+          issues.push(
+            `${path}.contentBase64 is invalid: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+  }
+
   const scene = record(document.scene);
   const sceneObjects = scene ? record(scene.objects) : null;
   const objects = new Map<string, ProjectSceneObjectV1>();
@@ -218,7 +266,7 @@ export function validateProjectDocument(
     issues.push('scene.objects must be an object.');
   } else {
     for (const [key, value] of Object.entries(sceneObjects)) {
-      const object = validateSceneObject(value, key, materialIds, issues);
+      const object = validateSceneObject(value, key, materialIds, modelIds, issues);
       if (object) objects.set(key, object);
     }
   }

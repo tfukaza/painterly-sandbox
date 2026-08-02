@@ -53,7 +53,11 @@ $: selectionLabel = selectedIds.length > 1
   : activeObject?.name ?? (activeId === TERRAIN_SELECTION_ID ? 'Terrain' : 'Nothing selected');
 $: sourceLabel = activeObject?.source.kind === 'group'
   ? 'group'
-  : activeObject?.source.builtin ?? '';
+  : activeObject?.source.kind === 'builtin'
+    ? activeObject.source.builtin
+    : activeObject?.source.kind === 'model'
+      ? project.models.assets[activeObject.source.assetId]?.name ?? 'Imported model'
+      : '';
 </script>
 
 <aside class="editor-panel inspector-pane" aria-label="Inspector">

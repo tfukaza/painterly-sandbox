@@ -131,6 +131,8 @@ button.primary {
   background: #171b16;
 }
 .outliner-pane {
+  display: flex;
+  flex-direction: column;
   grid-area: outliner;
   border-right: 1px solid #30382c;
 }
@@ -175,7 +177,8 @@ button.primary {
   white-space: nowrap;
 }
 .outliner-tree {
-  height: calc(100% - 91px);
+  min-height: 100px;
+  flex: 1;
   padding: 6px;
   overflow: auto;
 }
@@ -195,6 +198,101 @@ button.primary {
   height: 27px;
   padding: 3px;
   font-size: 9px;
+}
+.model-library {
+  max-height: 32%;
+  overflow: auto;
+  border-bottom: 1px solid #30382c;
+  background: #141814;
+}
+.model-library > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px 5px;
+}
+.model-library > header span {
+  display: block;
+  color: #74816e;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.model-library h3 {
+  margin: 1px 0 0;
+  color: #dce4d4;
+  font-size: 10px;
+}
+.model-import-button,
+.model-asset-row button {
+  min-height: 25px;
+  padding: 3px 7px;
+  color: #dce4d4;
+  border: 1px solid #43503d;
+  border-radius: 4px;
+  background: #252d22;
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+.model-import-button:hover,
+.model-asset-row button:hover {
+  border-color: #78925c;
+  background: #34412d;
+}
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+.model-library-empty {
+  margin: 0;
+  padding: 3px 8px 9px;
+  color: #74816e;
+  font-size: 8px;
+  line-height: 1.35;
+}
+.model-asset-list {
+  padding: 0 6px 6px;
+}
+.model-asset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #2d352a;
+  border-radius: 4px;
+  background: #1c211b;
+}
+.model-asset-row + .model-asset-row {
+  margin-top: 3px;
+}
+.model-asset-row > div {
+  min-width: 0;
+}
+.model-asset-row strong,
+.model-asset-row span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-asset-row strong {
+  color: #dce4d4;
+  font-size: 9px;
+}
+.model-asset-row span {
+  margin-top: 1px;
+  color: #74816e;
+  font-size: 7px;
 }
 .outliner-row {
   display: grid;
@@ -1198,9 +1296,11 @@ pre {
   .editor-panel-header {
     min-height: 42px;
   }
-  .outliner-tree,
   .inspector-content {
     height: calc(100% - 42px);
+  }
+  .outliner-tree {
+    height: auto;
   }
   .inspector-content {
     display: block;

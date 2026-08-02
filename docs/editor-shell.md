@@ -1,8 +1,10 @@
 # Editor shell
 
 This document specifies the panel layout, selection model, and project document
-that `product-definition.md` commits to. It describes a target; almost none of
-it is implemented. Where it states current behaviour it says so explicitly.
+that `product-definition.md` commits to. The persistent shell, ordered-set
+selection, cross-panel undo, hierarchy editing, and project-owned GLB library
+are implemented. Dock resizing, project bundle I/O, rubber-band selection, and
+the terrain/material targets remain.
 
 ## The problem it solves
 

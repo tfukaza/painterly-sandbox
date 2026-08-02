@@ -64,7 +64,8 @@ export const SHOWCASE_DEFAULT_POSITIONS: Record<
     3.200000047683716,
     2,
   ],
-  'specular-train': [48, 0.03, 2],
+  // The imported train is grounded on top of the 30-unit track bed.
+  'specular-train': [48, 2.32, 2],
 };
 
 export interface ShowcaseGeometryParams {

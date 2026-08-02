@@ -1,4 +1,8 @@
-import { createSceneObjectId, type SceneObjectId } from './ids.js';
+import {
+  createSceneObjectId,
+  type ModelAssetId,
+  type SceneObjectId,
+} from './ids.js';
 import type {
   BuiltinSceneObjectKind,
   ProjectSceneObjectV1,
@@ -331,6 +335,32 @@ export function createBuiltinSceneObject(
     source: { kind: 'builtin', builtin },
     transform,
     materialSlots: structuredClone(template?.materialSlots ?? []),
+  };
+  scene.rootObjectIds.push(id);
+  return { changed: true, selectedIds: [id] };
+}
+
+export function createModelSceneObject(
+  scene: ProjectSceneV1,
+  assetId: ModelAssetId,
+  name: string,
+  position: ProjectVector3,
+  idFactory: () => SceneObjectId = createSceneObjectId,
+): SceneOperationResult {
+  const id = idFactory();
+  scene.objects[id] = {
+    id,
+    name: name.trim() || 'Imported model',
+    parentId: null,
+    order: scene.rootObjectIds.length,
+    visible: true,
+    source: { kind: 'model', assetId },
+    transform: {
+      position: [...position],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    },
+    materialSlots: [],
   };
   scene.rootObjectIds.push(id);
   return { changed: true, selectedIds: [id] };

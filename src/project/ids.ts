@@ -1,6 +1,7 @@
 export const RUNTIME_ID_KINDS = [
   'project',
   'object',
+  'model',
   'material',
   'scatter',
   'camera',
@@ -10,11 +11,12 @@ export type RuntimeIdKind = (typeof RUNTIME_ID_KINDS)[number];
 export type RuntimeId<Kind extends RuntimeIdKind> = `${Kind}:${string}`;
 export type ProjectId = RuntimeId<'project'>;
 export type SceneObjectId = RuntimeId<'object'>;
+export type ModelAssetId = RuntimeId<'model'>;
 export type MaterialAssetId = RuntimeId<'material'>;
 export type ScatterAssetId = RuntimeId<'scatter'>;
 export type CameraId = RuntimeId<'camera'>;
 
-const RUNTIME_ID_PATTERN = /^(project|object|material|scatter|camera):[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const RUNTIME_ID_PATTERN = /^(project|object|model|material|scatter|camera):[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export function isRuntimeId<Kind extends RuntimeIdKind>(
   value: unknown,
@@ -51,6 +53,11 @@ export function createProjectId(): ProjectId {
 export function createSceneObjectId(): SceneObjectId {
   const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
   return runtimeId('object', uuid);
+}
+
+export function createModelAssetId(): ModelAssetId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('model', uuid);
 }
 
 export const BUILTIN_SCENE_OBJECT_IDS = {

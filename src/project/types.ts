@@ -4,14 +4,16 @@ import type { MeadowGraphDoc } from '../ui/graph/types.js';
 import type {
   CameraId,
   MaterialAssetId,
+  ModelAssetId,
   ProjectId,
   ScatterAssetId,
   SceneObjectId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 2 as const;
-export const PROJECT_SCENE_VERSION = 2 as const;
+export const PROJECT_DOCUMENT_VERSION = 3 as const;
+export const PROJECT_SCENE_VERSION = 3 as const;
 export const PROJECT_TERRAIN_VERSION = 1 as const;
+export const PROJECT_MODELS_VERSION = 1 as const;
 export const PROJECT_MATERIALS_VERSION = 1 as const;
 export const PROJECT_SCATTER_VERSION = 1 as const;
 export const PROJECT_ENVIRONMENT_VERSION = 1 as const;
@@ -45,6 +47,20 @@ export interface ProjectMaterialSlotV1 {
   materialId: MaterialAssetId;
 }
 
+export type ProjectPlaceableSceneSourceV1 =
+  | {
+      kind: 'builtin';
+      builtin: BuiltinSceneObjectKind;
+    }
+  | {
+      kind: 'model';
+      assetId: ModelAssetId;
+    };
+
+export type ProjectSceneObjectSourceV1 =
+  | ProjectPlaceableSceneSourceV1
+  | { kind: 'group' };
+
 export interface ProjectSceneObjectV1 {
   id: SceneObjectId;
   name: string;
@@ -52,12 +68,7 @@ export interface ProjectSceneObjectV1 {
   /** Stable order among objects with the same parent. */
   order: number;
   visible: boolean;
-  source:
-    | {
-        kind: 'builtin';
-        builtin: BuiltinSceneObjectKind;
-      }
-    | { kind: 'group' };
+  source: ProjectSceneObjectSourceV1;
   /**
    * Scene transforms are world-space. Hierarchy is an authoring relationship;
    * reparenting therefore preserves the rendered pose without matrix baking.
@@ -78,6 +89,21 @@ export interface ProjectTerrainV1 {
   kind: 'flat';
   size: [number, number];
   height: number;
+}
+
+export interface ProjectModelAssetV1 {
+  id: ModelAssetId;
+  name: string;
+  fileName: string;
+  format: 'glb';
+  byteLength: number;
+  /** The copied source bytes. A future project container stores this as a binary entry. */
+  contentBase64: string;
+}
+
+export interface ProjectModelsV1 {
+  version: typeof PROJECT_MODELS_VERSION;
+  assets: Record<string, ProjectModelAssetV1>;
 }
 
 export interface ProjectMaterialAssetV1 {
@@ -128,6 +154,7 @@ export interface ProjectDocumentV1 {
   name: string;
   scene: ProjectSceneV1;
   terrain: ProjectTerrainV1;
+  models: ProjectModelsV1;
   materials: ProjectMaterialsV1;
   scatter: ProjectScatterV1;
   environment: ProjectEnvironmentV1;
