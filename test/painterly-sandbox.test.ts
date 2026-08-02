@@ -572,31 +572,27 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.doesNotMatch(nodeCanvas, /GroundTextureNode|ground-texture|PlaceholderNode/);
   });
 
-  it('separates the public tour gate from the URL-selected dev editor', () => {
+  it('separates the public project entry from the URL-selected dev editor', () => {
     const app = fs.readFileSync('src/ui/App.svelte', 'utf8');
     const viewMode = fs.readFileSync('src/ui/view-mode.ts', 'utf8');
-    const overlay = fs.readFileSync('src/ui/IntroOverlay.svelte', 'utf8');
+    const entry = fs.readFileSync('src/ui/shell/ProjectEntry.svelte', 'utf8');
     const wordmark = fs.readFileSync('src/ui/Wordmark.svelte', 'utf8');
     assert.match(viewMode, /get\('dev'\) === 'true'/);
     assert.match(viewMode, /appMode === 'public'\) return 'preview'/);
     assert.match(app, /initialAppMode\(window\.location\.search\)/);
     assert.doesNotMatch(app, /initialViewMode\(/);
     assert.match(app, /introVisible = appMode === 'public'/);
-    assert.match(app, /<IntroOverlay/);
-    assert.match(overlay, /background: #101110/);
-    assert.match(overlay, /animation: loading-dots/);
-    assert.match(overlay, /\.loading-dots\s*\{[\s\S]*width: 3ch/);
-    assert.match(overlay, /clip-path: inset\(0 2ch 0 0\)/);
-    assert.match(overlay, /text="painterly shader"/);
-    assert.match(overlay, />\s*Take a Tour\s*</);
-    assert.doesNotMatch(overlay, />\s*Enter\s*</);
+    assert.match(app, /<ProjectEntry/);
+    assert.match(entry, /AUTHORING_SUPPORT\.loadingTimeoutMs/);
+    assert.match(entry, /text="painterly sandbox"/);
+    assert.match(entry, />Continue building</);
+    assert.match(entry, />New blank scene</);
+    assert.match(entry, />Take the guided tour</);
     assert.match(wordmark, /"Bitcount Single Variable"/);
     const bladeModelNode = fs.readFileSync('src/ui/nodes/BladeModelNode.svelte', 'utf8');
     assert.match(app, /import\('\.\.\/generator\/scene\.js'\)/);
-    assert.match(app, /<IntroOverlay ready=\{sceneReady\}/);
-    assert.match(overlay, /disabled=\{!ready \|\| starting\}/);
-    assert.match(overlay, /font-family: "Bitcount Single Variable", ui-monospace, monospace;/);
-    assert.match(overlay, /border-radius: 0;/);
+    assert.match(app, /ready=\{sceneReady\}/);
+    assert.match(entry, /The renderer is taking longer than expected/);
     assert.match(bladeModelNode, /\{#await import\('\.\/BladeModelPreview\.svelte'\)\}/);
   });
 

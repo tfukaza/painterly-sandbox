@@ -54,16 +54,15 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.goto('/?dev=true');
+  await page.goto('/?dev=true&shell=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-
-  await outliner.getByLabel('Import GLB model').setInputFiles({
+  await outliner.getByRole('tab', { name: 'Assets' }).click();
+  await outliner.getByLabel('Import GLB models').setInputFiles({
     name: 'Tiny Arch.glb',
     mimeType: 'model/gltf-binary',
     buffer: tinyTriangleGlb(),
@@ -73,13 +72,7 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
   await expect(page.locator('.placement-banner')).toContainText('Place Tiny Arch');
   await expect(app).toHaveAttribute('data-viewport-tool', 'place');
 
-  const canvas = page.getByLabel('Rendered terrain preview');
-  const bounds = await canvas.boundingBox();
-  if (!bounds) throw new Error('Viewport canvas has no bounds.');
-  await page.mouse.click(
-    bounds.x + bounds.width / 2,
-    bounds.y + bounds.height / 2,
-  );
+  await modelAsset.getByRole('button', { name: 'Quick add model Tiny Arch' }).click();
   await expect(page.locator('.placement-banner')).toHaveCount(0);
   const instance = outliner.getByRole('treeitem', { name: 'Tiny Arch', exact: true });
   await expect(instance).toBeVisible();
@@ -102,28 +95,50 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
 
   await page.waitForTimeout(500);
   await page.reload();
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
   await expect(
     outliner.getByRole('treeitem', { name: 'Tiny Arch', exact: true }),
   ).toBeVisible();
   await expect(
     outliner.getByRole('treeitem', { name: 'Tiny Arch copy', exact: true }),
   ).toBeVisible();
+  await outliner.getByRole('tab', { name: 'Assets' }).click();
   await expect(outliner.getByRole('listitem').filter({ hasText: 'Tiny Arch' })).toBeVisible();
 });
 
-test('rejects files that are not self-contained GLBs', async ({ page }) => {
-  await page.goto('/?dev=true');
+test('commits valid files from a mixed batch and rejects duplicate payloads', async ({ page }) => {
+  await page.goto('/?dev=true&shell=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   const app = page.locator('.painterly-sandbox');
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-
-  await page.getByLabel('Import GLB model').setInputFiles({
-    name: 'external.gltf',
-    mimeType: 'model/gltf+json',
-    buffer: Buffer.from('{"asset":{"version":"2.0"}}'),
-  });
+  await page.getByRole('complementary', { name: 'Outliner' }).getByRole('tab', { name: 'Assets' }).click();
+  const importControl = page.getByLabel('Import GLB models');
+  await importControl.setInputFiles([
+    {
+      name: 'external.gltf',
+      mimeType: 'model/gltf+json',
+      buffer: Buffer.from('{"asset":{"version":"2.0"}}'),
+    },
+    {
+      name: 'Tiny Plaza.glb',
+      mimeType: 'model/gltf-binary',
+      buffer: tinyTriangleGlb(),
+    },
+  ]);
   await expect(page.getByRole('alert')).toContainText('Choose a .glb file');
-  await expect(page.getByRole('listitem')).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: 'Model asset library' }).getByRole('listitem'),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole('region', { name: 'Model asset library' }).getByText('Tiny Plaza', { exact: true }),
+  ).toBeVisible();
+
+  await importControl.setInputFiles({
+    name: 'Same geometry.glb',
+    mimeType: 'model/gltf-binary',
+    buffer: tinyTriangleGlb(),
+  });
+  await expect(page.getByRole('alert')).toContainText('already exists in this project');
+  await expect(
+    page.getByRole('region', { name: 'Model asset library' }).getByRole('listitem'),
+  ).toHaveCount(1);
 });

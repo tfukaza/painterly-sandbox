@@ -6,6 +6,33 @@ It is a new delivery track after the original eight implementation phases; it
 does not renumber or rewrite the frozen plan in
 [`original-phase-plan.md`](original-phase-plan.md).
 
+## Implementation checkpoint (2026-08-02)
+
+The UX0-UX5 vertical track is implemented. The editor now uses the Build,
+Terrain, Scatter, Materials, and Output workspace model described below, with a
+persistent live viewport, explicit Scene/Assets browsing, contextual
+Inspectors, compact drawers, and below-floor guidance.
+
+- UX0: support fixtures, bounded startup recovery, the trusted `npm run ci`
+  path, and critical browser journeys are in place.
+- UX1: direct project entry, guarded replacement, honest export/recovery state,
+  ProjectBar, ActivityRail, StatusBar, and the contextual shell are in place.
+- UX2: multi-GLB validation, duplicate-payload detection, asset search and
+  usage, the typed project reference index, non-drag placement, and safe Model
+  deletion are in place.
+- UX3: Material graphs are a primary workspace surface with synchronized Scene
+  preview, texture/UV nodes, usage context, per-slot assignment, and atomic
+  Make Unique behavior.
+- UX4: Terrain authoring is workspace-local; Scatter definition editing is
+  independent from the explicit, undoable Scene-active Scatter asset.
+- UX5: named Cameras, still/video settings, keyframes, prerequisite messaging,
+  and render actions live in Output; the old tour gate and bottom asset dock
+  paths have been removed.
+
+The frozen original product phases remain recorded separately in
+[`original-phase-plan.md`](original-phase-plan.md); this checkpoint does not
+renumber or reinterpret them.
+
 ## Decision and scope
 
 Adopt the handoff's **Option B: persistent live viewport with contextual task

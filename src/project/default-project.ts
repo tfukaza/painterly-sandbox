@@ -198,3 +198,18 @@ export function createDefaultProject(
     options,
   );
 }
+
+export function createBlankProject(
+  options: CreateProjectOptions = {},
+): ProjectDocument {
+  const project = createDefaultProject({ name: 'Untitled Scene', ...options });
+  const scatter = project.scatter.assets[project.scatter.activeAssetId]!;
+  scatter.name = 'Empty Scatter';
+  for (const node of scatter.graph.nodes) {
+    if ('enabled' in node) node.enabled = false;
+  }
+  for (const key of Object.keys(scatter.graph.globals.stages) as Array<keyof typeof scatter.graph.globals.stages>) {
+    scatter.graph.globals.stages[key] = false;
+  }
+  return project;
+}

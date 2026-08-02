@@ -1,4 +1,4 @@
-import { readable, type Readable } from 'svelte/store';
+import { writable, type Readable } from 'svelte/store';
 import {
   defaultBladeMaterialParams,
   defaultBladeModelParams,
@@ -28,6 +28,7 @@ import {
 import { createDefaultGraph } from './default-graph.js';
 import { loadNodePreset } from './presets.js';
 import type { GraphEdge, GraphNode, MeadowGraphDoc, NodeKind } from './types.js';
+import type { ScatterAssetId } from '../../project/ids.js';
 
 // ProjectStore owns the document. This module preserves the graph API used by
 // Snapline and carries GraphChangeClass through to the renderer scheduler.
@@ -35,14 +36,34 @@ export type { GraphChangeClass } from '../../project/change.js';
 
 type ChangeListener = (changeClass: GraphChangeClass) => void;
 
-export const graph: Readable<MeadowGraphDoc> = readable(
-  selectActiveGraph(currentProject()),
-  (set) =>
-    onProjectChange((change, project) => {
-      if (projectChangeTouches(change, 'scatter'))
-        set(selectActiveGraph(project));
-    }),
-);
+let editingScatterId: ScatterAssetId = currentProject().scatter.activeAssetId;
+
+function selectEditingGraph(project = currentProject()): MeadowGraphDoc {
+  const asset = project.scatter.assets[editingScatterId];
+  if (asset) return asset.graph;
+  editingScatterId = project.scatter.activeAssetId;
+  return selectActiveGraph(project);
+}
+
+const graphWritable = writable(selectEditingGraph());
+export const graph: Readable<MeadowGraphDoc> = { subscribe: graphWritable.subscribe };
+
+onProjectChange((change, project) => {
+  if (projectChangeTouches(change, 'scatter')) graphWritable.set(selectEditingGraph(project));
+});
+
+export function setEditingScatterAsset(id: ScatterAssetId): boolean {
+  const project = currentProject();
+  if (!project.scatter.assets[id]) return false;
+  editingScatterId = id;
+  graphWritable.set(project.scatter.assets[id]!.graph);
+  return true;
+}
+
+export function currentEditingScatterAssetId(): ScatterAssetId {
+  selectEditingGraph();
+  return editingScatterId;
+}
 
 export function onGraphChange(listener: ChangeListener): () => void {
   return onProjectChange((change) => {
@@ -52,6 +73,10 @@ export function onGraphChange(listener: ChangeListener): () => void {
 }
 
 export function currentGraph(): MeadowGraphDoc {
+  return selectEditingGraph();
+}
+
+export function currentSceneGraph(): MeadowGraphDoc {
   return selectActiveGraph(currentProject());
 }
 
@@ -70,8 +95,12 @@ function mutate(
     {
       label: options.label ?? 'Edit scatter graph',
       change: projectChange('scatter', changeClass),
-      select: selectActiveGraph,
-      replace: replaceActiveGraph,
+      select: (project) => selectEditingGraph(project),
+      replace: (project, replacement) => {
+        const asset = project.scatter.assets[editingScatterId];
+        if (!asset) replaceActiveGraph(project, replacement);
+        else asset.graph = replacement;
+      },
       mutate: edit,
       ...(options.coalesceKey === undefined
         ? {}

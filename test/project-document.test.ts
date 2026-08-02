@@ -5,6 +5,7 @@ import {
 } from '../src/generator/showcase-material.js';
 import { createDefaultWorldEditorState } from '../src/generator/world-editor.js';
 import {
+  createBlankProject,
   createDefaultProject,
   createProjectFromCurrentState,
 } from '../src/project/default-project.js';
@@ -27,6 +28,17 @@ import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 const TEST_PROJECT_ID = runtimeId('project', 'phase-1a-test');
 
 describe('project document foundation', () => {
+  it('creates a genuinely blank scene copy with terrain, cube, and disabled scatter', () => {
+    const project = createBlankProject({ id: TEST_PROJECT_ID });
+    assert.equal(project.name, 'Untitled Scene');
+    assert.deepEqual(Object.keys(project.scene.objects), [BUILTIN_SCENE_OBJECT_IDS.editorCube]);
+    const scatter = project.scatter.assets[project.scatter.activeAssetId]!;
+    assert.equal(scatter.name, 'Empty Scatter');
+    assert.equal(scatter.graph.nodes.filter((node) => 'enabled' in node && node.enabled).length, 0);
+    assert.equal(Object.values(scatter.graph.globals.stages).some(Boolean), false);
+    assert.equal(validateProjectDocument(project).ok, true);
+  });
+
   it('creates a target-shaped project that validates and round-trips through JSON', () => {
     const project = createDefaultProject({
       id: TEST_PROJECT_ID,

@@ -13,7 +13,9 @@
     "typecheck": "tsc -p tsconfig.json && svelte-check --tsconfig tsconfig.json --config vite.config.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "test:e2e": "playwright test",
-    "check": "npm run typecheck && npm test && npm run build"
+    "test:e2e:critical": "playwright test e2e/editor-shell.spec.ts e2e/project-bundle.spec.ts e2e/scene-authoring.spec.ts e2e/model-import.spec.ts",
+    "check": "npm run typecheck && npm test && npm run build",
+    "ci": "npm run check && npm run test:e2e:critical"
   },
   "dependencies": {
     "@babylonjs/core": "9.16.2",

@@ -174,6 +174,9 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 }
 
 let {
+  assetName,
+  inScene,
+  onUseInScene,
   soundConfig,
   soundStatus,
   copyNodesLabel,
@@ -185,6 +188,9 @@ let {
   onCopyEnvironment,
   onPreviewSound,
 }: {
+  assetName: string;
+  inScene: boolean;
+  onUseInScene: () => void;
   soundConfig: MeadowSoundConfigV2;
   soundStatus: MeadowSoundStatus;
   copyNodesLabel: string;
@@ -250,6 +256,10 @@ function handleLineChange(request: LineChangeRequest): void {
     if (event.button === 1) event.preventDefault();
   }}
 >
+  <header class="scatter-context-bar">
+    <div><span>Editing scatter</span><strong>{assetName}</strong></div>
+    {#if inScene}<output>Used in scene</output>{:else}<button class="primary" onclick={onUseInScene}>Use in scene</button>{/if}
+  </header>
   <Engine id="terrain-node-canvas" bind:engine={snapEngine}>
     <!-- Trackpad two-finger scroll pans; ctrl/cmd+scroll (and pinch) zooms. The
          middle button also pans, leaving the left button for rubber-band

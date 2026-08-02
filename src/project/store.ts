@@ -64,6 +64,7 @@ const DEFAULT_STATUS: ProjectRuntimeStatus = {
   message: null,
   issues: [],
   defaultedLegacyDomains: [],
+  recoverySavedAt: null,
 };
 
 export function createProjectStore(
@@ -111,12 +112,14 @@ export function createProjectStore(
         ...status,
         persistence: 'error',
         message: result.message,
+        recoverySavedAt: null,
       }));
     } else {
       statusWritable.update((status) => ({
         ...status,
         persistence: 'ready',
         message: status.source === 'blocked-recovery' ? status.message : null,
+        recoverySavedAt: result.savedAt,
       }));
     }
     return result;

@@ -23,8 +23,10 @@ import {
 import { compileGraph } from './graph/compile.js';
 import {
   currentGraph,
+  currentSceneGraph,
   graph,
   onGraphChange,
+  setEditingScatterAsset,
   type GraphChangeClass,
 } from './graph/store.js';
 import ViewportPane from './ViewportPane.svelte';
@@ -32,6 +34,14 @@ import NodeCanvasPane from './NodeCanvasPane.svelte';
 import MaterialGraphPane from './materials/MaterialGraphPane.svelte';
 import OutlinerPane from './OutlinerPane.svelte';
 import InspectorPane from './InspectorPane.svelte';
+import ActivityRail from './shell/ActivityRail.svelte';
+import ProjectBar from './shell/ProjectBar.svelte';
+import ProjectEntry from './shell/ProjectEntry.svelte';
+import ReplaceProjectDialog from './shell/ReplaceProjectDialog.svelte';
+import StatusBar from './shell/StatusBar.svelte';
+import OutputPane from './workspaces/OutputPane.svelte';
+import AssetContextPane from './workspaces/AssetContextPane.svelte';
+import { authoringSupportLevel } from './platform-support.js';
 import {
   currentEnvironment,
   onEnvironmentChange,
@@ -43,7 +53,6 @@ import {
   type WorldEditorState,
 } from '../generator/world-editor.js';
 import { initialAppMode, type AppMode } from './view-mode.js';
-import IntroOverlay from './IntroOverlay.svelte';
 import TourGuide from './tour/TourGuide.svelte';
 import {
   createIllustrationTour,
@@ -63,7 +72,7 @@ import {
   projectChangeTouches,
   wholeProjectChange,
 } from '../project/change.js';
-import { createDefaultProject } from '../project/default-project.js';
+import { createBlankProject, createDefaultProject } from '../project/default-project.js';
 import {
   clearProjectHistory,
   currentProject,
@@ -85,6 +94,7 @@ import {
 } from '../project/bundle.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
+  createMaterialAssetId,
   type MaterialAssetId,
   type ModelAssetId,
   type SceneObjectId,
@@ -94,6 +104,8 @@ import {
   type WaterBodyId,
 } from '../project/ids.js';
 import { createModelAssetFromFile } from '../project/model-assets.js';
+import { modelReferences } from '../project/references.js';
+import { fingerprintProject } from '../project/fingerprint.js';
 import type {
   ProjectPlaceableSceneSourceV1,
   ProjectSceneV1,
@@ -143,6 +155,7 @@ import {
   TERRAIN_SELECTION_ID,
   selectionIntentFromModifiers,
   workspaceStore,
+  type AuthoringWorkspace,
   type ViewportToolMode,
   type WorkspaceSelectionId,
 } from './workspace/store.js';
@@ -208,7 +221,7 @@ let canvas: HTMLCanvasElement;
 let renderer: PainterlyShaderScene | null = null;
 let soundscape: MeadowSoundscape | null = null;
 let environmentConfig = currentEnvironment();
-let compiled = compileGraph(currentGraph(), environmentConfig).compiled;
+let compiled = compileGraph(currentSceneGraph(), environmentConfig).compiled;
 let soundConfig = environmentConfig.sound;
 let soundStatus: MeadowSoundStatus = 'locked';
 let debugView: TerrainDebugView = 'final';
@@ -230,8 +243,9 @@ let errorMessage = initialProjectStatus.message ?? '';
 let copyNodesLabel = 'Copy Nodes';
 let copyEnvironmentLabel = 'Copy Environment';
 const appMode: AppMode = initialAppMode(window.location.search);
+const shellOnly = new URLSearchParams(window.location.search).get('shell') === 'true';
 let introVisible = appMode === 'public';
-let sceneReady = false;
+let sceneReady = shellOnly;
 let tourActive = false;
 let tourLoading = false;
 let tourDefinition: IllustrationTourDefinition | null = null;
@@ -254,8 +268,14 @@ let terrainBrush: TerrainBrush = { radius: 12, strength: 0.45, falloff: 1.4 };
 let terrainSculptMode: TerrainSculptMode = 'raise';
 let activeTerrainLayerId: TerrainLayerId | null = currentProject().terrain.surfaceLayers[0]?.id ?? null;
 let terrainHoleOpen = true;
-let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error' = 'ready';
-let projectFileMessage = 'Portable project bundle';
+let projectFileStatus: 'ready' | 'modified' | 'saving' | 'exported' | 'saved' | 'opening' | 'opened' | 'error' = 'ready';
+let projectFileMessage = 'Recovery-backed working copy';
+let confirmedProjectFingerprint = fingerprintProject(currentProject());
+let exportedProjectFingerprint: string | null = null;
+let confirmedProjectStatus: 'ready' | 'saved' | 'opened' = 'ready';
+let confirmedProjectMessage = projectFileMessage;
+let supportLevel = authoringSupportLevel(window.innerWidth, window.innerHeight);
+let pendingProjectReplacement: (() => void) | null = null;
 const groundInitialCube =
   initialProjectStatus.source === 'default' ||
   initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
@@ -278,7 +298,8 @@ $: if (renderer && !tourActive) {
 }
 $: if (renderer && !tourActive) {
   renderer.setTerrainAuthoringEnabled(
-    $workspaceStore.selectedIds.includes(TERRAIN_SELECTION_ID) &&
+    ($workspaceStore.activeWorkspace === 'terrain' ||
+      $workspaceStore.selectedIds.includes(TERRAIN_SELECTION_ID)) &&
       ['sculpt', 'paint', 'hole'].includes($workspaceStore.toolMode),
   );
 }
@@ -348,7 +369,7 @@ function applyCompiled(): void {
 // slider drags cost one instance rebuild, not one per input event.
 function handleGraphChange(changeClass: GraphChangeClass): void {
   if (changeClass === 'layout') return;
-  compiled = compileGraph(currentGraph(), environmentConfig).compiled;
+  compiled = compileGraph(currentSceneGraph(), environmentConfig).compiled;
   referenceMode = false;
   if (changeClass === 'live') {
     if (rafHandle !== null) return;
@@ -368,9 +389,13 @@ function handleGraphChange(changeClass: GraphChangeClass): void {
 onMount(() => {
   let disposed = false;
   let readyPoll: number | null = null;
+  const updateSupportLevel = (): void => {
+    supportLevel = authoringSupportLevel(window.innerWidth, window.innerHeight);
+  };
+  window.addEventListener('resize', updateSupportLevel);
   // Babylon and the scene stack load behind the intro overlay so first paint
   // is not blocked by the WebGL/shader code.
-  void (async () => {
+  if (!shellOnly) void (async () => {
     try {
       const [
         { PainterlyShaderScene },
@@ -483,7 +508,7 @@ onMount(() => {
   const unsubscribeEnvironment = onEnvironmentChange(() => {
     environmentConfig = currentEnvironment();
     soundConfig = environmentConfig.sound;
-    compiled = compileGraph(currentGraph(), environmentConfig).compiled;
+    compiled = compileGraph(currentSceneGraph(), environmentConfig).compiled;
     if (!tourActive) {
       synchronizeProjectRenderer(() => renderer?.applyEnvironment(compiled));
       soundscape?.apply(soundConfig, soundEnvironment(compiled));
@@ -491,8 +516,17 @@ onMount(() => {
   });
   const unsubscribeProjectState = onProjectChange((change, project) => {
     if (projectFileStatus !== 'opening') {
-      projectFileStatus = 'modified';
-      projectFileMessage = 'Unsaved changes';
+      const fingerprint = fingerprintProject(project);
+      if (fingerprint === confirmedProjectFingerprint) {
+        projectFileStatus = confirmedProjectStatus;
+        projectFileMessage = confirmedProjectMessage;
+      } else if (fingerprint === exportedProjectFingerprint) {
+        projectFileStatus = 'exported';
+        projectFileMessage = 'Copy download started · confirmation pending';
+      } else {
+        projectFileStatus = 'modified';
+        projectFileMessage = 'Changes are recovery-backed but not exported';
+      }
     }
     if (projectChangeTouches(change, 'models') && !tourActive && renderer) {
       synchronizeProjectRenderer(() => {
@@ -654,6 +688,7 @@ onMount(() => {
     window.removeEventListener('keydown', activateSound);
     window.removeEventListener('keydown', handleProjectHistoryKeydown);
     window.removeEventListener('beforeunload', flushRecovery);
+    window.removeEventListener('resize', updateSupportLevel);
     flushRecovery();
     window.clearInterval(interval);
     if (idleId !== null) {
@@ -807,6 +842,11 @@ async function startTour(): Promise<string | null> {
   } finally {
     tourLoading = false;
   }
+}
+
+async function startTourFromEntry(): Promise<void> {
+  const error = await startTour();
+  if (!error) introVisible = false;
 }
 
 function exitTour(): void {
@@ -1188,6 +1228,14 @@ function beginModelPlacement(assetId: ModelAssetId): void {
   beginSourcePlacement({ kind: 'model', assetId });
 }
 
+function quickAddModel(assetId: ModelAssetId): void {
+  if (!currentProject().models.assets[assetId]) return;
+  if (placingSource) cancelPlacement();
+  addPlacedSceneObject({ kind: 'model', assetId });
+  workspaceStore.setBrowserScope('scene');
+  workspaceStore.setToolMode('move');
+}
+
 function beginSourcePlacement(source: ModelPlacementSource): void {
   placingSource = structuredClone(source);
   workspaceStore.setToolMode('place');
@@ -1206,30 +1254,52 @@ function cancelPlacement(): void {
   workspaceStore.cancelTool();
 }
 
-async function importModel(file: File): Promise<void> {
-  try {
-    const current = currentProject();
-    const asset = await createModelAssetFromFile(file, {
-      existingNames: Object.values(current.models.assets).map(
-        (candidate) => candidate.name,
-      ),
-    });
-    errorMessage = '';
-    const imported = mutateProjectSlice({
-      label: 'Import model asset',
+async function importModels(files: readonly File[]): Promise<void> {
+  const knownAssets = Object.values(currentProject().models.assets);
+  const names = knownAssets.map((candidate) => candidate.name);
+  const imported = [] as Awaited<ReturnType<typeof createModelAssetFromFile>>[];
+  const issues: string[] = [];
+  for (const file of files) {
+    try {
+      const asset = await createModelAssetFromFile(file, { existingNames: names });
+      if (knownAssets.some((candidate) =>
+        candidate.byteLength === asset.byteLength &&
+        candidate.contentBase64 === asset.contentBase64
+      )) {
+        issues.push(`${file.name}: already exists in this project`);
+        continue;
+      }
+      knownAssets.push(asset);
+      names.push(asset.name);
+      imported.push(asset);
+    } catch (error) {
+      issues.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (imported.length) {
+    mutateProjectSlice({
+      label: `Import ${imported.length} model ${imported.length === 1 ? 'asset' : 'assets'}`,
       change: projectChange('models'),
       select: (project) => project.models,
-      replace: (project, models) => {
-        project.models = models;
-      },
+      replace: (project, models) => { project.models = models; },
       mutate: (models) => {
-        models.assets[asset.id] = structuredClone(asset);
+        for (const asset of imported) models.assets[asset.id] = structuredClone(asset);
       },
     });
-    if (imported) beginModelPlacement(asset.id);
-  } catch (error) {
-    errorMessage = error instanceof Error ? error.message : String(error);
+    if (imported.length === 1) beginModelPlacement(imported[0]!.id);
   }
+  errorMessage = issues.join(' · ');
+}
+
+function deleteModelAsset(assetId: ModelAssetId): void {
+  if (modelReferences(currentProject(), assetId).length > 0) return;
+  mutateProjectSlice({
+    label: 'Delete model asset',
+    change: projectChange('models'),
+    select: (document) => document.models,
+    replace: (document, models) => { document.models = models; },
+    mutate: (models) => { delete models.assets[assetId]; },
+  });
 }
 
 function saveProjectFile(): void {
@@ -1254,8 +1324,9 @@ function saveProjectFile(): void {
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
     errorMessage = '';
-    projectFileStatus = 'saved';
-    projectFileMessage = `${(bytes.byteLength / 1024).toFixed(1)} KB saved`;
+    projectFileStatus = 'exported';
+    projectFileMessage = `${(bytes.byteLength / 1024).toFixed(1)} KB download started`;
+    exportedProjectFingerprint = fingerprintProject(current);
   } catch (error) {
     projectFileStatus = 'error';
     projectFileMessage = 'Save failed';
@@ -1263,7 +1334,83 @@ function saveProjectFile(): void {
   }
 }
 
+function confirmProjectDownload(): void {
+  if (projectFileStatus !== 'exported') return;
+  if (!exportedProjectFingerprint) return;
+  confirmedProjectFingerprint = exportedProjectFingerprint;
+  confirmedProjectStatus = 'saved';
+  confirmedProjectMessage = 'Downloaded copy confirmed';
+  projectFileStatus = 'saved';
+  projectFileMessage = confirmedProjectMessage;
+}
+
+function requestProjectReplacement(action: () => void): void {
+  if (projectFileStatus === 'modified' || projectFileStatus === 'exported') {
+    pendingProjectReplacement = action;
+    return;
+  }
+  action();
+}
+
+function startNewProject(): void {
+  requestProjectReplacement(performCreateBlankProject);
+}
+
+function performCreateBlankProject(): void {
+  if (placingSource) cancelPlacement();
+  workspaceStore.clearSelection();
+  workspaceStore.closeAssetEditor();
+  workspaceStore.setActiveWorkspace('build');
+  replaceCurrentProject(
+    createBlankProject(),
+    { label: 'New project', change: wholeProjectChange() },
+    false,
+  );
+  clearProjectHistory();
+  const recovery = flushProjectRecovery();
+  projectFileStatus = 'ready';
+  projectFileMessage = recovery.ok ? 'New working project' : 'New project · recovery unavailable';
+  confirmedProjectFingerprint = fingerprintProject(currentProject());
+  exportedProjectFingerprint = null;
+  confirmedProjectStatus = 'ready';
+  confirmedProjectMessage = projectFileMessage;
+  errorMessage = recovery.ok ? '' : recovery.message;
+  introVisible = false;
+}
+
+function startExampleProject(): void {
+  requestProjectReplacement(() => {
+    if (placingSource) cancelPlacement();
+    workspaceStore.clearSelection();
+    workspaceStore.closeAssetEditor();
+    workspaceStore.setActiveWorkspace('build');
+    replaceCurrentProject(
+      createDefaultProject({ name: 'Illustration Meadow Example' }),
+      { label: 'Open example copy', change: wholeProjectChange() },
+      false,
+    );
+    clearProjectHistory();
+    const recovery = flushProjectRecovery();
+    projectFileStatus = 'ready';
+    projectFileMessage = recovery.ok ? 'Example working copy' : 'Example copy · recovery unavailable';
+    confirmedProjectFingerprint = fingerprintProject(currentProject());
+    exportedProjectFingerprint = null;
+    confirmedProjectStatus = 'ready';
+    confirmedProjectMessage = projectFileMessage;
+    errorMessage = recovery.ok ? '' : recovery.message;
+    introVisible = false;
+  });
+}
+
 async function openProjectFile(file: File): Promise<void> {
+  if (projectFileStatus === 'modified' || projectFileStatus === 'exported') {
+    requestProjectReplacement(() => void performOpenProjectFile(file));
+    return;
+  }
+  await performOpenProjectFile(file);
+}
+
+async function performOpenProjectFile(file: File): Promise<void> {
   projectFileStatus = 'opening';
   projectFileMessage = `Opening ${file.name}…`;
   try {
@@ -1290,11 +1437,24 @@ async function openProjectFile(file: File): Promise<void> {
     projectFileMessage = recovery.ok
       ? openedMessage
       : `${openedMessage} · recovery unavailable`;
+    confirmedProjectFingerprint = fingerprintProject(decoded.project);
+    exportedProjectFingerprint = null;
+    confirmedProjectStatus = 'opened';
+    confirmedProjectMessage = projectFileMessage;
+    introVisible = false;
   } catch (error) {
     projectFileStatus = 'error';
     projectFileMessage = 'Open failed';
     errorMessage = error instanceof Error ? error.message : String(error);
   }
+}
+
+function continuePendingProjectReplacement(exportFirst: boolean): void {
+  const action = pendingProjectReplacement;
+  pendingProjectReplacement = null;
+  if (!action) return;
+  if (exportFirst) saveProjectFile();
+  action();
 }
 
 function openMaterialEditor(
@@ -1326,7 +1486,34 @@ function assignObjectMaterial(
   });
 }
 
+function makeObjectMaterialUnique(
+  objectId: SceneObjectId,
+  slotIndex: number,
+  materialId: MaterialAssetId,
+): void {
+  const source = currentProject().materials.assets[materialId];
+  if (!source) return;
+  const uniqueId = createMaterialAssetId();
+  const changed = mutateProjectSlice({
+    label: 'Make material unique',
+    change: projectChange(['scene', 'materials']),
+    select: (document) => ({ scene: document.scene, materials: document.materials }),
+    replace: (document, slice) => { document.scene = slice.scene; document.materials = slice.materials; },
+    mutate: (slice) => {
+      slice.materials.assets[uniqueId] = {
+        ...structuredClone(source),
+        id: uniqueId,
+        name: `${source.name} for ${slice.scene.objects[objectId]?.name ?? 'object'}`,
+      };
+      const slot = slice.scene.objects[objectId]?.materialSlots.find((candidate) => candidate.slot === slotIndex);
+      if (slot) slot.materialId = uniqueId;
+    },
+  });
+  if (changed) openMaterialEditor(objectId, uniqueId);
+}
+
 function openScatterEditor(): void {
+  setEditingScatterAsset(currentProject().scatter.activeAssetId);
   workspaceStore.openAssetEditor({
     kind: 'scatter',
     assetId: currentProject().scatter.activeAssetId,
@@ -1334,8 +1521,13 @@ function openScatterEditor(): void {
 }
 
 function openScatterAsset(id: ScatterAssetId): void {
-  setActiveScatterAsset(id);
+  setEditingScatterAsset(id);
   workspaceStore.openAssetEditor({ kind: 'scatter', assetId: id });
+}
+
+function useEditedScatterInScene(): void {
+  const target = workspaceStore.current().assetEditor.target;
+  if (target?.kind === 'scatter') setActiveScatterAsset(target.assetId);
 }
 
 function createNewScatter(): void {
@@ -1368,12 +1560,34 @@ function duplicateMaterial(materialId: MaterialAssetId): void {
 
 function toggleAssetEditor(): void {
   if (!$workspaceStore.assetEditor.target) {
-    openScatterEditor();
+    if ($workspaceStore.activeWorkspace === 'materials') {
+      const firstMaterial = Object.values(currentProject().materials.assets)[0];
+      if (firstMaterial) openMaterialAsset(firstMaterial.id);
+    } else {
+      openScatterEditor();
+    }
     return;
   }
   workspaceStore.setAssetEditorCollapsed(
     !$workspaceStore.assetEditor.collapsed,
   );
+}
+
+function chooseWorkspace(workspace: AuthoringWorkspace): void {
+  workspaceStore.setActiveWorkspace(workspace);
+  if (workspace === 'scatter' && $workspaceStore.assetEditor.target?.kind !== 'scatter') {
+    openScatterEditor();
+  }
+  if (workspace === 'materials' && $workspaceStore.assetEditor.target?.kind !== 'material') {
+    const firstMaterial = Object.values(currentProject().materials.assets)[0];
+    if (firstMaterial) openMaterialAsset(firstMaterial.id);
+  }
+  if (workspace === 'build' || workspace === 'terrain' || workspace === 'output') {
+    workspaceStore.setAssetEditorCollapsed(true);
+  }
+  if (supportLevel === 'compact' && (workspace === 'terrain' || workspace === 'output')) {
+    workspaceStore.setInspectorDrawerOpen(true);
+  }
 }
 
 function resetAll(): void {
@@ -1594,6 +1808,9 @@ async function copyEnvironment(): Promise<void> {
   data-viewport-tool={$workspaceStore.toolMode}
   data-asset-editor={$workspaceStore.assetEditor.target?.kind ?? 'closed'}
   data-asset-editor-collapsed={$workspaceStore.assetEditor.collapsed}
+  data-authoring-workspace={$workspaceStore.activeWorkspace}
+  data-browser-scope={$workspaceStore.browserScope}
+  data-support-level={supportLevel}
 >
 
   {#if errorMessage}
@@ -1601,18 +1818,63 @@ async function copyEnvironment(): Promise<void> {
   {/if}
 
   {#if introVisible}
-    <IntroOverlay ready={sceneReady}
-      ontour={startTour}
-      onrevealed={() => (introVisible = false)}
+    <ProjectEntry
+      ready={sceneReady}
+      projectName={$project.name}
+      projectSource={$projectStatus.source}
+      recoveryReady={$projectStatus.persistence === 'ready'}
+      onContinue={() => (introVisible = false)}
+      onNew={startNewProject}
+      onOpen={openProjectFile}
+      onExample={startExampleProject}
+      onTour={() => void startTourFromEntry()}
     />
   {/if}
 
-  <div class="workspace" data-tour={tourActive}>
+  {#if pendingProjectReplacement}
+    <ReplaceProjectDialog
+      onExport={() => continuePendingProjectReplacement(true)}
+      onDiscard={() => continuePendingProjectReplacement(false)}
+      onCancel={() => (pendingProjectReplacement = null)}
+    />
+  {/if}
+
+  <div class="editor-shell" data-tour={tourActive}>
     {#if !tourActive}
-      <OutlinerPane
+      <ProjectBar
         projectName={$project.name}
-        {projectFileStatus}
-        {projectFileMessage}
+        workspace={$workspaceStore.activeWorkspace}
+        fileStatus={projectFileStatus}
+        fileMessage={projectFileMessage}
+        recoveryReady={$projectStatus.persistence === 'ready'}
+        recoverySavedAt={$projectStatus.recoverySavedAt}
+        canUndo={$projectHistory.canUndo}
+        canRedo={$projectHistory.canRedo}
+        undoLabel={$projectHistory.undoLabel}
+        redoLabel={$projectHistory.redoLabel}
+        onNew={startNewProject}
+        onOpen={openProjectFile}
+        onSave={saveProjectFile}
+        onConfirmDownload={confirmProjectDownload}
+        onUndo={() => void undoProject()}
+        onRedo={() => void redoProject()}
+        onTour={() => void startTour()}
+      />
+    {/if}
+
+    <div class="workspace" data-tour={tourActive} data-support={supportLevel} data-workspace={$workspaceStore.activeWorkspace}>
+    {#if !tourActive}
+      <ActivityRail
+        activeWorkspace={$workspaceStore.activeWorkspace}
+        onWorkspace={chooseWorkspace}
+        onBrowserToggle={() => workspaceStore.setBrowserDrawerOpen(!$workspaceStore.browserDrawerOpen)}
+        onInspectorToggle={() => workspaceStore.setInspectorDrawerOpen(!$workspaceStore.inspectorDrawerOpen)}
+      />
+      <div class:drawer-open={$workspaceStore.browserDrawerOpen} class="browser-region">
+      <OutlinerPane
+        scope={$workspaceStore.browserScope}
+        workspace={$workspaceStore.activeWorkspace}
+        onScope={(scope) => workspaceStore.setBrowserScope(scope)}
         scene={$project.scene}
         models={$project.models}
         materials={$project.materials}
@@ -1626,19 +1888,21 @@ async function copyEnvironment(): Promise<void> {
         onUngroup={ungroupSelectedSceneObject}
         onMove={moveSelectedSceneObject}
         onReparent={reparentSelectedSceneObjects}
-        onImportModel={importModel}
+        onImportModels={importModels}
         onAddModel={beginModelPlacement}
+        onQuickAddModel={quickAddModel}
+        onDeleteModel={deleteModelAsset}
         onCreateMaterial={createNewMaterial}
         onOpenMaterial={openMaterialAsset}
         onDuplicateMaterial={duplicateMaterial}
         onCreateScatter={createNewScatter}
         onOpenScatter={openScatterAsset}
+        onActivateScatter={setActiveScatterAsset}
         onDuplicateScatter={duplicateScatter}
         onRenameScatter={renameScatterAsset}
         onDeleteScatter={removeScatter}
-        onSaveProject={saveProjectFile}
-        onOpenProject={openProjectFile}
       />
+      </div>
     {/if}
 
     <div class="viewport-region">
@@ -1692,9 +1956,35 @@ async function copyEnvironment(): Promise<void> {
     </div>
 
     {#if !tourActive}
+      <div class:drawer-open={$workspaceStore.inspectorDrawerOpen} class="inspector-region">
+      {#if $workspaceStore.activeWorkspace === 'output'}
+        <OutputPane
+          cameras={$project.cameras}
+          rendererReady={sceneReady}
+          {captureLabel}
+          {videoLabel}
+          onCameraPreset={chooseCameraPreset}
+          onCameraCreate={createNamedCamera}
+          onCameraSelect={chooseNamedCamera}
+          onCameraRename={renameCamera}
+          onCameraSave={saveNamedCamera}
+          onCameraDelete={removeNamedCamera}
+          onKeyframeAdd={addNamedCameraKeyframe}
+          onKeyframeDelete={(id) => deleteCameraKeyframe($project.cameras.activeCameraId, id)}
+          onRenderSettings={updateOutputSettings}
+          onCapture={capturePng}
+          onVideoExport={exportVideo}
+        />
+      {:else if $workspaceStore.activeWorkspace === 'materials' || $workspaceStore.activeWorkspace === 'scatter'}
+        <AssetContextPane
+          project={$project}
+          target={$workspaceStore.assetEditor.target}
+          onUseScatter={useEditedScatterInScene}
+        />
+      {:else}
       <InspectorPane
         project={$project}
-        selectedIds={$workspaceStore.selectedIds}
+        selectedIds={$workspaceStore.activeWorkspace === 'terrain' ? [TERRAIN_SELECTION_ID] : $workspaceStore.selectedIds}
         toolMode={$workspaceStore.toolMode}
         onRename={renameSceneObject}
         onVisibility={setSceneObjectVisibility}
@@ -1702,6 +1992,7 @@ async function copyEnvironment(): Promise<void> {
         onTool={chooseTransformTool}
         onOpenMaterial={openMaterialEditor}
         onAssignMaterial={assignObjectMaterial}
+        onMakeMaterialUnique={makeObjectMaterialUnique}
         {terrainBrush}
         {terrainSculptMode}
         {activeTerrainLayerId}
@@ -1718,7 +2009,10 @@ async function copyEnvironment(): Promise<void> {
         onTerrainLod={updateTerrainLod}
         onTerrainScatterReproject={reprojectScatterToTerrain}
       />
+      {/if}
+      </div>
 
+      {#if $workspaceStore.activeWorkspace === 'materials' || $workspaceStore.activeWorkspace === 'scatter'}
       <section
         class:collapsed={$workspaceStore.assetEditor.collapsed}
         class="asset-editor-dock"
@@ -1736,7 +2030,6 @@ async function copyEnvironment(): Promise<void> {
             </strong>
           </div>
           <nav aria-label="Asset editor actions">
-            <button on:click={openScatterEditor}>Open scatter graph</button>
             <button
               aria-label={$workspaceStore.assetEditor.collapsed ? 'Expand asset editor' : 'Collapse asset editor'}
               aria-expanded={!$workspaceStore.assetEditor.collapsed}
@@ -1757,6 +2050,9 @@ async function copyEnvironment(): Promise<void> {
               />
             {:else}
               <NodeCanvasPane
+                assetName={$project.scatter.assets[$workspaceStore.assetEditor.target.assetId]?.name ?? 'Scatter'}
+                inScene={$project.scatter.activeAssetId === $workspaceStore.assetEditor.target.assetId}
+                onUseInScene={useEditedScatterInScene}
                 {soundConfig}
                 {soundStatus}
                 {copyNodesLabel}
@@ -1772,6 +2068,7 @@ async function copyEnvironment(): Promise<void> {
           </div>
         {/if}
       </section>
+      {/if}
     {/if}
     {#if tourActive && tourDefinition}
       <TourGuide
@@ -1780,6 +2077,23 @@ async function copyEnvironment(): Promise<void> {
         onProgress={applyTourProgress}
         onExit={exitTour}
       />
+    {/if}
+  </div>
+    {#if !tourActive}
+      <StatusBar
+        support={supportLevel}
+        selectedCount={$workspaceStore.selectedIds.length}
+        tool={$workspaceStore.toolMode}
+        rendererReady={sceneReady}
+        message={placingSource ? `Placing ${placementLabel}` : projectFileMessage}
+      />
+    {/if}
+    {#if supportLevel === 'below-floor' && !tourActive && !introVisible}
+      <div class="authoring-floor" role="dialog" aria-modal="true" aria-label="Display too small for authoring">
+        <strong>More room is needed to author this scene.</strong>
+        <p>Use a viewport of at least 720 × 480 effective pixels or reduce browser zoom. The guided tour remains available.</p>
+        <button on:click={() => void startTour()}>Open guided tour</button>
+      </div>
     {/if}
   </div>
 </main>

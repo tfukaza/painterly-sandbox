@@ -20,7 +20,7 @@ test('one project history spans graph and scene edits and persists one recovery 
 
   await page.getByRole('button', { name: 'Show Cube' }).click();
   await expect(lab).toHaveAttribute('data-editor-cube-visible', 'true');
-  await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  await page.getByRole('button', { name: 'Scatter workspace' }).click();
 
   const contourGrass = page.getByRole('checkbox', {
     name: 'Contour grass enabled',
@@ -60,13 +60,13 @@ test('one project history spans graph and scene edits and persists one recovery 
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
   await expect(lab).toHaveAttribute('data-project-source', 'recovery');
   await expect(lab).toHaveAttribute('data-editor-cube-visible', 'true');
-  await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  await page.getByRole('button', { name: 'Scatter workspace' }).click();
   await expect(contourGrass).not.toBeChecked();
   await expect(lab).toHaveAttribute('data-undo-depth', '0');
 
   await page.getByRole('button', { name: 'Reset all', exact: true }).click();
   await expect(lab).toHaveAttribute('data-editor-cube-visible', 'false');
-  await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  await page.getByRole('button', { name: 'Scatter workspace' }).click();
   await expect(contourGrass).toBeChecked();
   await expect(lab).toHaveAttribute('data-undo-label', 'Reset project');
   await expect(lab).toHaveAttribute('data-undo-depth', '1');

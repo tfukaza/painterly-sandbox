@@ -4,7 +4,7 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.goto('/?dev=true');
+  await page.goto('/?dev=true&shell=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
@@ -30,6 +30,7 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(app).toHaveAttribute('data-viewport-tool', 'select');
   await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
+  await outliner.getByRole('tab', { name: 'Assets' }).click();
   await outliner
     .getByRole('button', { name: 'Open material Painterly specular' })
     .click();
@@ -51,6 +52,7 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(app).toHaveAttribute('data-asset-editor', 'closed');
   await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
+  await page.getByRole('button', { name: 'Build workspace' }).click();
   await outliner.getByRole('treeitem', { name: 'Cube', exact: true }).click();
   const objectName = inspector.getByLabel('Object name');
   await objectName.fill('Hero cube');
@@ -74,12 +76,11 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
 });
 
 test('outliner visibility is a project command with undo', async ({ page }) => {
-  await page.goto('/?dev=true');
+  await page.goto('/?dev=true&shell=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
   const app = page.locator('.painterly-sandbox');
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
   const showCube = page.getByRole('button', { name: 'Show Cube' });
   await showCube.click();
   await expect(page.getByRole('button', { name: 'Hide Cube' })).toBeVisible();

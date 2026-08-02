@@ -50,10 +50,34 @@ describe('workspace state', () => {
       sourceObjectId: sphere,
     });
     assert.equal(get(store).assetEditor.collapsed, false);
+    assert.equal(get(store).activeWorkspace, 'materials');
+    assert.equal(get(store).browserScope, 'assets');
+    assert.equal(get(store).inspectorContext, 'asset');
     store.setAssetEditorCollapsed(true);
     assert.equal(get(store).assetEditor.collapsed, true);
     store.closeAssetEditor();
     assert.equal(get(store).assetEditor.target, null);
+  });
+
+  it('switches authoring workspaces without disturbing scene selection or tool state', () => {
+    const store = createWorkspaceStore({ selectedIds: [cube], toolMode: 'rotate' });
+    store.setActiveWorkspace('terrain');
+    assert.deepEqual(get(store).selectedIds, [cube]);
+    assert.equal(get(store).toolMode, 'rotate');
+    assert.equal(get(store).browserScope, 'scene');
+
+    store.setActiveWorkspace('scatter');
+    assert.deepEqual(get(store).selectedIds, [cube]);
+    assert.equal(get(store).toolMode, 'rotate');
+    assert.equal(get(store).browserScope, 'assets');
+  });
+
+  it('tracks compact-layout drawers independently', () => {
+    const store = createWorkspaceStore();
+    store.setBrowserDrawerOpen(true);
+    store.setInspectorDrawerOpen(true);
+    assert.equal(get(store).browserDrawerOpen, true);
+    assert.equal(get(store).inspectorDrawerOpen, true);
   });
 
   it('prunes deleted scene ids without disturbing order', () => {

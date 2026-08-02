@@ -28,6 +28,7 @@ export interface ProjectRuntimeStatus {
   message: string | null;
   issues: string[];
   defaultedLegacyDomains: LegacyProjectDomain[];
+  recoverySavedAt: string | null;
 }
 
 export interface ProjectBootstrapResult {
@@ -54,6 +55,7 @@ function defaultResult(message: string | null): ProjectBootstrapResult {
       message,
       issues: [],
       defaultedLegacyDomains: [],
+      recoverySavedAt: null,
     },
     persistenceBlocked: true,
   };
@@ -73,6 +75,7 @@ export function bootstrapProject(
         message: null,
         issues: [],
         defaultedLegacyDomains: [],
+        recoverySavedAt: recovery.savedAt,
       },
       persistenceBlocked: false,
     };
@@ -92,6 +95,7 @@ export function bootstrapProject(
         message: `Stored project recovery could not be loaded: ${recovery.message} Changes will not be saved.`,
         issues: fallback?.issues ?? [],
         defaultedLegacyDomains: fallback?.defaultedDomains ?? [],
+        recoverySavedAt: null,
       },
       persistenceBlocked: true,
     };
@@ -114,6 +118,7 @@ export function bootstrapProject(
       message: save.ok ? null : save.message,
       issues: imported.issues,
       defaultedLegacyDomains: imported.defaultedDomains,
+      recoverySavedAt: save.ok ? save.savedAt : null,
     },
     persistenceBlocked: !save.ok,
   };

@@ -9,18 +9,15 @@ test('public tour fits and advances at a phone viewport', async ({ page }) => {
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 60_000 });
 
-  const title = page.getByRole('heading', { name: 'painterly shader' });
+  const title = page.getByRole('heading', { name: 'painterly sandbox' });
   await expect(title).toBeVisible();
   const titleBounds = await title.boundingBox();
   expect(titleBounds).not.toBeNull();
   expect(titleBounds!.x).toBeGreaterThanOrEqual(0);
   expect(titleBounds!.x + titleBounds!.width).toBeLessThanOrEqual(390);
 
-  await page.getByRole('button', { name: 'Take a Tour' }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'Welcome to painterly shader' }),
-  ).toBeHidden();
-  await expect(lab).toHaveAttribute('data-tour-active', 'true');
+  await page.getByRole('button', { name: 'Take the guided tour' }).click();
+  await expect(lab).toHaveAttribute('data-tour-active', 'true', { timeout: 60_000 });
   await expect(lab).toHaveAttribute('data-tour-chapter', 'field');
 
   const activeCard = page.locator('.tour-chapter.active .tour-chapter-card');

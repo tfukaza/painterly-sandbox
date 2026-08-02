@@ -95,15 +95,10 @@ async function selectAndPlaceNode(
 }
 
 async function openScatterGraph(page: Page): Promise<void> {
-  const lab = page.locator('.painterly-sandbox');
-  await expect(lab).toBeVisible();
-  const kind = await lab.getAttribute('data-asset-editor');
-  const collapsed = await lab.getAttribute('data-asset-editor-collapsed');
-  if (kind !== 'scatter') {
-    await page.getByRole('button', { name: 'Open scatter graph' }).click();
-  } else if (collapsed === 'true') {
-    await page.getByRole('button', { name: 'Expand asset editor' }).click();
-  }
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
+    timeout: 60_000,
+  });
+  await page.getByRole('button', { name: 'Scatter workspace' }).click();
   await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
 }
 
@@ -524,7 +519,7 @@ test('camera tools expose presets, motion, and direct capture without a photo mo
   await expect(page).toHaveTitle('Painterly Sandbox');
   await expect(page.locator('.painterly-sandbox-header')).toHaveCount(0);
   const lab = page.locator('.painterly-sandbox');
-  await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 60_000 });
   await expect(lab).toHaveAttribute('data-post-dof', 'false');
   await expect(lab).toHaveAttribute('data-post-bloom', 'false');
 

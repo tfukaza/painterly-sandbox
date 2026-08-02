@@ -42,6 +42,11 @@ export let onAssignMaterial: (
   slot: number,
   materialId: MaterialAssetId | null,
 ) => void;
+export let onMakeMaterialUnique: (
+  objectId: SceneObjectId,
+  slot: number,
+  materialId: MaterialAssetId,
+) => void;
 export let terrainBrush: TerrainBrush = { radius: 12, strength: 0.5, falloff: 1 };
 export let terrainSculptMode: TerrainSculptMode = 'raise';
 export let activeTerrainLayerId: TerrainLayerId | null = null;
@@ -82,6 +87,13 @@ $: sourceLabel = activeObject?.source.kind === 'group'
     : activeObject?.source.kind === 'model'
       ? project.models.assets[activeObject.source.assetId]?.name ?? 'Imported model'
       : '';
+
+function materialUseCount(id: MaterialAssetId): number {
+  return Object.values(project.scene.objects).reduce(
+    (count, object) => count + object.materialSlots.filter((slot) => slot.materialId === id).length,
+    0,
+  );
+}
 </script>
 
 <aside class="editor-panel inspector-pane" aria-label="Inspector">
@@ -282,6 +294,11 @@ $: sourceLabel = activeObject?.source.kind === 'group'
                   aria-label={`Edit material slot ${materialSlot.slot + 1}`}
                   on:click={() => onOpenMaterial(activeObject.id, materialSlot.materialId!)}
                 >Edit</button>
+                <button
+                  aria-label={`Make material slot ${materialSlot.slot + 1} unique`}
+                  disabled={materialUseCount(materialSlot.materialId) <= 1}
+                  on:click={() => onMakeMaterialUnique(activeObject.id, materialSlot.slot, materialSlot.materialId!)}
+                >Unique</button>
               {/if}
             </div>
           {/each}

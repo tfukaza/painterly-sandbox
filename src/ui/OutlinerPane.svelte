@@ -10,6 +10,8 @@ import {
 import { childObjectIds } from '../project/scene-operations.js';
 import {
   TERRAIN_SELECTION_ID,
+  type AuthoringWorkspace,
+  type BrowserScope,
   type WorkspaceSelectionId,
 } from './workspace/store.js';
 
@@ -24,9 +26,9 @@ export let scene: ProjectSceneV1;
 export let models: ProjectModelsV1;
 export let materials: ProjectMaterialsV1;
 export let scatter: ProjectScatterV1;
-export let projectName: string;
-export let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error';
-export let projectFileMessage: string;
+export let scope: BrowserScope = 'scene';
+export let workspace: AuthoringWorkspace = 'build';
+export let onScope: (scope: BrowserScope) => void;
 export let selectedIds: readonly WorkspaceSelectionId[] = [];
 export let onSelect: (id: WorkspaceSelectionId, event: MouseEvent) => void;
 export let onVisibility: (id: SceneObjectId, visible: boolean) => void;
@@ -36,20 +38,22 @@ export let onGroup: () => void;
 export let onUngroup: () => void;
 export let onMove: (direction: -1 | 1) => void;
 export let onReparent: (parentId: SceneObjectId | null) => void;
-export let onImportModel: (file: File) => void | Promise<void>;
+export let onImportModels: (files: readonly File[]) => void | Promise<void>;
 export let onAddModel: (assetId: ModelAssetId) => void;
+export let onQuickAddModel: (assetId: ModelAssetId) => void;
+export let onDeleteModel: (assetId: ModelAssetId) => void;
 export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
 export let onOpenMaterial: (assetId: MaterialAssetId) => void;
 export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
 export let onCreateScatter: () => void;
 export let onOpenScatter: (assetId: ScatterAssetId) => void;
+export let onActivateScatter: (assetId: ScatterAssetId) => void;
 export let onDuplicateScatter: (assetId: ScatterAssetId) => void;
 export let onRenameScatter: (assetId: ScatterAssetId, name: string) => void;
 export let onDeleteScatter: (assetId: ScatterAssetId) => void;
-export let onSaveProject: () => void;
-export let onOpenProject: (file: File) => void | Promise<void>;
 
 let collapsedIds = new Set<SceneObjectId>();
+let assetQuery = '';
 
 function flattenScene(value: ProjectSceneV1): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
@@ -83,15 +87,8 @@ function objectKind(object: ProjectSceneObjectV1): string {
 
 function importSelectedFile(event: Event): void {
   const input = event.currentTarget as HTMLInputElement;
-  const file = input.files?.[0];
-  if (file) void onImportModel(file);
-  input.value = '';
-}
-
-function openSelectedProject(event: Event): void {
-  const input = event.currentTarget as HTMLInputElement;
-  const file = input.files?.[0];
-  if (file) void onOpenProject(file);
+  const files = [...(input.files ?? [])];
+  if (files.length) void onImportModels(files);
   input.value = '';
 }
 
@@ -101,50 +98,46 @@ $: activeObject = activeId?.startsWith('object:')
   ? scene.objects[activeId]
   : undefined;
 $: canUngroup = activeObject?.source.kind === 'group';
-$: modelAssets = Object.values(models.assets).sort((left, right) =>
+$: normalizedAssetQuery = assetQuery.trim().toLocaleLowerCase();
+$: modelAssets = Object.values(models.assets).filter((asset) => asset.name.toLocaleLowerCase().includes(normalizedAssetQuery)).sort((left, right) =>
   left.name.localeCompare(right.name),
 );
-$: materialAssets = Object.values(materials.assets).sort((left, right) =>
+$: materialAssets = Object.values(materials.assets).filter((asset) => asset.name.toLocaleLowerCase().includes(normalizedAssetQuery)).sort((left, right) =>
   left.name.localeCompare(right.name),
 );
-$: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name.localeCompare(right.name));
+$: scatterAssets = Object.values(scatter.assets).filter((asset) => asset.name.toLocaleLowerCase().includes(normalizedAssetQuery)).sort((left, right) => left.name.localeCompare(right.name));
+
+function modelUsageCount(id: ModelAssetId): number {
+  return Object.values(scene.objects).filter(
+    (object) => object.source.kind === 'model' && object.source.assetId === id,
+  ).length;
+}
+
+function materialUsageCount(id: MaterialAssetId): number {
+  return Object.values(scene.objects).reduce(
+    (count, object) => count + object.materialSlots.filter((slot) => slot.materialId === id).length,
+    0,
+  );
+}
 </script>
 
-<aside class="editor-panel outliner-pane" aria-label="Outliner">
+<aside class="editor-panel outliner-pane" aria-label="Outliner" data-browser-scope={scope}>
   <header class="editor-panel-header">
     <div>
-      <span>Scene</span>
-      <h2>Outliner</h2>
+      <span>{scope === 'scene' ? 'Build' : 'Project'}</span>
+      <h2>{scope === 'scene' ? 'Scene' : 'Assets'}</h2>
     </div>
-    <output aria-label="Scene object count">{rows.length + 1}</output>
+    <div class="browser-scope-tabs" role="tablist" aria-label="Browser scope">
+      <button class:active={scope === 'scene'} role="tab" aria-selected={scope === 'scene'} on:click={() => onScope('scene')}>Scene</button>
+      <button class:active={scope === 'assets'} role="tab" aria-selected={scope === 'assets'} on:click={() => onScope('assets')}>Assets</button>
+    </div>
   </header>
 
-  <section class="project-file-actions" aria-label="Project file actions">
-    <div>
-      <span>Project</span>
-      <strong>{projectName}</strong>
-      <small data-project-file-message role="status">{projectFileMessage}</small>
-    </div>
-    <nav>
-      <button
-        aria-label="Save Painterly project"
-        disabled={projectFileStatus === 'saving' || projectFileStatus === 'opening'}
-        on:click={onSaveProject}
-      >Save</button>
-      <label class="project-open-button">
-        Open
-        <input
-          class="visually-hidden"
-          type="file"
-          accept=".painterly,application/vnd.painterly-sandbox.project"
-          aria-label="Open Painterly project"
-          disabled={projectFileStatus === 'saving' || projectFileStatus === 'opening'}
-          on:change={openSelectedProject}
-        />
-      </label>
-    </nav>
-  </section>
+  {#if scope === 'assets'}
+    <label class="asset-search"><span class="visually-hidden">Search assets</span><input type="search" placeholder="Search assets" aria-label="Search assets" bind:value={assetQuery} /></label>
+  {/if}
 
+  {#if scope === 'assets' && (workspace === 'build' || workspace === 'scatter')}
   <section class="model-library scatter-library" aria-label="Scatter asset library">
     <header>
       <div><span>Assets</span><h3>Scatter</h3></div>
@@ -157,14 +150,17 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
           <span>{asset.graph.nodes.length} nodes</span>
           <nav>
             <button aria-label={`Open scatter ${asset.name}`} on:click={() => onOpenScatter(asset.id)}>Open</button>
+            <button aria-label={`Use scatter ${asset.name} in scene`} disabled={scatter.activeAssetId === asset.id} on:click={() => onActivateScatter(asset.id)}>{scatter.activeAssetId === asset.id ? 'In scene' : 'Use'}</button>
             <button aria-label={`Duplicate scatter ${asset.name}`} on:click={() => onDuplicateScatter(asset.id)}>⧉</button>
-            <button aria-label={`Delete scatter ${asset.name}`} disabled={scatterAssets.length <= 1} on:click={() => onDeleteScatter(asset.id)}>−</button>
+            <button aria-label={`Delete scatter ${asset.name}`} disabled={Object.keys(scatter.assets).length <= 1} on:click={() => onDeleteScatter(asset.id)}>−</button>
           </nav>
         </div>
       {/each}
     </div>
   </section>
+  {/if}
 
+  {#if scope === 'scene'}
   <div class="outliner-actions" aria-label="Scene object actions">
     <button disabled={!activeObject} aria-label="Duplicate selection" title="Duplicate (Ctrl/Cmd+D)" on:click={onDuplicate}>⧉</button>
     <button disabled={!activeObject} aria-label="Delete selection" title="Delete" on:click={onDelete}>−</button>
@@ -173,7 +169,9 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
     <button disabled={!activeObject} aria-label="Move object up" on:click={() => onMove(-1)}>↑</button>
     <button disabled={!activeObject} aria-label="Move object down" on:click={() => onMove(1)}>↓</button>
   </div>
+  {/if}
 
+  {#if scope === 'assets' && workspace === 'build'}
   <section class="model-library" aria-label="Model asset library">
     <header>
       <div>
@@ -185,8 +183,9 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
         <input
           class="visually-hidden"
           type="file"
+          multiple
           accept=".glb,model/gltf-binary"
-          aria-label="Import GLB model"
+          aria-label="Import GLB models"
           on:change={importSelectedFile}
         />
       </label>
@@ -199,18 +198,21 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
           <div class="model-asset-row" role="listitem" data-model-asset-id={asset.id}>
             <div>
               <strong>{asset.name}</strong>
-              <span>{(asset.byteLength / 1024).toFixed(1)} KB · {asset.fileName}</span>
+              <span>{(asset.byteLength / 1024).toFixed(1)} KB · {modelUsageCount(asset.id)} placed</span>
             </div>
-            <button
-              aria-label={`Place model ${asset.name}`}
-              on:click={() => onAddModel(asset.id)}
-            >Place</button>
+            <nav>
+              <button aria-label={`Quick add model ${asset.name}`} on:click={() => onQuickAddModel(asset.id)}>Add</button>
+              <button aria-label={`Place model ${asset.name}`} on:click={() => onAddModel(asset.id)}>Place</button>
+              <button aria-label={`Delete model ${asset.name}`} disabled={modelUsageCount(asset.id) > 0} title={modelUsageCount(asset.id) > 0 ? 'Delete placed objects first' : `Delete ${asset.name}`} on:click={() => onDeleteModel(asset.id)}>−</button>
+            </nav>
           </div>
         {/each}
       </div>
     {/if}
   </section>
+  {/if}
 
+  {#if scope === 'assets' && (workspace === 'build' || workspace === 'materials')}
   <section class="model-library material-library" aria-label="Material asset library">
     <header>
       <div><span>Assets</span><h3>Materials</h3></div>
@@ -222,7 +224,7 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
     <div class="model-asset-list" role="list">
       {#each materialAssets as asset (asset.id)}
         <div class="model-asset-row" role="listitem" data-material-asset-id={asset.id}>
-          <div><strong>{asset.name}</strong><span>{asset.graph.nodes.length} nodes</span></div>
+          <div><strong>{asset.name}</strong><span>{asset.graph.nodes.length} nodes · {materialUsageCount(asset.id)} slots</span></div>
           <nav>
             <button aria-label={`Open material ${asset.name}`} on:click={() => onOpenMaterial(asset.id)}>Open</button>
             <button aria-label={`Duplicate material ${asset.name}`} on:click={() => onDuplicateMaterial(asset.id)}>⧉</button>
@@ -231,7 +233,13 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
       {/each}
     </div>
   </section>
+  {/if}
 
+  {#if scope === 'assets' && workspace === 'output'}
+    <div class="model-library-empty"><strong>Output uses named cameras.</strong><p>Camera and render controls are in the Output inspector.</p></div>
+  {/if}
+
+  {#if scope === 'scene'}
   <div
     class="outliner-tree"
     role="tree"
@@ -311,4 +319,5 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
       </div>
     {/each}
   </div>
+  {/if}
 </aside>

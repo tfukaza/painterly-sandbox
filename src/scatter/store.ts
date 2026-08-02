@@ -16,14 +16,13 @@ function mutateScatter(label: string, mutate: (scatter: ProjectScatterV1) => voi
 
 export function setActiveScatterAsset(id: ScatterAssetId): boolean {
   if (!currentProject().scatter.assets[id]) return false;
-  return mutateScatter('Open scatter asset', (scatter) => { scatter.activeAssetId = id; });
+  return mutateScatter('Use scatter in scene', (scatter) => { scatter.activeAssetId = id; });
 }
 
 export function createScatterAsset(name = 'New scatter'): ScatterAssetId {
   const id = createScatterAssetId();
   mutateScatter('Create scatter asset', (scatter) => {
     scatter.assets[id] = { id, name, graph: createDefaultGraph() };
-    scatter.activeAssetId = id;
   });
   return id;
 }
@@ -34,7 +33,6 @@ export function duplicateScatterAsset(sourceId: ScatterAssetId): ScatterAssetId 
   const id = createScatterAssetId();
   mutateScatter('Duplicate scatter asset', (scatter) => {
     scatter.assets[id] = { ...structuredClone(source), id, name: `${source.name} copy` };
-    scatter.activeAssetId = id;
   });
   return id;
 }

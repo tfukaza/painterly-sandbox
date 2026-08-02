@@ -10,6 +10,7 @@ import {
 } from './graph.js';
 import { createDefaultShowcaseMaterialState } from '../generator/showcase-material.js';
 import type { ProjectMaterialsV1 } from '../project/types.js';
+import { materialReferences } from '../project/references.js';
 
 function mutateMaterial(
   assetId: MaterialAssetId,
@@ -165,9 +166,14 @@ export function renameMaterialAsset(assetId: MaterialAssetId, name: string): voi
   });
 }
 
-export function deleteMaterialAsset(assetId: MaterialAssetId): boolean {
+export function deleteMaterialAsset(
+  assetId: MaterialAssetId,
+  replacementId?: MaterialAssetId | null,
+): boolean {
   const project = currentProject();
   if (!project.materials.assets[assetId] || Object.keys(project.materials.assets).length <= 1) return false;
+  if (materialReferences(project, assetId).length > 0 && replacementId === undefined) return false;
+  if (replacementId && (!project.materials.assets[replacementId] || replacementId === assetId)) return false;
   return mutateProjectSlice({
     label: 'Delete material',
     change: projectChange(['materials', 'scene']),
@@ -177,7 +183,7 @@ export function deleteMaterialAsset(assetId: MaterialAssetId): boolean {
       delete slice.materials.assets[assetId];
       for (const object of Object.values(slice.scene.objects))
         for (const slot of object.materialSlots)
-          if (slot.materialId === assetId) slot.materialId = null;
+          if (slot.materialId === assetId) slot.materialId = replacementId ?? null;
     },
   });
 }

@@ -38,7 +38,10 @@ async function selectAndPlaceNode(
 }
 
 async function openScatterGraph(page: import('@playwright/test').Page): Promise<void> {
-  await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
+    timeout: 60_000,
+  });
+  await page.getByRole('button', { name: 'Scatter workspace' }).click();
   await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
 }
 

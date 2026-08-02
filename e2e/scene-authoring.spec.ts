@@ -4,15 +4,13 @@ test('scene objects can be duplicated, transformed, grouped, reordered, and dele
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.goto('/?dev=true');
+  await page.goto('/?dev=true&shell=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-
   await outliner.getByRole('treeitem', { name: 'Cube', exact: true }).click();
   await outliner.getByRole('button', { name: 'Duplicate selection' }).click();
   const copy = outliner.getByRole('treeitem', { name: 'Cube copy', exact: true });
@@ -57,18 +55,17 @@ test('scene objects can be duplicated, transformed, grouped, reordered, and dele
 });
 
 test('fresh projects expose only terrain and the lightweight cube', async ({ page }) => {
-  await page.goto('/?dev=true');
+  await page.goto('/?dev=true&shell=true');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-
   await expect(outliner.getByLabel('Built-in object catalog')).toHaveCount(0);
   await expect(outliner.getByRole('treeitem', { name: 'Terrain', exact: true })).toBeVisible();
   await expect(outliner.getByRole('treeitem', { name: 'Cube', exact: true })).toBeVisible();
   await expect(outliner.locator('[data-scene-object-id]')).toHaveCount(1);
+  await outliner.getByRole('tab', { name: 'Assets' }).click();
   await expect(
     outliner.getByText('Import a GLB to add reusable model assets.'),
   ).toBeVisible();
