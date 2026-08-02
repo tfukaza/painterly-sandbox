@@ -73,6 +73,7 @@ import {
 } from '../project/change.js';
 import { createDefaultProject } from '../project/default-project.js';
 import {
+  clearProjectHistory,
   currentProject,
   flushProjectRecovery,
   mutateProjectSlice,
@@ -84,6 +85,12 @@ import {
   replaceCurrentProject,
   undoProject,
 } from '../project/store.js';
+import {
+  decodeProjectBundleFile,
+  encodeProjectBundle,
+  PROJECT_BUNDLE_MIME_TYPE,
+  projectBundleFileName,
+} from '../project/bundle.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
   type MaterialAssetId,
@@ -215,6 +222,8 @@ let selectedShowcaseObject: ShowcaseObjectId | null = null;
 let showcasePreviewMode: ShowcasePreviewMode = 'composite';
 let applyingProjectRendererState = false;
 let placingSource: ProjectPlaceableSceneSourceV1 | null = null;
+let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error' = 'ready';
+let projectFileMessage = 'Portable project bundle';
 const groundInitialCube =
   initialProjectStatus.source === 'default' ||
   initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
@@ -467,6 +476,10 @@ onMount(() => {
     }
   });
   const unsubscribeProjectState = onProjectChange((change, project) => {
+    if (projectFileStatus !== 'opening') {
+      projectFileStatus = 'modified';
+      projectFileMessage = 'Unsaved changes';
+    }
     if (projectChangeTouches(change, 'models') && !tourActive && renderer) {
       synchronizeProjectRenderer(() => {
         renderer?.setProjectModels(project.models);
@@ -1180,6 +1193,69 @@ async function importModel(file: File): Promise<void> {
   }
 }
 
+function saveProjectFile(): void {
+  projectFileStatus = 'saving';
+  projectFileMessage = 'Building project bundle…';
+  try {
+    const current = currentProject();
+    const bytes = encodeProjectBundle(current);
+    const buffer = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    ) as ArrayBuffer;
+    const url = URL.createObjectURL(
+      new Blob([buffer], { type: PROJECT_BUNDLE_MIME_TYPE }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = projectBundleFileName(current.name);
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    errorMessage = '';
+    projectFileStatus = 'saved';
+    projectFileMessage = `${(bytes.byteLength / 1024).toFixed(1)} KB saved`;
+  } catch (error) {
+    projectFileStatus = 'error';
+    projectFileMessage = 'Save failed';
+    errorMessage = error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function openProjectFile(file: File): Promise<void> {
+  projectFileStatus = 'opening';
+  projectFileMessage = `Opening ${file.name}…`;
+  try {
+    const decoded = await decodeProjectBundleFile(file);
+    if (placingSource) cancelPlacement();
+    if (autoFlyby) renderer?.setAutoFlyby(false);
+    autoFlyby = false;
+    workspaceStore.clearSelection();
+    workspaceStore.closeAssetEditor();
+    replaceCurrentProject(
+      decoded.project,
+      { label: 'Open project', change: wholeProjectChange() },
+      false,
+    );
+    clearProjectHistory();
+    const recovery = flushProjectRecovery();
+    errorMessage = recovery.ok ? '' : recovery.message;
+    projectFileStatus = 'opened';
+    const openedMessage = decoded.migratedFrom === null
+      ? `${decoded.project.name} opened`
+      : `${decoded.project.name} migrated from v${decoded.migratedFrom}`;
+    projectFileMessage = recovery.ok
+      ? openedMessage
+      : `${openedMessage} · recovery unavailable`;
+  } catch (error) {
+    projectFileStatus = 'error';
+    projectFileMessage = 'Open failed';
+    errorMessage = error instanceof Error ? error.message : String(error);
+  }
+}
+
 function openMaterialEditor(
   objectId: SceneObjectId,
   materialId: MaterialAssetId,
@@ -1322,7 +1398,7 @@ async function copyEnvironment(): Promise<void> {
 }
 </script>
 
-<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-project-source={$projectStatus.source} data-project-persistence={$projectStatus.persistence} data-undo-depth={$projectHistory.undoDepth} data-undo-label={$projectHistory.undoLabel ?? ''} data-redo-depth={$projectHistory.redoDepth} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-specular-train-material={showcaseMaterialState.assignments['specular-train']} data-specular-train-position={showcaseMaterialState.positions['specular-train'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled} data-selection={$workspaceStore.selectedIds.join(',')} data-active-selection={activeSceneObjectId ?? ''} data-viewport-tool={$workspaceStore.toolMode} data-asset-editor={$workspaceStore.assetEditor.target?.kind ?? 'closed'} data-asset-editor-collapsed={$workspaceStore.assetEditor.collapsed}>
+<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-project-source={$projectStatus.source} data-project-persistence={$projectStatus.persistence} data-project-file-status={projectFileStatus} data-undo-depth={$projectHistory.undoDepth} data-undo-label={$projectHistory.undoLabel ?? ''} data-redo-depth={$projectHistory.redoDepth} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-specular-train-material={showcaseMaterialState.assignments['specular-train']} data-specular-train-position={showcaseMaterialState.positions['specular-train'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled} data-selection={$workspaceStore.selectedIds.join(',')} data-active-selection={activeSceneObjectId ?? ''} data-viewport-tool={$workspaceStore.toolMode} data-asset-editor={$workspaceStore.assetEditor.target?.kind ?? 'closed'} data-asset-editor-collapsed={$workspaceStore.assetEditor.collapsed}>
 
   {#if errorMessage}
     <div class="error-banner" role="alert">{errorMessage}</div>
@@ -1338,6 +1414,9 @@ async function copyEnvironment(): Promise<void> {
   <div class="workspace" data-tour={tourActive}>
     {#if !tourActive}
       <OutlinerPane
+        projectName={$project.name}
+        {projectFileStatus}
+        {projectFileMessage}
         scene={$project.scene}
         models={$project.models}
         selectedIds={$workspaceStore.selectedIds}
@@ -1352,6 +1431,8 @@ async function copyEnvironment(): Promise<void> {
         onAdd={beginPlacement}
         onImportModel={importModel}
         onAddModel={beginModelPlacement}
+        onSaveProject={saveProjectFile}
+        onOpenProject={openProjectFile}
       />
     {/if}
 

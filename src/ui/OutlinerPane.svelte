@@ -22,6 +22,9 @@ interface OutlinerRow {
 
 export let scene: ProjectSceneV1;
 export let models: ProjectModelsV1;
+export let projectName: string;
+export let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error';
+export let projectFileMessage: string;
 export let selectedIds: readonly WorkspaceSelectionId[] = [];
 export let onSelect: (id: WorkspaceSelectionId, event: MouseEvent) => void;
 export let onVisibility: (id: SceneObjectId, visible: boolean) => void;
@@ -34,6 +37,8 @@ export let onReparent: (parentId: SceneObjectId | null) => void;
 export let onAdd: (builtin: BuiltinSceneObjectKind) => void;
 export let onImportModel: (file: File) => void | Promise<void>;
 export let onAddModel: (assetId: ModelAssetId) => void;
+export let onSaveProject: () => void;
+export let onOpenProject: (file: File) => void | Promise<void>;
 
 let collapsedIds = new Set<SceneObjectId>();
 let addKind = '';
@@ -81,6 +86,13 @@ function importSelectedFile(event: Event): void {
   input.value = '';
 }
 
+function openSelectedProject(event: Event): void {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) void onOpenProject(file);
+  input.value = '';
+}
+
 $: rows = flattenScene(scene);
 $: activeId = selectedIds.at(-1);
 $: activeObject = activeId?.startsWith('object:')
@@ -100,6 +112,32 @@ $: modelAssets = Object.values(models.assets).sort((left, right) =>
     </div>
     <output aria-label="Scene object count">{rows.length + 1}</output>
   </header>
+
+  <section class="project-file-actions" aria-label="Project file actions">
+    <div>
+      <span>Project</span>
+      <strong>{projectName}</strong>
+      <small data-project-file-message role="status">{projectFileMessage}</small>
+    </div>
+    <nav>
+      <button
+        aria-label="Save Painterly project"
+        disabled={projectFileStatus === 'saving' || projectFileStatus === 'opening'}
+        on:click={onSaveProject}
+      >Save</button>
+      <label class="project-open-button">
+        Open
+        <input
+          class="visually-hidden"
+          type="file"
+          accept=".painterly,application/vnd.painterly-sandbox.project"
+          aria-label="Open Painterly project"
+          disabled={projectFileStatus === 'saving' || projectFileStatus === 'opening'}
+          on:change={openSelectedProject}
+        />
+      </label>
+    </nav>
+  </section>
 
   <div class="outliner-actions" aria-label="Scene object actions">
     <select bind:value={addKind} aria-label="Built-in object catalog">

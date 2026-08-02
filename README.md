@@ -34,6 +34,10 @@ The ordinary route opens the public loading and tour flow. `?dev=true` opens
 the vertical editor directly, which is what `npm run dev` does. An explicit
 `view=horizontal|preview|vertical` query overrides the dev layout.
 
+Use **Save** in the Outliner to download a portable `.painterly` project and
+**Open** to restore one. The bundle keeps the project manifest and imported GLB
+bytes together; localStorage remains a recovery cache for the open project.
+
 ### Known failures
 
 9 of the 31 Playwright tests fail, all in `e2e/node-canvas.spec.ts` — the

@@ -48,7 +48,9 @@ declined rather than deferred.
 
 - The scene is the document. The scatter graph is one asset inside it, not the
   document itself. `ProjectDocument` is now the persisted authority; the
-  scatter graph is one versioned asset section inside it.
+  scatter graph is one versioned asset section inside it. Portable saves use a
+  versioned `.painterly` container whose manifest and binary model entries are
+  checksummed independently.
 - Direct manipulation owns scene authoring — outliner, viewport, gizmos,
   inspector. Object placement is never expressed as a node graph.
 - Node graphs own two jobs and no others: material authoring and procedural
@@ -87,7 +89,7 @@ here because each is larger than it looks.
 | `SHOWCASE_OBJECT_IDS` as a compile-time union | Scene authoring and picking now use arbitrary stable runtime ids, including imported models. The showcase-only reflection scheduler and GPU auxiliary object-ID encoding remain fixed unions, so imported objects do not yet participate in per-object painterly reflection effects. |
 | Flat ground | There is no heightfield to sculpt — the ground is four vertices. The four-slot surface tuple is baked into the terrain material's shader contract, so widening it is a shader-pipeline change, not a config change. |
 | Reflection probes | One 512³ probe per showcase object, created eagerly, with a scheduler tuned for four (`scene.ts:5146`). Fifty imported props is a different problem and needs a shared or lazily-refreshed environment capture. |
-| Project container | The versioned `ProjectDocument` and one recovery envelope now replace the four disjoint authorities. Imported GLB bytes are copied into its model section during this transitional phase; save/open still needs to lift binary payloads into a zip-like project container. |
+| Project container scale | Save/Open now use a versioned `.painterly` container: a validated JSON manifest plus contiguous, checksummed binary GLB entries. The live document and local recovery cache still inline model bytes as base64; future heightfields and textures need streaming entries and optional compression rather than larger JSON snapshots. |
 | Painterly effects for arbitrary objects | Undo, ordered-set selection, and generic scene runtime handles are implemented. Imported meshes still render with their authored materials and are not registered in the showcase-only auxiliary MRT/reflection-probe path. |
 
 ## What already generalizes

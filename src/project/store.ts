@@ -268,6 +268,10 @@ export function redoProject(): boolean {
   return projectStore.redo();
 }
 
+export function clearProjectHistory(): void {
+  projectStore.clearHistory();
+}
+
 export function flushProjectRecovery(): ProjectRecoverySaveResult {
   return projectStore.flushRecovery();
 }

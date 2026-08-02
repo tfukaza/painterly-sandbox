@@ -97,7 +97,7 @@ export interface ProjectModelAssetV1 {
   fileName: string;
   format: 'glb';
   byteLength: number;
-  /** The copied source bytes. A future project container stores this as a binary entry. */
+  /** Inline only in live state and recovery; .painterly files lift this into a binary entry. */
   contentBase64: string;
 }
 

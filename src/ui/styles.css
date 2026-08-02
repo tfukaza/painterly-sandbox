@@ -176,6 +176,70 @@ button.primary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-file-actions {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 7px 8px;
+  border-bottom: 1px solid #30382c;
+  background: #151a14;
+}
+.project-file-actions > div {
+  min-width: 0;
+}
+.project-file-actions span,
+.project-file-actions strong,
+.project-file-actions small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-file-actions span {
+  color: #74816e;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.project-file-actions strong {
+  margin-top: 2px;
+  color: #dce4d4;
+  font-size: 9px;
+}
+.project-file-actions small {
+  max-width: 115px;
+  margin-top: 2px;
+  color: #74816e;
+  font-size: 7px;
+}
+.project-file-actions nav {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.project-file-actions button,
+.project-open-button {
+  min-height: 27px;
+  padding: 5px 7px;
+  color: #dce4d4;
+  border: 1px solid #43503d;
+  border-radius: 4px;
+  background: #252d22;
+  font-size: 8px;
+  cursor: pointer;
+}
+.project-open-button {
+  display: inline-flex;
+  align-items: center;
+}
+.project-file-actions button:hover,
+.project-open-button:hover {
+  border-color: #78925c;
+  background: #34412d;
+}
 .outliner-tree {
   min-height: 100px;
   flex: 1;

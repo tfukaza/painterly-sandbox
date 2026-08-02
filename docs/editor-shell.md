@@ -3,8 +3,9 @@
 This document specifies the panel layout, selection model, and project document
 that `product-definition.md` commits to. The persistent shell, ordered-set
 selection, cross-panel undo, hierarchy editing, and project-owned GLB library
-are implemented. Dock resizing, project bundle I/O, rubber-band selection, and
-the terrain/material targets remain.
+are implemented. Portable `.painterly` Save/Open now separates the validated
+JSON manifest from checksummed binary GLB entries. Dock resizing, rubber-band
+selection, and the terrain/material targets remain.
 
 ## The problem it solves
 
@@ -67,6 +68,7 @@ version integer and its own single-slot legacy-key migration in
 | --- | --- |
 | `scene` | Placed objects: id, name, parent, transform, source asset reference, per-slot material assignments, visibility. |
 | `terrain` | Heightfield data, splat weights, hole mask, surface layer list, water bodies. |
+| `models` | Copied source models and stable asset metadata; GLB bytes live in binary bundle entries. |
 | `materials` | The material library — every material as a graph document, keyed by stable id. |
 | `scatter` | Scatter layer graphs. Today's `MeadowGraphDoc` becomes one entry here. |
 | `environment` | Lighting, sky, wind, post-processing, sound. Largely today's environment document. |
@@ -75,13 +77,17 @@ version integer and its own single-slot legacy-key migration in
 Rules:
 
 - The file is the authority. localStorage holds at most a recovery cache of the
-  open project, never the only copy.
+  open project, never the only copy. Save/Open use the versioned `.painterly`
+  container; opening a file validates it completely before replacing the live
+  document, clears history from the prior project, and refreshes recovery.
 - Each section keeps its own version integer, and the loader migrates forward.
   Returning `null` on a version mismatch, as `validateGraph`
   (`src/ui/graph/persist.ts:27`) does today at `GRAPH_DOC_VERSION = 39`, is
   prohibited: it silently destroys the author's work on every schema change.
 - Heightfields, splat maps, and imported meshes are binary. The project is a
-  container — a zip-like bundle with a JSON manifest — not a single JSON blob.
+  container — a manifest plus binary entries — not a single JSON blob. The
+  current container stores GLBs contiguously with per-entry checksums; terrain
+  binary entries and optional compression extend the container later.
 - Imported source assets are copied into the project rather than referenced by
   path, so a project opens on a machine that has never seen the original file.
 
