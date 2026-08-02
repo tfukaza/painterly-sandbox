@@ -9,6 +9,8 @@ import type {
   TerrainPreviewState,
 } from '../generator/scene.js';
 import ViewportToolRail from './ViewportToolRail.svelte';
+import type { CameraId } from '../project/ids.js';
+import type { ProjectCamerasV1 } from '../project/types.js';
 
 export let canvas: HTMLCanvasElement;
 export let diagnostics: PainterlyShaderDiagnostics;
@@ -38,6 +40,17 @@ export let onPreviewNormalDebug: (mode: TerrainPreviewState['normalDebugMode']) 
 export let onRunProfiler: () => void;
 export let onToggleSoak: () => void;
 export let onCopySoak: () => void;
+export let cameras: ProjectCamerasV1;
+export let videoLabel = 'Export video';
+export let onCameraCreate: () => void;
+export let onCameraSelect: (id: CameraId) => void;
+export let onCameraRename: (id: CameraId, name: string) => void;
+export let onCameraSave: () => void;
+export let onCameraDelete: () => void;
+export let onKeyframeAdd: (time: number) => void;
+export let onKeyframeDelete: (id: string) => void;
+export let onRenderSettings: (update: Partial<ProjectCamerasV1['render']>) => void;
+export let onVideoExport: () => void;
 </script>
 
 <section class="viewport" aria-label="Terrain preview">
@@ -73,6 +86,17 @@ export let onCopySoak: () => void;
     {onRunProfiler}
     {onToggleSoak}
     {onCopySoak}
+    {cameras}
+    {videoLabel}
+    {onCameraCreate}
+    {onCameraSelect}
+    {onCameraRename}
+    {onCameraSave}
+    {onCameraDelete}
+    {onKeyframeAdd}
+    {onKeyframeDelete}
+    {onRenderSettings}
+    {onVideoExport}
     />
     <p class="viewport-help">{previewState.layerId ? 'Specimen · Drag to orbit · Scroll to inspect the production mesh and shader' : 'Drag to rotate · Scroll to zoom'}</p>
   {/if}

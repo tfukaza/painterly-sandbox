@@ -100,6 +100,10 @@ import {
   type MaterialAssetId,
   type ModelAssetId,
   type SceneObjectId,
+  type ScatterAssetId,
+  type CameraId,
+  type TerrainLayerId,
+  type WaterBodyId,
 } from '../project/ids.js';
 import { createModelAssetFromFile } from '../project/model-assets.js';
 import type {
@@ -107,7 +111,35 @@ import type {
   ProjectPlaceableSceneSourceV1,
   ProjectSceneV1,
   ProjectTransformV1,
+  ProjectTerrainV1,
+  ProjectCamerasV1,
 } from '../project/types.js';
+import {
+  addTerrainLayer,
+  addWaterBody,
+  paintTerrainHole,
+  paintTerrainLayer,
+  sculptTerrain,
+  type TerrainBrush,
+  type TerrainSculptMode,
+} from '../terrain/heightfield.js';
+import {
+  createScatterAsset,
+  deleteScatterAsset,
+  duplicateScatterAsset,
+  renameScatterAsset,
+  setActiveScatterAsset,
+} from '../scatter/store.js';
+import {
+  addCameraKeyframe,
+  createCameraAsset,
+  deleteCamera,
+  deleteCameraKeyframe,
+  renameCamera,
+  saveCameraState,
+  setActiveCamera,
+  updateRenderSettings,
+} from '../cameras/store.js';
 import {
   createBuiltinSceneObject,
   createModelSceneObject,
@@ -197,6 +229,7 @@ let previewState: TerrainPreviewState = {
 let referenceMode = false;
 let autoFlyby = false;
 let captureLabel = 'Capture PNG';
+let videoLabel = 'Export video';
 let diagnostics = emptyDiagnostics;
 const initialProjectStatus = get(projectStatus);
 let errorMessage = initialProjectStatus.message ?? '';
@@ -226,6 +259,10 @@ let selectedShowcaseObject: ShowcaseObjectId | null = null;
 let showcasePreviewMode: ShowcasePreviewMode = 'composite';
 let applyingProjectRendererState = false;
 let placingSource: ProjectPlaceableSceneSourceV1 | null = null;
+let terrainBrush: TerrainBrush = { radius: 12, strength: 0.45, falloff: 1.4 };
+let terrainSculptMode: TerrainSculptMode = 'raise';
+let activeTerrainLayerId: TerrainLayerId | null = currentProject().terrain.surfaceLayers[0]?.id ?? null;
+let terrainHoleOpen = true;
 let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error' = 'ready';
 let projectFileMessage = 'Portable project bundle';
 const groundInitialCube =
@@ -251,6 +288,12 @@ $: if (renderer && !tourActive) {
       selectedSceneObjectIds,
       rendererToolMode($workspaceStore.toolMode),
     ),
+  );
+}
+$: if (renderer && !tourActive) {
+  renderer.setTerrainAuthoringEnabled(
+    $workspaceStore.selectedIds.includes(TERRAIN_SELECTION_ID) &&
+      ['sculpt', 'paint', 'hole'].includes($workspaceStore.toolMode),
   );
 }
 
@@ -405,6 +448,8 @@ onMount(() => {
           initialProjectModels: currentProject().models,
           initialProjectMaterials: currentProject().materials,
           initialProjectTextures: currentProject().textures,
+          initialProjectTerrain: currentProject().terrain,
+          onTerrainBrushStroke: applyTerrainBrushStroke,
           onSceneObjectTransformsChange: (transforms) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
             mutateScene(
@@ -435,6 +480,9 @@ onMount(() => {
           currentProject().textures,
         );
         renderer?.setProjectScene(currentProject().scene);
+        renderer?.setProjectTerrain(currentProject().terrain);
+        const initialCamera = currentProject().cameras.cameras[currentProject().cameras.activeCameraId];
+        if (initialCamera) renderer?.restoreCameraState(initialCamera, 0);
         renderer?.setPlacementMode(placingSource);
         renderer?.setShowcaseObjectVisibility(
           showcaseVisibility(currentProject().scene),
@@ -494,6 +542,11 @@ onMount(() => {
       !project.models.assets[placingSource.assetId]
     ) {
       cancelPlacement();
+    }
+    if (projectChangeTouches(change, 'terrain') && !tourActive && renderer) {
+      synchronizeProjectRenderer(() => renderer?.setProjectTerrain(project.terrain));
+      if (!activeTerrainLayerId || !project.terrain.surfaceLayers.some((layer) => layer.id === activeTerrainLayerId))
+        activeTerrainLayerId = project.terrain.surfaceLayers[0]?.id ?? null;
     }
     if (projectChangeTouches(change, 'scene')) {
       worldEditorState = selectWorldEditorState(project);
@@ -740,6 +793,7 @@ function restoreEditorRendererState(): void {
     );
     renderer.setProjectModels(currentProject().models);
     renderer.setProjectScene(currentProject().scene);
+    renderer.setProjectTerrain(currentProject().terrain);
     renderer.setSceneObjectSelection(
       selectedSceneObjectIds,
       rendererToolMode($workspaceStore.toolMode),
@@ -937,6 +991,99 @@ function chooseTransformTool(tool: 'move' | 'rotate' | 'scale'): void {
     },
     false,
   );
+}
+
+function mutateTerrain(
+  label: string,
+  mutate: (terrain: ProjectTerrainV1) => void,
+  coalesceKey?: string,
+): void {
+  mutateProjectSlice({
+    label,
+    change: projectChange('terrain'),
+    select: (value) => value.terrain,
+    replace: (value, terrain) => { value.terrain = terrain; },
+    mutate,
+    ...(coalesceKey ? { coalesceKey } : {}),
+  });
+}
+
+function chooseTerrainTool(tool: 'sculpt' | 'paint' | 'hole', mode?: TerrainSculptMode): void {
+  if (mode) terrainSculptMode = mode;
+  workspaceStore.select(TERRAIN_SELECTION_ID);
+  workspaceStore.setToolMode(tool);
+}
+
+function applyTerrainBrushStroke(worldX: number, worldZ: number, continued: boolean): void {
+  const tool = workspaceStore.current().toolMode;
+  if (tool !== 'sculpt' && tool !== 'paint' && tool !== 'hole') return;
+  mutateTerrain(
+    tool === 'sculpt' ? `Sculpt terrain (${terrainSculptMode})` : tool === 'paint' ? 'Paint terrain surface' : terrainHoleOpen ? 'Cut terrain hole' : 'Fill terrain hole',
+    (terrain) => {
+      if (tool === 'sculpt') sculptTerrain(terrain, worldX, worldZ, terrainBrush, terrainSculptMode);
+      else if (tool === 'paint' && activeTerrainLayerId)
+        paintTerrainLayer(terrain, activeTerrainLayerId, worldX, worldZ, terrainBrush);
+      else if (tool === 'hole') paintTerrainHole(terrain, worldX, worldZ, terrainBrush.radius, terrainHoleOpen);
+    },
+    `terrain:brush:${tool}:${continued ? 'drag' : 'stroke'}`,
+  );
+}
+
+function updateTerrainLayer(
+  id: TerrainLayerId,
+  update: Partial<ProjectTerrainV1['surfaceLayers'][number]>,
+): void {
+  mutateTerrain('Edit terrain surface layer', (terrain) => {
+    const layer = terrain.surfaceLayers.find((candidate) => candidate.id === id);
+    if (!layer) return;
+    if (update.name?.trim()) layer.name = update.name.trim();
+    if (update.color) layer.color = update.color;
+    if (update.textureId !== undefined) layer.textureId = update.textureId;
+    if (update.uvScale !== undefined && Number.isFinite(update.uvScale)) layer.uvScale = Math.max(0.1, update.uvScale);
+  }, `terrain:layer:${id}`);
+}
+
+function createTerrainSurfaceLayer(): void {
+  mutateTerrain('Create terrain surface layer', (terrain) => {
+    activeTerrainLayerId = addTerrainLayer(terrain, `Surface ${terrain.surfaceLayers.length + 1}`);
+  });
+}
+
+function createWater(): void {
+  mutateTerrain('Create water body', (terrain) => addWaterBody(terrain));
+}
+
+function updateWater(
+  id: WaterBodyId,
+  update: Partial<ProjectTerrainV1['waterBodies'][number]>,
+): void {
+  mutateTerrain('Edit water body', (terrain) => {
+    const water = terrain.waterBodies.find((candidate) => candidate.id === id);
+    if (!water) return;
+    if (update.name?.trim()) water.name = update.name.trim();
+    if (update.color) water.color = update.color;
+    if (update.height !== undefined && Number.isFinite(update.height)) water.height = update.height;
+    if (update.opacity !== undefined && Number.isFinite(update.opacity)) water.opacity = Math.max(0, Math.min(1, update.opacity));
+    if (update.position?.every(Number.isFinite)) water.position = [...update.position];
+    if (update.size?.every((value) => Number.isFinite(value) && value > 0)) water.size = [...update.size];
+  }, `terrain:water:${id}`);
+}
+
+function deleteWater(id: WaterBodyId): void {
+  mutateTerrain('Delete water body', (terrain) => {
+    terrain.waterBodies = terrain.waterBodies.filter((water) => water.id !== id);
+  });
+}
+
+function updateTerrainLod(update: Partial<ProjectTerrainV1['lod']>): void {
+  mutateTerrain('Edit terrain LOD', (terrain) => {
+    if (update.levels !== undefined && Number.isFinite(update.levels)) terrain.lod.levels = Math.max(1, Math.min(5, Math.round(update.levels)));
+    if (update.distanceScale !== undefined && Number.isFinite(update.distanceScale)) terrain.lod.distanceScale = Math.max(0.25, Math.min(8, update.distanceScale));
+  });
+}
+
+function reprojectScatterToTerrain(): void {
+  synchronizeProjectRenderer(() => renderer?.reprojectScatterToTerrain());
 }
 
 function selectWorkspaceItem(
@@ -1230,6 +1377,8 @@ async function openProjectFile(file: File): Promise<void> {
       { label: 'Open project', change: wholeProjectChange() },
       false,
     );
+    const openedCamera = decoded.project.cameras.cameras[decoded.project.cameras.activeCameraId];
+    if (openedCamera) renderer?.restoreCameraState(openedCamera, 0);
     clearProjectHistory();
     const recovery = flushProjectRecovery();
     errorMessage = recovery.ok ? '' : recovery.message;
@@ -1281,6 +1430,25 @@ function openScatterEditor(): void {
     kind: 'scatter',
     assetId: currentProject().scatter.activeAssetId,
   });
+}
+
+function openScatterAsset(id: ScatterAssetId): void {
+  setActiveScatterAsset(id);
+  workspaceStore.openAssetEditor({ kind: 'scatter', assetId: id });
+}
+
+function createNewScatter(): void {
+  openScatterAsset(createScatterAsset());
+}
+
+function duplicateScatter(id: ScatterAssetId): void {
+  const duplicate = duplicateScatterAsset(id);
+  if (duplicate) openScatterAsset(duplicate);
+}
+
+function removeScatter(id: ScatterAssetId): void {
+  const wasOpen = $workspaceStore.assetEditor.target?.kind === 'scatter' && $workspaceStore.assetEditor.target.assetId === id;
+  if (deleteScatterAsset(id) && wasOpen) openScatterEditor();
 }
 
 function createNewMaterial(kind: 'pbr' | 'painterly-reflection'): void {
@@ -1349,13 +1517,68 @@ async function capturePng(): Promise<void> {
   }
   captureLabel = 'Capturing…';
   try {
-    await renderer.capturePng();
+    await renderer.captureStill(currentProject().cameras.render);
     captureLabel = 'Saved';
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : String(error);
     captureLabel = 'Capture failed';
   }
   window.setTimeout(() => (captureLabel = 'Capture PNG'), 1200);
+}
+
+function createNamedCamera(): void {
+  if (!renderer) return;
+  createCameraAsset(renderer.captureCameraState());
+}
+
+function chooseNamedCamera(id: CameraId): void {
+  const camera = currentProject().cameras.cameras[id];
+  if (!camera || !setActiveCamera(id)) return;
+  renderer?.restoreCameraState(camera, 350);
+}
+
+function saveNamedCamera(): void {
+  if (!renderer) return;
+  saveCameraState(currentProject().cameras.activeCameraId, renderer.captureCameraState());
+}
+
+function removeNamedCamera(): void {
+  const id = currentProject().cameras.activeCameraId;
+  if (!deleteCamera(id)) return;
+  const next = currentProject().cameras.cameras[currentProject().cameras.activeCameraId];
+  if (next) renderer?.restoreCameraState(next, 350);
+}
+
+function addNamedCameraKeyframe(time: number): void {
+  if (!renderer || !Number.isFinite(time)) return;
+  addCameraKeyframe(currentProject().cameras.activeCameraId, time, renderer.captureCameraState());
+}
+
+function updateOutputSettings(update: Partial<ProjectCamerasV1['render']>): void {
+  const safe = { ...update };
+  if (safe.width !== undefined) safe.width = Math.max(64, Math.min(8192, Math.round(safe.width)));
+  if (safe.height !== undefined) safe.height = Math.max(64, Math.min(8192, Math.round(safe.height)));
+  if (safe.quality !== undefined) safe.quality = Math.max(0.1, Math.min(1, safe.quality));
+  if (safe.duration !== undefined) safe.duration = Math.max(0.1, Math.min(300, safe.duration));
+  if (safe.fps !== undefined) safe.fps = Math.max(1, Math.min(120, Math.round(safe.fps)));
+  if (safe.fileName !== undefined && !safe.fileName.trim()) safe.fileName = 'painterly-sandbox';
+  updateRenderSettings(safe);
+}
+
+async function exportVideo(): Promise<void> {
+  if (!renderer) return;
+  const cameras = currentProject().cameras;
+  const camera = cameras.cameras[cameras.activeCameraId];
+  if (!camera) return;
+  videoLabel = 'Recording…';
+  try {
+    await renderer.exportVideo(camera.keyframes, cameras.render);
+    videoLabel = 'Saved WebM';
+  } catch (error) {
+    errorMessage = error instanceof Error ? error.message : String(error);
+    videoLabel = 'Export failed';
+  }
+  window.setTimeout(() => (videoLabel = 'Export video'), 1600);
 }
 
 async function runProfiler(): Promise<void> {
@@ -1443,6 +1666,7 @@ async function copyEnvironment(): Promise<void> {
         scene={$project.scene}
         models={$project.models}
         materials={$project.materials}
+        scatter={$project.scatter}
         selectedIds={$workspaceStore.selectedIds}
         onSelect={selectWorkspaceItem}
         onVisibility={(id, visible) => setSceneObjectVisibility([id], visible)}
@@ -1458,6 +1682,11 @@ async function copyEnvironment(): Promise<void> {
         onCreateMaterial={createNewMaterial}
         onOpenMaterial={openMaterialAsset}
         onDuplicateMaterial={duplicateMaterial}
+        onCreateScatter={createNewScatter}
+        onOpenScatter={openScatterAsset}
+        onDuplicateScatter={duplicateScatter}
+        onRenameScatter={renameScatterAsset}
+        onDeleteScatter={removeScatter}
         onSaveProject={saveProjectFile}
         onOpenProject={openProjectFile}
       />
@@ -1475,6 +1704,8 @@ async function copyEnvironment(): Promise<void> {
       {previewLayers}
       {autoFlyby}
       {captureLabel}
+      cameras={$project.cameras}
+      {videoLabel}
       {profileStatus}
       {profileResult}
       {soakStatus}
@@ -1485,6 +1716,15 @@ async function copyEnvironment(): Promise<void> {
       onCameraPreset={chooseCameraPreset}
       onToggleFlyby={toggleAutoFlyby}
       onCapture={capturePng}
+      onCameraCreate={createNamedCamera}
+      onCameraSelect={chooseNamedCamera}
+      onCameraRename={renameCamera}
+      onCameraSave={saveNamedCamera}
+      onCameraDelete={removeNamedCamera}
+      onKeyframeAdd={addNamedCameraKeyframe}
+      onKeyframeDelete={(id) => deleteCameraKeyframe($project.cameras.activeCameraId, id)}
+      onRenderSettings={updateOutputSettings}
+      onVideoExport={exportVideo}
       onDebugView={chooseDebugView}
       onShowcaseEffectsDebugView={chooseShowcaseEffectsDebugView}
       onPreviewLayer={choosePreviewLayer}
@@ -1513,6 +1753,21 @@ async function copyEnvironment(): Promise<void> {
         onTool={chooseTransformTool}
         onOpenMaterial={openMaterialEditor}
         onAssignMaterial={assignObjectMaterial}
+        {terrainBrush}
+        {terrainSculptMode}
+        {activeTerrainLayerId}
+        {terrainHoleOpen}
+        onTerrainTool={chooseTerrainTool}
+        onTerrainBrush={(brush) => (terrainBrush = brush)}
+        onTerrainLayerSelect={(id) => { activeTerrainLayerId = id; workspaceStore.setToolMode('paint'); }}
+        onTerrainLayerAdd={createTerrainSurfaceLayer}
+        onTerrainLayerUpdate={updateTerrainLayer}
+        onTerrainHoleOpen={(open) => (terrainHoleOpen = open)}
+        onWaterAdd={createWater}
+        onWaterUpdate={updateWater}
+        onWaterDelete={deleteWater}
+        onTerrainLod={updateTerrainLod}
+        onTerrainScatterReproject={reprojectScatterToTerrain}
       />
 
       <section

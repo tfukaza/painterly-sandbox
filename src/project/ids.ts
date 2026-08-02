@@ -4,6 +4,8 @@ export const RUNTIME_ID_KINDS = [
   'model',
   'material',
   'texture',
+  'terrain-layer',
+  'water',
   'scatter',
   'camera',
 ] as const;
@@ -15,10 +17,12 @@ export type SceneObjectId = RuntimeId<'object'>;
 export type ModelAssetId = RuntimeId<'model'>;
 export type MaterialAssetId = RuntimeId<'material'>;
 export type TextureAssetId = RuntimeId<'texture'>;
+export type TerrainLayerId = RuntimeId<'terrain-layer'>;
+export type WaterBodyId = RuntimeId<'water'>;
 export type ScatterAssetId = RuntimeId<'scatter'>;
 export type CameraId = RuntimeId<'camera'>;
 
-const RUNTIME_ID_PATTERN = /^(project|object|model|material|texture|scatter|camera):[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const RUNTIME_ID_PATTERN = /^(project|object|model|material|texture|terrain-layer|water|scatter|camera):[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export function isRuntimeId<Kind extends RuntimeIdKind>(
   value: unknown,
@@ -72,6 +76,26 @@ export function createTextureAssetId(): TextureAssetId {
   return runtimeId('texture', uuid);
 }
 
+export function createTerrainLayerId(): TerrainLayerId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('terrain-layer', uuid);
+}
+
+export function createWaterBodyId(): WaterBodyId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('water', uuid);
+}
+
+export function createScatterAssetId(): ScatterAssetId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('scatter', uuid);
+}
+
+export function createCameraId(): CameraId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('camera', uuid);
+}
+
 export const BUILTIN_SCENE_OBJECT_IDS = {
   editorCube: runtimeId('object', 'editor-cube'),
   rustingRelic: runtimeId('object', 'rusting-relic'),
@@ -101,3 +125,9 @@ export const DEFAULT_SCATTER_ASSET_ID = runtimeId(
 );
 
 export const DEFAULT_CAMERA_ID = runtimeId('camera', 'viewport');
+
+export const DEFAULT_TERRAIN_LAYER_IDS = {
+  meadow: runtimeId('terrain-layer', 'meadow'),
+  soil: runtimeId('terrain-layer', 'soil'),
+  rock: runtimeId('terrain-layer', 'rock'),
+} as const;

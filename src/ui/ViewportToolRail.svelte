@@ -8,6 +8,8 @@ import type {
   PainterlyShaderStutterSoak,
   TerrainPreviewState,
 } from '../generator/scene.js';
+import type { CameraId } from '../project/ids.js';
+import type { ProjectCamerasV1 } from '../project/types.js';
 type ToolPanel = 'camera' | 'preview' | 'debug';
 
 export let diagnostics: PainterlyShaderDiagnostics;
@@ -36,10 +38,23 @@ export let onPreviewNormalDebug: (mode: TerrainPreviewState['normalDebugMode']) 
 export let onRunProfiler: () => void;
 export let onToggleSoak: () => void;
 export let onCopySoak: () => void;
+export let cameras: ProjectCamerasV1;
+export let videoLabel = 'Export video';
+export let onCameraCreate: () => void;
+export let onCameraSelect: (id: CameraId) => void;
+export let onCameraRename: (id: CameraId, name: string) => void;
+export let onCameraSave: () => void;
+export let onCameraDelete: () => void;
+export let onKeyframeAdd: (time: number) => void;
+export let onKeyframeDelete: (id: string) => void;
+export let onRenderSettings: (update: Partial<ProjectCamerasV1['render']>) => void;
+export let onVideoExport: () => void;
 
 let activePanel: ToolPanel | null = null;
+let keyframeTime = 0;
 
 $: selectedPreviewLayer = previewLayers.find((layer) => layer.id === previewState.layerId);
+$: activeCamera = cameras.cameras[cameras.activeCameraId];
 
 function togglePanel(panel: ToolPanel): void {
   activePanel = activePanel === panel ? null : panel;
@@ -147,10 +162,53 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
         <section class="tool-action-stack">
           <button class:active={autoFlyby} aria-pressed={autoFlyby} disabled={soakStatus === 'running'} on:click={onToggleFlyby}>Auto flyby</button>
         </section>
-        <section class="tool-action-stack">
-          <button disabled={soakStatus === 'running'} on:click={onCapture}>
-            <span aria-hidden="true">▣</span> {captureLabel}
-          </button>
+        <section>
+          <h3>Named cameras</h3>
+          <label class="tool-field">Camera
+            <select aria-label="Active camera" value={cameras.activeCameraId} on:change={(event) => onCameraSelect(event.currentTarget.value as CameraId)}>
+              {#each Object.values(cameras.cameras) as camera (camera.id)}<option value={camera.id}>{camera.name}</option>{/each}
+            </select>
+          </label>
+          {#if activeCamera}
+            <label class="tool-field">Name <input aria-label="Camera name" value={activeCamera.name} on:change={(event) => onCameraRename(activeCamera.id, event.currentTarget.value)} /></label>
+            <div class="camera-preset-grid">
+              <button on:click={onCameraCreate}>New</button>
+              <button on:click={onCameraSave}>Save view</button>
+              <button disabled={Object.keys(cameras.cameras).length <= 1} on:click={onCameraDelete}>Delete</button>
+            </div>
+            <h3>Keyframes</h3>
+            <div class="camera-keyframe-add">
+              <input aria-label="Keyframe time" type="number" min="0" step="0.25" bind:value={keyframeTime} />
+              <button on:click={() => onKeyframeAdd(keyframeTime)}>Add frame</button>
+            </div>
+            <div class="camera-keyframe-list">
+              {#each activeCamera.keyframes as frame (frame.id)}
+                <div><span>{frame.time.toFixed(2)} s</span><button aria-label={`Delete keyframe at ${frame.time} seconds`} on:click={() => onKeyframeDelete(frame.id)}>×</button></div>
+              {/each}
+            </div>
+          {/if}
+        </section>
+        <section>
+          <h3>Output</h3>
+          <label class="tool-field">File name <input aria-label="Render file name" value={cameras.render.fileName} on:change={(event) => onRenderSettings({ fileName: event.currentTarget.value })} /></label>
+          <div class="camera-keyframe-add">
+            <label>Width <input aria-label="Render width" type="number" min="64" max="8192" step="1" value={cameras.render.width} on:change={(event) => onRenderSettings({ width: Number(event.currentTarget.value) })} /></label>
+            <label>Height <input aria-label="Render height" type="number" min="64" max="8192" step="1" value={cameras.render.height} on:change={(event) => onRenderSettings({ height: Number(event.currentTarget.value) })} /></label>
+          </div>
+          <label class="tool-field">Still format
+            <select aria-label="Still format" value={cameras.render.format} on:change={(event) => onRenderSettings({ format: event.currentTarget.value as 'png' | 'jpeg' })}>
+              <option value="png">PNG</option><option value="jpeg">JPEG</option>
+            </select>
+          </label>
+          <label class="tool-field">Quality <input aria-label="Render quality" type="range" min="0.1" max="1" step="0.05" value={cameras.render.quality} on:input={(event) => onRenderSettings({ quality: Number(event.currentTarget.value) })} /></label>
+          <div class="camera-keyframe-add">
+            <label>Duration <input aria-label="Video duration" type="number" min="0.1" max="300" step="0.5" value={cameras.render.duration} on:change={(event) => onRenderSettings({ duration: Number(event.currentTarget.value) })} /></label>
+            <label>FPS <input aria-label="Video FPS" type="number" min="1" max="120" step="1" value={cameras.render.fps} on:change={(event) => onRenderSettings({ fps: Number(event.currentTarget.value) })} /></label>
+          </div>
+          <div class="tool-action-stack">
+            <button disabled={soakStatus === 'running'} on:click={onCapture}><span aria-hidden="true">▣</span> {captureLabel}</button>
+            <button disabled={soakStatus === 'running'} on:click={onVideoExport}><span aria-hidden="true">▶</span> {videoLabel}</button>
+          </div>
         </section>
       </div>
     </aside>

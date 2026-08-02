@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { MaterialAssetId, ModelAssetId, SceneObjectId } from '../project/ids.js';
+import type { MaterialAssetId, ModelAssetId, ScatterAssetId, SceneObjectId } from '../project/ids.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
   type BuiltinSceneObjectKind,
@@ -7,6 +7,7 @@ import {
   type ProjectSceneV1,
   type ProjectModelsV1,
   type ProjectMaterialsV1,
+  type ProjectScatterV1,
 } from '../project/types.js';
 import { childObjectIds } from '../project/scene-operations.js';
 import {
@@ -24,6 +25,7 @@ interface OutlinerRow {
 export let scene: ProjectSceneV1;
 export let models: ProjectModelsV1;
 export let materials: ProjectMaterialsV1;
+export let scatter: ProjectScatterV1;
 export let projectName: string;
 export let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error';
 export let projectFileMessage: string;
@@ -42,6 +44,11 @@ export let onAddModel: (assetId: ModelAssetId) => void;
 export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
 export let onOpenMaterial: (assetId: MaterialAssetId) => void;
 export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
+export let onCreateScatter: () => void;
+export let onOpenScatter: (assetId: ScatterAssetId) => void;
+export let onDuplicateScatter: (assetId: ScatterAssetId) => void;
+export let onRenameScatter: (assetId: ScatterAssetId, name: string) => void;
+export let onDeleteScatter: (assetId: ScatterAssetId) => void;
 export let onSaveProject: () => void;
 export let onOpenProject: (file: File) => void | Promise<void>;
 
@@ -110,6 +117,7 @@ $: modelAssets = Object.values(models.assets).sort((left, right) =>
 $: materialAssets = Object.values(materials.assets).sort((left, right) =>
   left.name.localeCompare(right.name),
 );
+$: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name.localeCompare(right.name));
 </script>
 
 <aside class="editor-panel outliner-pane" aria-label="Outliner">
@@ -145,6 +153,26 @@ $: materialAssets = Object.values(materials.assets).sort((left, right) =>
         />
       </label>
     </nav>
+  </section>
+
+  <section class="model-library scatter-library" aria-label="Scatter asset library">
+    <header>
+      <div><span>Assets</span><h3>Scatter</h3></div>
+      <button aria-label="Create scatter asset" on:click={onCreateScatter}>＋ Scatter</button>
+    </header>
+    <div class="model-asset-list" role="list">
+      {#each scatterAssets as asset (asset.id)}
+        <div class:active={scatter.activeAssetId === asset.id} class="model-asset-row scatter-asset-row" role="listitem" data-scatter-asset-id={asset.id}>
+          <input aria-label="Scatter asset name" value={asset.name} on:change={(event) => onRenameScatter(asset.id, event.currentTarget.value)} />
+          <span>{asset.graph.nodes.length} nodes</span>
+          <nav>
+            <button aria-label={`Open scatter ${asset.name}`} on:click={() => onOpenScatter(asset.id)}>Open</button>
+            <button aria-label={`Duplicate scatter ${asset.name}`} on:click={() => onDuplicateScatter(asset.id)}>⧉</button>
+            <button aria-label={`Delete scatter ${asset.name}`} disabled={scatterAssets.length <= 1} on:click={() => onDeleteScatter(asset.id)}>−</button>
+          </nav>
+        </div>
+      {/each}
+    </div>
   </section>
 
   <div class="outliner-actions" aria-label="Scene object actions">

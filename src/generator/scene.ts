@@ -217,8 +217,12 @@ import type {
   ProjectSceneV1,
   ProjectTransformV1,
   ProjectTexturesV1,
+  ProjectTerrainV1,
   ProjectVector3,
+  ProjectCamerasV1,
+  ProjectCameraV1,
 } from '../project/types.js';
+import { sampleTerrainHeight, terrainByteField, terrainHeights } from '../terrain/heightfield.js';
 import { compileMaterialGraph } from '../materials/graph.js';
 import { textureAssetDataUrl } from '../project/texture-assets.js';
 import {
@@ -570,7 +574,7 @@ function shadeRampBakeKey(config: CompiledMeadow): string {
 const BLADE_DEBUG_TEXTURE_RESOLUTION = 512;
 const GROUND_WORLD_SIZE = TERRAIN_WORLD_SIZE;
 interface FlatTerrainSurface {
-  key: 'flat';
+  key: string;
   sampleHeight: (x: number, z: number) => number;
 }
 const FLAT_TERRAIN_SURFACE: FlatTerrainSurface = {
@@ -4121,6 +4125,8 @@ export interface PainterlyShaderSceneOptions {
   initialProjectModels?: ProjectModelsV1;
   initialProjectMaterials?: ProjectMaterialsV1;
   initialProjectTextures?: ProjectTexturesV1;
+  initialProjectTerrain?: ProjectTerrainV1;
+  onTerrainBrushStroke?: (worldX: number, worldZ: number, continued: boolean) => void;
   onSceneObjectTransformsChange?: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
   ) => void;
@@ -4222,6 +4228,14 @@ export class PainterlyShaderScene {
   readonly camera: ArcRotateCamera;
   private terrain: Mesh;
   private terrainBaseUvs: Float32Array;
+  private terrainChunks: Mesh[] = [];
+  private terrainLodMeshes: Mesh[] = [];
+  private terrainWaterMeshes: Mesh[] = [];
+  private terrainSurfaceTexture: RawTexture | null = null;
+  private terrainSurfaceRevision = 0;
+  private projectTerrain: ProjectTerrainV1 | null = null;
+  private terrainAuthoringEnabled = false;
+  private onTerrainBrushStroke: (worldX: number, worldZ: number, continued: boolean) => void;
   private groundNormalField: GroundNormalField;
   private material: PBRMaterial;
   private illustrationMaterial: IllustrationGroundMaterial;
@@ -4415,6 +4429,10 @@ export class PainterlyShaderScene {
     this.onSceneObjectTransformsChange =
       options.onSceneObjectTransformsChange ?? (() => {});
     this.onSceneObjectPlacement = options.onSceneObjectPlacement ?? (() => {});
+    this.onTerrainBrushStroke = options.onTerrainBrushStroke ?? (() => {});
+    this.projectTerrain = options.initialProjectTerrain
+      ? structuredClone(options.initialProjectTerrain)
+      : null;
     this.projectScene = options.initialProjectScene
       ? structuredClone(options.initialProjectScene)
       : null;
@@ -4695,6 +4713,7 @@ export class PainterlyShaderScene {
     this.terrain.receiveShadows = true;
     this.terrainBaseUvs = Float32Array.from(this.terrain.getVerticesData(VertexBuffer.UVKind) ?? []);
     this.terrain.setVerticesData(VertexBuffer.UVKind, this.terrainBaseUvs, true, 2);
+    if (this.projectTerrain) this.setProjectTerrain(this.projectTerrain);
     this.specimenGroundMaterial = new StandardMaterial('specimen-ground-material', this.scene);
     // Deliberately dark enough to remain a neutral gray under high-exposure
     // sunset presets while still receiving the preset's real shadows.
@@ -5461,7 +5480,7 @@ export class PainterlyShaderScene {
     );
     this.applyShowcaseMaterials();
 
-    let pointerStart: { pointerId: number; x: number; y: number } | null = null;
+    let pointerStart: { pointerId: number; x: number; y: number; terrainStroke: boolean } | null = null;
     const pointerOptions = {
       signal: this.editorCubePointerAbort.signal,
     } as const;
@@ -5469,13 +5488,29 @@ export class PainterlyShaderScene {
       'pointerdown',
       (event) => {
         if (event.button !== 0) return;
-        pointerStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+        let terrainStroke = false;
+        if (this.terrainAuthoringEnabled) {
+          const point = this.pickTerrainPoint();
+          if (point) {
+            terrainStroke = true;
+            this.camera.detachControl();
+            this.canvas.setPointerCapture(event.pointerId);
+            this.onTerrainBrushStroke(point.x, point.z, false);
+            event.preventDefault();
+          }
+        }
+        pointerStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, terrainStroke };
       },
       pointerOptions,
     );
     this.canvas.addEventListener(
       'pointermove',
       () => {
+        if (pointerStart?.terrainStroke) {
+          const point = this.pickTerrainPoint();
+          if (point) this.onTerrainBrushStroke(point.x, point.z, true);
+          return;
+        }
         this.updatePlacementPreviewFromPointer();
       },
       pointerOptions,
@@ -5484,11 +5519,17 @@ export class PainterlyShaderScene {
       'pointerup',
       (event) => {
         if (!pointerStart || pointerStart.pointerId !== event.pointerId) return;
+        const terrainStroke = pointerStart.terrainStroke;
         const moved = Math.hypot(
           event.clientX - pointerStart.x,
           event.clientY - pointerStart.y,
         );
         pointerStart = null;
+        if (terrainStroke) {
+          if (this.canvas.hasPointerCapture(event.pointerId)) this.canvas.releasePointerCapture(event.pointerId);
+          this.camera.attachControl(this.canvas, true);
+          return;
+        }
         if (moved > 5) return;
         if (this.placementSource) {
           const position = this.updatePlacementPreviewFromPointer();
@@ -5517,6 +5558,7 @@ export class PainterlyShaderScene {
     this.canvas.addEventListener(
       'pointercancel',
       () => {
+        if (pointerStart?.terrainStroke) this.camera.attachControl(this.canvas, true);
         pointerStart = null;
       },
       pointerOptions,
@@ -6088,6 +6130,271 @@ export class PainterlyShaderScene {
       this.ensureImportedModelTemplate(this.placementSource.assetId);
   }
 
+  private isTerrainMesh(mesh: AbstractMesh): boolean {
+    return mesh === this.terrain || this.terrainChunks.includes(mesh as Mesh);
+  }
+
+  private setTerrainMaterial(material: Material): void {
+    this.terrain.material = material;
+    for (const chunk of [...this.terrainChunks, ...this.terrainLodMeshes]) chunk.material = material;
+  }
+
+  private scatterTerrainSurface(specimen = false): FlatTerrainSurface {
+    if (specimen || !this.projectTerrain) return FLAT_TERRAIN_SURFACE;
+    const terrain = this.projectTerrain;
+    return {
+      key: `heightfield:${this.terrainSurfaceRevision}`,
+      sampleHeight: (x, z) => sampleTerrainHeight(terrain, x, z),
+    };
+  }
+
+  private pickTerrainPoint(): Vector3 | null {
+    return this.scene.pick(
+      this.scene.pointerX,
+      this.scene.pointerY,
+      (mesh) => this.isTerrainMesh(mesh),
+    )?.pickedPoint ?? null;
+  }
+
+  setTerrainAuthoringEnabled(enabled: boolean): void {
+    this.terrainAuthoringEnabled = enabled;
+    this.canvas.style.cursor = enabled ? 'crosshair' : '';
+  }
+
+  private terrainColorData(terrain: ProjectTerrainV1): Uint8Array {
+    const result = new Uint8Array(terrain.resolution ** 2 * 4);
+    const fields = terrain.surfaceLayers.map((layer) => ({
+      color: Color3.FromHexString(layer.color),
+      weights: terrainByteField(terrain.splatMaps[layer.id]!),
+    }));
+    for (let sample = 0; sample < terrain.resolution ** 2; sample++) {
+      let total = 0;
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      for (const field of fields) {
+        const weight = field.weights[sample]!;
+        total += weight;
+        red += field.color.r * weight;
+        green += field.color.g * weight;
+        blue += field.color.b * weight;
+      }
+      const scale = total > 0 ? 255 / total : 0;
+      result[sample * 4] = Math.round(red * scale);
+      result[sample * 4 + 1] = Math.round(green * scale);
+      result[sample * 4 + 2] = Math.round(blue * scale);
+      result[sample * 4 + 3] = 255;
+    }
+    return result;
+  }
+
+  private async updateTexturedTerrainSurface(terrain: ProjectTerrainV1, revision: number): Promise<void> {
+    const texturedLayers = await Promise.all(terrain.surfaceLayers.map(async (layer) => {
+      const asset = layer.textureId ? this.projectTextures?.assets[layer.textureId] : null;
+      if (!asset) return null;
+      const response = await fetch(textureAssetDataUrl(asset));
+      const bitmap = await createImageBitmap(await response.blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return null;
+      context.drawImage(bitmap, 0, 0);
+      const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      bitmap.close();
+      return { pixels, width: canvas.width, height: canvas.height };
+    }));
+    if (revision !== this.terrainSurfaceRevision || !texturedLayers.some(Boolean)) return;
+    const fields = terrain.surfaceLayers.map((layer, index) => ({
+      color: Color3.FromHexString(layer.color),
+      weights: terrainByteField(terrain.splatMaps[layer.id]!),
+      texture: texturedLayers[index],
+      uvScale: layer.uvScale,
+    }));
+    const result = new Uint8Array(terrain.resolution ** 2 * 4);
+    for (let z = 0; z < terrain.resolution; z++) for (let x = 0; x < terrain.resolution; x++) {
+      const sample = z * terrain.resolution + x;
+      let total = 0;
+      let red = 0;
+      let green = 0;
+      let blue = 0;
+      for (const field of fields) {
+        const weight = field.weights[sample]!;
+        total += weight;
+        if (field.texture) {
+          const u = ((x / (terrain.resolution - 1) * field.uvScale) % 1 + 1) % 1;
+          const v = ((z / (terrain.resolution - 1) * field.uvScale) % 1 + 1) % 1;
+          const pixel = (Math.min(field.texture.height - 1, Math.floor(v * field.texture.height)) * field.texture.width +
+            Math.min(field.texture.width - 1, Math.floor(u * field.texture.width))) * 4;
+          red += field.texture.pixels[pixel]! / 255 * weight;
+          green += field.texture.pixels[pixel + 1]! / 255 * weight;
+          blue += field.texture.pixels[pixel + 2]! / 255 * weight;
+        } else {
+          red += field.color.r * weight;
+          green += field.color.g * weight;
+          blue += field.color.b * weight;
+        }
+      }
+      const scale = total > 0 ? 255 / total : 0;
+      result[sample * 4] = Math.round(red * scale);
+      result[sample * 4 + 1] = Math.round(green * scale);
+      result[sample * 4 + 2] = Math.round(blue * scale);
+      result[sample * 4 + 3] = 255;
+    }
+    if (revision === this.terrainSurfaceRevision) this.terrainSurfaceTexture?.update(result);
+  }
+
+  private createTerrainChunk(
+    terrain: ProjectTerrainV1,
+    heights: Float32Array,
+    holes: Uint8Array,
+    startX: number,
+    startZ: number,
+    step: number,
+    name: string,
+  ): Mesh {
+    const cells = terrain.chunkSize / step;
+    const verticesPerEdge = cells + 1;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let localZ = 0; localZ <= terrain.chunkSize; localZ += step) {
+      for (let localX = 0; localX <= terrain.chunkSize; localX += step) {
+        const sampleX = startX + localX;
+        const sampleZ = startZ + localZ;
+        positions.push(
+          sampleX / (terrain.resolution - 1) * terrain.size[0] - terrain.size[0] / 2,
+          heights[sampleZ * terrain.resolution + sampleX]!,
+          sampleZ / (terrain.resolution - 1) * terrain.size[1] - terrain.size[1] / 2,
+        );
+        uvs.push(sampleX / (terrain.resolution - 1), sampleZ / (terrain.resolution - 1));
+      }
+    }
+    for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) {
+      const sampleX = startX + x * step;
+      const sampleZ = startZ + z * step;
+      let open = false;
+      for (let dz = 0; dz <= step && !open; dz++) for (let dx = 0; dx <= step; dx++) {
+        if (holes[(sampleZ + dz) * terrain.resolution + sampleX + dx]! > 127) {
+          open = true;
+          break;
+        }
+      }
+      if (open) continue;
+      const a = z * verticesPerEdge + x;
+      const b = a + 1;
+      const c = a + verticesPerEdge;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+    const normals: number[] = [];
+    VertexData.ComputeNormals(positions, indices, normals);
+    const mesh = new Mesh(name, this.scene);
+    const data = new VertexData();
+    data.positions = positions;
+    data.indices = indices;
+    data.normals = normals;
+    data.uvs = uvs;
+    data.applyToMesh(mesh, false);
+    mesh.material = this.activeTerrainMaterial();
+    mesh.receiveShadows = true;
+    mesh.isPickable = step === 1;
+    mesh.metadata = { terrainChunk: true, startX, startZ, step };
+    return mesh;
+  }
+
+  setProjectTerrain(terrain: ProjectTerrainV1): void {
+    const surfaceRevision = ++this.terrainSurfaceRevision;
+    this.projectTerrain = structuredClone(terrain);
+    for (const mesh of [...this.terrainChunks, ...this.terrainLodMeshes, ...this.terrainWaterMeshes]) mesh.dispose(false, false);
+    this.terrainChunks = [];
+    this.terrainLodMeshes = [];
+    this.terrainWaterMeshes = [];
+    const heights = terrainHeights(terrain);
+    const holes = terrainByteField(terrain.holeMaskBase64);
+    const chunksPerEdge = (terrain.resolution - 1) / terrain.chunkSize;
+    for (let chunkZ = 0; chunkZ < chunksPerEdge; chunkZ++) for (let chunkX = 0; chunkX < chunksPerEdge; chunkX++) {
+      const high = this.createTerrainChunk(
+        terrain,
+        heights,
+        holes,
+        chunkX * terrain.chunkSize,
+        chunkZ * terrain.chunkSize,
+        1,
+        `terrain-chunk:${chunkX}:${chunkZ}`,
+      );
+      this.terrainChunks.push(high);
+      for (let level = 1; level < terrain.lod.levels; level++) {
+        const step = 2 ** level;
+        if (terrain.chunkSize % step !== 0) break;
+        const low = this.createTerrainChunk(
+          terrain,
+          heights,
+          holes,
+          chunkX * terrain.chunkSize,
+          chunkZ * terrain.chunkSize,
+          step,
+          `terrain-chunk:${chunkX}:${chunkZ}:lod${level}`,
+        );
+        low.isPickable = false;
+        high.addLODLevel(70 * level * terrain.lod.distanceScale, low);
+        this.terrainLodMeshes.push(low);
+      }
+    }
+    const colorData = this.terrainColorData(terrain);
+    if (this.terrainSurfaceTexture &&
+      this.terrainSurfaceTexture.getSize().width === terrain.resolution) {
+      this.terrainSurfaceTexture.update(colorData);
+    } else {
+      this.terrainSurfaceTexture?.dispose();
+      this.terrainSurfaceTexture = new RawTexture(
+        colorData,
+        terrain.resolution,
+        terrain.resolution,
+        Engine.TEXTUREFORMAT_RGBA,
+        this.scene,
+        false,
+        false,
+        Texture.BILINEAR_SAMPLINGMODE,
+      );
+      this.terrainSurfaceTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
+      this.terrainSurfaceTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
+    }
+    this.material.albedoTexture = this.terrainSurfaceTexture;
+    this.illustrationMaterial.setTexture('groundTexture', this.terrainSurfaceTexture);
+    void this.updateTexturedTerrainSurface(terrain, surfaceRevision).catch((error: unknown) =>
+      this.onError(`Terrain surface texture failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
+    for (const water of terrain.waterBodies) {
+      const mesh = MeshBuilder.CreateGround(
+        `terrain-water:${water.id}`,
+        { width: water.size[0], height: water.size[1], subdivisions: 1 },
+        this.scene,
+      );
+      mesh.position.set(water.position[0], water.height, water.position[1]);
+      const material = new StandardMaterial(`terrain-water-material:${water.id}`, this.scene);
+      material.diffuseColor = Color3.FromHexString(water.color);
+      material.specularColor = new Color3(0.7, 0.8, 0.9);
+      material.alpha = Math.max(0, Math.min(1, water.opacity));
+      material.backFaceCulling = false;
+      mesh.material = material;
+      mesh.isPickable = false;
+      this.terrainWaterMeshes.push(mesh);
+    }
+    this.terrain.setEnabled(false);
+    this.invalidateShowcaseProbes();
+  }
+
+  /**
+   * Rebuild scatter placement against the latest persisted heightfield.
+   * This is deliberately explicit: dense authored scatter graphs can take
+   * long enough to rebuild that doing it after every sculpt dab would make
+   * the terrain brush appear to lock up.
+   */
+  reprojectScatterToTerrain(): void {
+    this.apply(this.config, this.debugView, this.referenceMode);
+  }
+
   private disposeProjectMaterialCache(): void {
     for (const material of this.projectMaterialCache.values())
       material.dispose(false, true);
@@ -6172,6 +6479,12 @@ export class PainterlyShaderScene {
     this.projectTextures = structuredClone(textures);
     this.disposeProjectMaterialCache();
     this.applyProjectMaterialAssignments();
+    if (this.projectTerrain) {
+      const revision = ++this.terrainSurfaceRevision;
+      void this.updateTexturedTerrainSurface(this.projectTerrain, revision).catch((error: unknown) =>
+        this.onError(`Terrain surface texture failed: ${error instanceof Error ? error.message : String(error)}`),
+      );
+    }
   }
 
   private registerCanonicalSceneObject(
@@ -6282,7 +6595,7 @@ export class PainterlyShaderScene {
     const point = this.scene.pick(
       this.scene.pointerX,
       this.scene.pointerY,
-      (mesh) => mesh === this.terrain,
+      (mesh) => this.isTerrainMesh(mesh),
     )?.pickedPoint;
     if (!point) return null;
     this.placementPosition = [point.x, point.y, point.z];
@@ -7188,7 +7501,9 @@ export class PainterlyShaderScene {
       }
     }
     this.plugin.update(config, debugView, referenceMode);
-    this.material.albedoTexture = referenceMode ? this.productionAlbedo : this.groundTexture;
+    this.material.albedoTexture = referenceMode
+      ? this.productionAlbedo
+      : this.terrainSurfaceTexture ?? this.groundTexture;
     this.material.bumpTexture = referenceMode ? this.productionNormal : this.terrainNormalTexture;
     this.material.bumpTexture.level = referenceMode ? 0.55 : 1;
     this.material.metallicTexture = referenceMode ? this.productionOrm : null;
@@ -7206,7 +7521,7 @@ export class PainterlyShaderScene {
     this.material.detailMap.roughnessBlendLevel = config.detail.roughness;
     this.illustrationMaterial.updateFromConfig(config);
     if (!specimen) {
-      this.terrain.material = this.activeTerrainMaterial();
+      this.setTerrainMaterial(this.activeTerrainMaterial());
     }
     this.applyLighting(config);
     this.applyPostProcessing(config.postProcessing);
@@ -7223,7 +7538,7 @@ export class PainterlyShaderScene {
       referenceMode || specimen
         ? { ...config, stages: { ...config.stages, groundCover: false } }
         : config,
-      FLAT_TERRAIN_SURFACE,
+      this.scatterTerrainSurface(specimen),
     );
 
     // Reconcile the foliage-layer covers against the config's layer list:
@@ -7236,7 +7551,7 @@ export class PainterlyShaderScene {
       lighting: config.lighting,
       wind: config.wind,
       interaction: specimen ? { ...config.interaction, sphereRadius: 0 } : config.interaction,
-      terrain: FLAT_TERRAIN_SURFACE,
+      terrain: this.scatterTerrainSurface(specimen),
       normalField: specimen ? FLAT_GROUND_NORMAL_FIELD : this.groundNormalField,
       groundShading: specimen ? 'pbr' : config.groundShading,
       illustration: config.illustration,
@@ -7443,7 +7758,7 @@ export class PainterlyShaderScene {
       interaction: specimen
         ? { ...this.config.interaction, sphereRadius: 0 }
         : this.config.interaction,
-      terrain: FLAT_TERRAIN_SURFACE,
+      terrain: this.scatterTerrainSurface(specimen),
       normalField: specimen ? FLAT_GROUND_NORMAL_FIELD : this.groundNormalField,
       groundShading: specimen ? 'pbr' : this.config.groundShading,
       illustration: this.config.illustration,
@@ -7557,7 +7872,9 @@ export class PainterlyShaderScene {
       this.applyEditorObjectVisibility();
       return;
     }
-    this.terrain.material = this.specimenGroundMaterial;
+    this.setTerrainMaterial(this.specimenGroundMaterial);
+    this.terrain.setEnabled(true);
+    for (const chunk of [...this.terrainChunks, ...this.terrainLodMeshes]) chunk.setEnabled(false);
     const prefixes = [
       `blade-cover-origami:${layerId}`,
       `foliage-cover:${layerId}`,
@@ -7587,7 +7904,12 @@ export class PainterlyShaderScene {
       if (!light.isDisposed()) light.setEnabled(enabled);
     }
     this.previewLightVisibility.clear();
-    this.terrain.material = this.activeTerrainMaterial();
+    this.setTerrainMaterial(this.activeTerrainMaterial());
+    if (this.projectTerrain) {
+      this.terrain.setEnabled(false);
+      for (const chunk of this.terrainChunks) chunk.setEnabled(true);
+      for (const water of this.terrainWaterMeshes) water.setEnabled(true);
+    }
   }
 
   /** Reference mode always shows the production PBR ground; the illustration
@@ -7959,21 +8281,89 @@ export class PainterlyShaderScene {
     this.applyPostProcessing(settings);
   }
 
-  async capturePng(): Promise<void> {
+  async captureStill(settings: ProjectCamerasV1['render']): Promise<void> {
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const mimeType = settings.format === 'jpeg' ? 'image/jpeg' : 'image/png';
     const dataUrl = await CreateScreenshotAsync(
       this.engine,
       this.camera,
-      { width: 1600, height: 900 },
-      'image/png',
-      1,
+      { width: settings.width, height: settings.height },
+      mimeType,
+      settings.quality,
       true,
       true,
     );
     const download = document.createElement('a');
     download.href = dataUrl;
-    download.download = 'painterly-sandbox.png';
+    const base = settings.fileName.trim().replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '') || 'painterly-sandbox';
+    download.download = `${base}.${settings.format === 'jpeg' ? 'jpg' : 'png'}`;
     download.click();
+  }
+
+  async capturePng(): Promise<void> {
+    return this.captureStill({
+      width: 1600,
+      height: 900,
+      format: 'png',
+      quality: 1,
+      fileName: 'painterly-sandbox',
+      duration: 6,
+      fps: 30,
+    });
+  }
+
+  async exportVideo(
+    keyframes: ProjectCameraV1['keyframes'],
+    settings: ProjectCamerasV1['render'],
+  ): Promise<void> {
+    if (typeof MediaRecorder === 'undefined' || typeof this.canvas.captureStream !== 'function')
+      throw new Error('Video export is not supported by this browser.');
+    const frames = [...keyframes].sort((left, right) => left.time - right.time);
+    if (frames.length < 2) throw new Error('Add at least two camera keyframes to export video.');
+    const original = this.captureCameraState();
+    const stream = this.canvas.captureStream(settings.fps);
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+      .find((candidate) => MediaRecorder.isTypeSupported(candidate)) ?? '';
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 12_000_000 } : undefined);
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+    const stopped = new Promise<void>((resolve, reject) => {
+      recorder.onstop = () => resolve();
+      recorder.onerror = () => reject(new Error('The browser failed while recording video.'));
+    });
+    recorder.start(250);
+    const startedAt = performance.now();
+    const duration = Math.max(0.1, settings.duration);
+    try {
+      await new Promise<void>((resolve) => {
+        const animate = (): void => {
+          const elapsed = Math.min(duration, (performance.now() - startedAt) / 1000);
+          const authoredTime = frames[0]!.time + elapsed / duration * Math.max(0.001, frames.at(-1)!.time - frames[0]!.time);
+          let rightIndex = frames.findIndex((frame) => frame.time >= authoredTime);
+          if (rightIndex <= 0) rightIndex = 1;
+          const from = frames[rightIndex - 1] ?? frames[0]!;
+          const to = frames[rightIndex] ?? frames.at(-1)!;
+          const progress = (authoredTime - from.time) / Math.max(0.001, to.time - from.time);
+          this.applyCameraState(this.interpolateCameraState(from, to, progress));
+          if (elapsed >= duration) resolve();
+          else requestAnimationFrame(animate);
+        };
+        requestAnimationFrame(animate);
+      });
+    } finally {
+      recorder.stop();
+      await stopped;
+      for (const track of stream.getTracks()) track.stop();
+      this.restoreCameraState(original, 0);
+    }
+    const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const download = document.createElement('a');
+    const base = settings.fileName.trim().replace(/[^a-z0-9._-]+/gi, '-') || 'painterly-sandbox';
+    download.href = url;
+    download.download = `${base}.webm`;
+    download.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   private applyPostProcessing(settings: PostProcessingSettings): void {
@@ -8068,6 +8458,7 @@ export class PainterlyShaderScene {
   // only the set foliage footprint shows. Runs on every rebuild while presentation
   // framing is active, so the crop tracks graph edits without moving the camera.
   private cropTerrainToActiveCover(bounds: PresentationBounds = this.activeCoverBounds()): void {
+    if (this.projectTerrain) return;
     const width = Math.max(1, bounds.maximumX - bounds.minimumX);
     const depth = Math.max(1, bounds.maximumZ - bounds.minimumZ);
     this.terrain.scaling.set(width / GROUND_WORLD_SIZE, 1, depth / GROUND_WORLD_SIZE);
@@ -8114,6 +8505,7 @@ export class PainterlyShaderScene {
   }
 
   private restoreTerrainFootprint(): void {
+    if (this.projectTerrain) return;
     this.terrain.scaling.setAll(1);
     this.terrain.position.set(0, 0, 0);
     this.terrain.updateVerticesData(VertexBuffer.UVKind, this.terrainBaseUvs);
@@ -8297,7 +8689,9 @@ export class PainterlyShaderScene {
       shrubDensityBudgetScale: foliage.shrubDensityBudgetScale,
       shaderCompileMs: this.engineInstrumentation.shaderCompilationTimeCounter.current,
       groundNormalStrength: this.groundNormalField.strength,
-      groundVertices: this.terrain.getTotalVertices(),
+      groundVertices: this.terrainChunks.length
+        ? this.terrainChunks.reduce((total, chunk) => total + chunk.getTotalVertices(), 0)
+        : this.terrain.getTotalVertices(),
       ready:
         this.relicReady &&
         this.stopSignReady &&
@@ -8647,6 +9041,7 @@ export class PainterlyShaderScene {
     this.illustrationMaterial.dispose();
     this.groundTexture.dispose();
     this.terrainNormalTexture.dispose();
+    this.terrainSurfaceTexture?.dispose();
     this.shadeRampTexture.dispose();
     this.shadeNoiseTexture.dispose();
     this.bladeDebugTexture.dispose();

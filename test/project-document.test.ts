@@ -38,13 +38,13 @@ describe('project document foundation', () => {
     assert.equal(project.id, TEST_PROJECT_ID);
     assert.equal(project.name, 'Phase 1A Test');
     assert.equal(project.scene.version, PROJECT_SCENE_VERSION);
-    assert.equal(project.terrain.version, 1);
+    assert.equal(project.terrain.version, 2);
     assert.equal(project.models.version, 2);
     assert.equal(project.materials.version, 2);
     assert.equal(project.textures.version, 1);
     assert.equal(project.scatter.version, 1);
     assert.equal(project.environment.version, 1);
-    assert.equal(project.cameras.version, 1);
+    assert.equal(project.cameras.version, 2);
     assert.equal(
       project.scatter.assets[DEFAULT_SCATTER_ASSET_ID]?.graph.version,
       createDefaultGraph().version,
@@ -166,7 +166,7 @@ describe('project document foundation', () => {
     assert.equal(validateProjectDocument(empty.project).ok, true);
   });
 
-  it('migrates the unversioned-section v0 draft sequentially to v3', () => {
+  it('migrates the unversioned-section v0 draft sequentially to the current document', () => {
     const current = createDefaultProject({ id: TEST_PROJECT_ID });
     const draft = structuredClone(current) as unknown as Record<string, unknown>;
     draft.formatVersion = 0;

@@ -364,6 +364,25 @@ button.primary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.scatter-library {
+  max-height: 22%;
+}
+.scatter-asset-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 1fr) auto auto;
+}
+.scatter-asset-row.active {
+  border-color: #6f8653;
+  background: #252f20;
+}
+.scatter-asset-row > input {
+  min-width: 0;
+  width: 100%;
+  padding: 4px 5px;
+  color: #dce4d4;
+  border-color: transparent;
+  background: transparent;
+}
 .model-asset-row strong {
   color: #dce4d4;
   font-size: 9px;
@@ -522,6 +541,47 @@ button.outliner-row:hover,
 .inspector-tool-modes kbd {
   color: #87947f;
   font: 9px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.terrain-tool-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.terrain-tool-grid button {
+  justify-content: center;
+  text-transform: capitalize;
+}
+.terrain-layer-row,
+.terrain-water-row {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 7px;
+  padding: 7px;
+  border: 1px solid #333d2e;
+  border-radius: 5px;
+  background: #1b2119;
+}
+.terrain-layer-row {
+  grid-template-columns: auto 26px minmax(0, 1fr);
+}
+.terrain-layer-row.active {
+  border-color: #728b55;
+}
+.terrain-layer-row select,
+.terrain-layer-row label {
+  grid-column: 2 / -1;
+}
+.terrain-layer-row input,
+.terrain-layer-row select,
+.terrain-water-row input {
+  min-width: 0;
+  width: 100%;
+}
+.terrain-water-row label {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  color: #8c9984;
+  font-size: 8px;
 }
 .inspector-vector {
   display: grid;
@@ -1076,6 +1136,33 @@ button.outliner-row:hover,
 .camera-preset-grid button {
   padding: 6px 8px;
   text-transform: capitalize;
+}
+.camera-keyframe-add {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+}
+.camera-keyframe-add input {
+  min-width: 0;
+  width: 100%;
+}
+.camera-keyframe-add label {
+  color: #9ca894;
+  font-size: 9px;
+}
+.camera-keyframe-list {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.camera-keyframe-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 5px;
+  border: 1px solid #30392c;
+  border-radius: 4px;
 }
 .tool-action-stack {
   display: grid;

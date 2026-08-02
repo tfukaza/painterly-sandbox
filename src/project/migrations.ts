@@ -13,6 +13,7 @@ import {
 import { createMaterialGraph } from '../materials/graph.js';
 import type { ShowcaseMaterialDefinition } from '../generator/showcase-material.js';
 import { validateProjectDocument } from './validate.js';
+import { createDefaultTerrain } from '../terrain/heightfield.js';
 
 export type ProjectMigrationErrorCode =
   | 'invalid-root'
@@ -158,11 +159,49 @@ const migrateV3ToV4: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV4ToV5: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const terrain = object(candidate.terrain);
+  const rawSize = Array.isArray(terrain?.size) ? terrain.size : [256, 256];
+  const width = typeof rawSize[0] === 'number' && rawSize[0] > 0 ? rawSize[0] : 256;
+  const depth = typeof rawSize[1] === 'number' && rawSize[1] > 0 ? rawSize[1] : 256;
+  const height = typeof terrain?.height === 'number' && Number.isFinite(terrain.height)
+    ? terrain.height
+    : 0;
+  candidate.terrain = createDefaultTerrain([width, depth], height);
+  candidate.formatVersion = 5;
+  return candidate;
+};
+
+const migrateV5ToV6: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const cameras = object(candidate.cameras);
+  const records = cameras ? object(cameras.cameras) : null;
+  if (cameras) cameras.version = PROJECT_CAMERAS_VERSION;
+  if (records) for (const value of Object.values(records)) {
+    const camera = object(value);
+    if (camera && !Array.isArray(camera.keyframes)) camera.keyframes = [];
+  }
+  if (cameras) cameras.render = {
+    width: 1920,
+    height: 1080,
+    format: 'png',
+    quality: 0.92,
+    fileName: 'painterly-sandbox',
+    duration: 6,
+    fps: 30,
+  };
+  candidate.formatVersion = 6;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
   [2, migrateV2ToV3],
   [3, migrateV3ToV4],
+  [4, migrateV4ToV5],
+  [5, migrateV5ToV6],
 ]);
 
 export function migrateProjectDocument(

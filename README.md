@@ -43,6 +43,18 @@ Materials live in a named asset library in the Outliner. Open one to author its
 PBR or painterly surface in the node canvas, including image textures and UV
 transforms, then assign it to an object slot in the Inspector.
 
+Select **Terrain** in the Outliner to sculpt, smooth, flatten, paint surface
+layers, cut or fill holes, tune chunk LOD, and place water bodies. Surface
+layers can reuse imported texture assets and their own UV scale. Scatter graphs
+are named assets in the Outliner; the active scatter places its ground cover,
+blades, foliage, and shrubs on the sculpted heightfield. Dense scatter remains
+stable while sculpting; use **Reproject scatter to terrain** in the Terrain
+inspector after a terrain pass to rebuild placement against the latest shape.
+
+Open **Camera tools** in the viewport to create named cameras, save the current
+view, add timed keyframes, configure still dimensions/format, capture a still,
+or export the active keyframe track as WebM video.
+
 ### Known failures
 
 9 of the 31 Playwright tests fail, all in `e2e/node-canvas.spec.ts` — the

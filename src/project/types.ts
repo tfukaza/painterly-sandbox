@@ -9,17 +9,19 @@ import type {
   ScatterAssetId,
   SceneObjectId,
   TextureAssetId,
+  TerrainLayerId,
+  WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 4 as const;
+export const PROJECT_DOCUMENT_VERSION = 6 as const;
 export const PROJECT_SCENE_VERSION = 4 as const;
-export const PROJECT_TERRAIN_VERSION = 1 as const;
+export const PROJECT_TERRAIN_VERSION = 2 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;
 export const PROJECT_MATERIALS_VERSION = 2 as const;
 export const PROJECT_TEXTURES_VERSION = 1 as const;
 export const PROJECT_SCATTER_VERSION = 1 as const;
 export const PROJECT_ENVIRONMENT_VERSION = 1 as const;
-export const PROJECT_CAMERAS_VERSION = 1 as const;
+export const PROJECT_CAMERAS_VERSION = 2 as const;
 
 export type ProjectVector3 = [number, number, number];
 
@@ -90,9 +92,36 @@ export interface ProjectSceneV1 {
 
 export interface ProjectTerrainV1 {
   version: typeof PROJECT_TERRAIN_VERSION;
-  kind: 'flat';
+  kind: 'heightfield';
   size: [number, number];
-  height: number;
+  /** Vertices along each square edge. Must equal 2^n + 1. */
+  resolution: number;
+  /** Cells per independently addressable render chunk. */
+  chunkSize: number;
+  heightsBase64: string;
+  holeMaskBase64: string;
+  surfaceLayers: Array<{
+    id: TerrainLayerId;
+    name: string;
+    color: string;
+    textureId: TextureAssetId | null;
+    uvScale: number;
+  }>;
+  /** One byte per height sample for every layer; weights are normalized at render time. */
+  splatMaps: Record<string, string>;
+  waterBodies: Array<{
+    id: WaterBodyId;
+    name: string;
+    height: number;
+    color: string;
+    opacity: number;
+    position: [number, number];
+    size: [number, number];
+  }>;
+  lod: {
+    levels: number;
+    distanceScale: number;
+  };
 }
 
 export interface ProjectModelAssetV1 {
@@ -162,12 +191,29 @@ export interface ProjectCameraV1 {
   beta: number;
   radius: number;
   target: ProjectVector3;
+  keyframes: Array<{
+    id: string;
+    time: number;
+    alpha: number;
+    beta: number;
+    radius: number;
+    target: ProjectVector3;
+  }>;
 }
 
 export interface ProjectCamerasV1 {
   version: typeof PROJECT_CAMERAS_VERSION;
   activeCameraId: CameraId;
   cameras: Record<string, ProjectCameraV1>;
+  render: {
+    width: number;
+    height: number;
+    format: 'png' | 'jpeg';
+    quality: number;
+    fileName: string;
+    duration: number;
+    fps: number;
+  };
 }
 
 export interface ProjectDocumentV1 {

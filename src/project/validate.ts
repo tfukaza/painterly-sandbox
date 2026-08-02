@@ -367,7 +367,7 @@ export function validateProjectDocument(
 
   const terrain = record(document.terrain);
   if (terrain) {
-    if (terrain.kind !== 'flat') issues.push('terrain.kind is unsupported.');
+    if (terrain.kind !== 'heightfield') issues.push('terrain.kind is unsupported.');
     if (
       !Array.isArray(terrain.size) ||
       terrain.size.length !== 2 ||
@@ -375,7 +375,49 @@ export function validateProjectDocument(
     ) {
       issues.push('terrain.size must contain two positive finite values.');
     }
-    if (!finiteNumber(terrain.height)) issues.push('terrain.height must be finite.');
+    const resolution = typeof terrain.resolution === 'number' ? terrain.resolution : 0;
+    const sampleCount = resolution ** 2;
+    if (!Number.isInteger(resolution) || resolution < 3 || ((resolution - 1) & (resolution - 2)) !== 0)
+      issues.push('terrain.resolution must equal 2^n + 1.');
+    if (!Number.isInteger(terrain.chunkSize) || (terrain.chunkSize as number) < 1 || (resolution - 1) % (terrain.chunkSize as number) !== 0)
+      issues.push('terrain.chunkSize must evenly divide the terrain cells.');
+    const base64Bytes = (value: unknown): number => {
+      if (typeof value !== 'string') return -1;
+      try { return Uint8Array.from(atob(value), (character) => character.charCodeAt(0)).byteLength; }
+      catch { return -1; }
+    };
+    if (base64Bytes(terrain.heightsBase64) !== sampleCount * 4)
+      issues.push('terrain.heightsBase64 has an invalid sample count.');
+    if (base64Bytes(terrain.holeMaskBase64) !== sampleCount)
+      issues.push('terrain.holeMaskBase64 has an invalid sample count.');
+    if (!Array.isArray(terrain.surfaceLayers) || terrain.surfaceLayers.length === 0)
+      issues.push('terrain.surfaceLayers must contain at least one layer.');
+    else for (const [index, value] of terrain.surfaceLayers.entries()) {
+      const layer = record(value);
+      const path = `terrain.surfaceLayers.${index}`;
+      if (!layer || !isRuntimeId(layer.id, 'terrain-layer')) issues.push(`${path}.id is invalid.`);
+      if (!layer || typeof layer.name !== 'string' || !layer.name.trim()) issues.push(`${path}.name is invalid.`);
+      if (!layer || typeof layer.color !== 'string') issues.push(`${path}.color is invalid.`);
+      if (!layer || (layer.textureId !== null && !isRuntimeId(layer.textureId, 'texture'))) issues.push(`${path}.textureId is invalid.`);
+      if (layer?.textureId !== null && !textureIds.has(String(layer?.textureId))) issues.push(`${path}.textureId references a missing texture.`);
+      if (!layer || !finiteNumber(layer.uvScale) || (layer.uvScale as number) <= 0) issues.push(`${path}.uvScale is invalid.`);
+      const splats = record(terrain.splatMaps);
+      if (!layer || base64Bytes(splats?.[layer.id as string]) !== sampleCount) issues.push(`${path} has an invalid splat map.`);
+    }
+    if (!Array.isArray(terrain.waterBodies)) issues.push('terrain.waterBodies must be an array.');
+    else for (const [index, value] of terrain.waterBodies.entries()) {
+      const water = record(value);
+      const path = `terrain.waterBodies.${index}`;
+      if (!water || !isRuntimeId(water.id, 'water')) issues.push(`${path}.id is invalid.`);
+      if (!water || typeof water.name !== 'string' || !water.name.trim()) issues.push(`${path}.name is invalid.`);
+      if (!water || !finiteNumber(water.height) || !finiteNumber(water.opacity)) issues.push(`${path} numeric values are invalid.`);
+      if (!water || typeof water.color !== 'string') issues.push(`${path}.color is invalid.`);
+      if (!water || !Array.isArray(water.position) || water.position.length !== 2 || !water.position.every(finiteNumber)) issues.push(`${path}.position is invalid.`);
+      if (!water || !Array.isArray(water.size) || water.size.length !== 2 || !water.size.every((number) => finiteNumber(number) && number > 0)) issues.push(`${path}.size is invalid.`);
+    }
+    const lod = record(terrain.lod);
+    if (!lod || !Number.isInteger(lod.levels) || (lod.levels as number) < 1 || !finiteNumber(lod.distanceScale) || (lod.distanceScale as number) <= 0)
+      issues.push('terrain.lod is invalid.');
   }
 
   const scatter = record(document.scatter);
@@ -429,12 +471,32 @@ export function validateProjectDocument(
       if (finiteNumber(camera.radius) && camera.radius <= 0)
         issues.push(`${path}.radius must be positive.`);
       if (!vector3(camera.target)) issues.push(`${path}.target is invalid.`);
+      if (!Array.isArray(camera.keyframes)) issues.push(`${path}.keyframes must be an array.`);
+      else for (const [index, value] of camera.keyframes.entries()) {
+        const keyframe = record(value);
+        const framePath = `${path}.keyframes.${index}`;
+        if (!keyframe || typeof keyframe.id !== 'string' || !keyframe.id) issues.push(`${framePath}.id is invalid.`);
+        if (!keyframe || !finiteNumber(keyframe.time) || (keyframe.time as number) < 0) issues.push(`${framePath}.time is invalid.`);
+        for (const property of ['alpha', 'beta', 'radius']) if (!keyframe || !finiteNumber(keyframe[property])) issues.push(`${framePath}.${property} is invalid.`);
+        if (!keyframe || !vector3(keyframe.target)) issues.push(`${framePath}.target is invalid.`);
+      }
     }
     if (
       !isRuntimeId(cameras?.activeCameraId, 'camera') ||
       !(cameras.activeCameraId in cameraRecords)
     ) {
       issues.push('cameras.activeCameraId must reference an existing camera.');
+    }
+    const render = record(cameras?.render);
+    if (!render) issues.push('cameras.render must be an object.');
+    else {
+      if (!Number.isInteger(render.width) || (render.width as number) < 64 || (render.width as number) > 8192) issues.push('cameras.render.width is invalid.');
+      if (!Number.isInteger(render.height) || (render.height as number) < 64 || (render.height as number) > 8192) issues.push('cameras.render.height is invalid.');
+      if (render.format !== 'png' && render.format !== 'jpeg') issues.push('cameras.render.format is invalid.');
+      if (!finiteNumber(render.quality) || (render.quality as number) <= 0 || (render.quality as number) > 1) issues.push('cameras.render.quality is invalid.');
+      if (typeof render.fileName !== 'string' || !render.fileName.trim()) issues.push('cameras.render.fileName is invalid.');
+      if (!finiteNumber(render.duration) || (render.duration as number) <= 0 || (render.duration as number) > 300) issues.push('cameras.render.duration is invalid.');
+      if (!Number.isInteger(render.fps) || (render.fps as number) < 1 || (render.fps as number) > 120) issues.push('cameras.render.fps is invalid.');
     }
   }
 

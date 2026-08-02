@@ -15,6 +15,7 @@ import type { MeadowEnvironmentConfig } from '../ui/environment/types.js';
 import { createDefaultGraph } from '../ui/graph/default-graph.js';
 import type { MeadowGraphDoc } from '../ui/graph/types.js';
 import { createMaterialGraph } from '../materials/graph.js';
+import { createDefaultTerrain } from '../terrain/heightfield.js';
 import {
   BUILTIN_MATERIAL_ASSET_IDS,
   BUILTIN_SCENE_OBJECT_IDS,
@@ -33,7 +34,6 @@ import {
   PROJECT_MODELS_VERSION,
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
-  PROJECT_TERRAIN_VERSION,
   type BuiltinSceneObjectKind,
   type ProjectDocument,
   type ProjectMaterialSlotV1,
@@ -222,12 +222,7 @@ export function createProjectFromCurrentState(
       state.showcaseMaterials,
       state.environment,
     ),
-    terrain: {
-      version: PROJECT_TERRAIN_VERSION,
-      kind: 'flat',
-      size: [TERRAIN_WORLD_SIZE, TERRAIN_WORLD_SIZE],
-      height: 0,
-    },
+    terrain: createDefaultTerrain([TERRAIN_WORLD_SIZE, TERRAIN_WORLD_SIZE]),
     models: {
       version: PROJECT_MODELS_VERSION,
       assets: {},
@@ -281,7 +276,17 @@ export function createProjectFromCurrentState(
           beta: 0.72,
           radius: 210,
           target: [0, 0, 0],
+          keyframes: [],
         },
+      },
+      render: {
+        width: 1920,
+        height: 1080,
+        format: 'png',
+        quality: 0.92,
+        fileName: 'painterly-sandbox',
+        duration: 6,
+        fps: 30,
       },
     },
   };

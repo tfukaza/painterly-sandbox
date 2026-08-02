@@ -18,6 +18,7 @@ export type ViewportToolMode =
   | 'scale'
   | 'sculpt'
   | 'paint'
+  | 'hole'
   | 'place';
 
 export type AssetEditorTarget =
