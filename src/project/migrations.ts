@@ -289,7 +289,7 @@ const migrateV7ToV8: ProjectMigration = (source) => {
       }
       asset.id = targetId;
       asset.graph = migrateLegacyMaterialGraph(asset.graph);
-      const migratedName = typeof asset.name === 'string'
+      const migratedName = sourceId in LEGACY_MATERIAL_IDS && typeof asset.name === 'string'
         ? LEGACY_DEFAULT_MATERIAL_NAMES[asset.name]
         : undefined;
       if (migratedName) asset.name = migratedName;

@@ -77,12 +77,15 @@ function legacyV7Project() {
   const custom = structuredClone(glossy);
   custom.id = runtimeId('material', 'moonlit-chrome');
   custom.name = 'Moonlit chrome';
+  const coincidentalName = structuredClone(diffuse);
+  coincidentalName.id = runtimeId('material', 'custom-matte');
 
   project.materials.version = 2 as never;
   project.materials.assets = {
     [glossy.id]: glossy,
     [diffuse.id]: diffuse,
     [custom.id]: custom,
+    [coincidentalName.id]: coincidentalName,
   };
   project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots = [{
     slot: 0,
@@ -143,6 +146,7 @@ describe('IBR project migrations', () => {
     const custom = result.project.materials.assets['material:moonlit-chrome']!;
     assert.equal(custom.name, 'Moonlit chrome');
     assert.equal(compileMaterialGraph(custom.name, custom.graph).definition.kind, 'ibr-glossy');
+    assert.equal(result.project.materials.assets['material:custom-matte']!.name, 'Matte PBR');
     assert.equal(
       result.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots[0]!.materialId,
       'material:ibr-glossy',
