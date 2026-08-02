@@ -6,8 +6,11 @@ import {
 } from '../src/generator/showcase-material.js';
 import {
   SHOWCASE_OBJECT_ID_CHANNEL_MAX,
+  assignSceneObjectIdBytes,
+  encodeSceneObjectIds,
   encodeShowcaseObjectId,
 } from '../src/generator/showcase-object-id.js';
+import { runtimeId, type SceneObjectId } from '../src/project/ids.js';
 import {
   SHOWCASE_EFFECTS_BLOOM_SOURCE_DECLARATION_GLSL,
   SHOWCASE_EFFECTS_BLOOM_SOURCE_GLSL,
@@ -260,6 +263,81 @@ describe('showcase auxiliary object ids', () => {
     assert.deepEqual(
       encoded.map((value) => Math.round(value * SHOWCASE_OBJECT_ID_CHANNEL_MAX)),
       [1, 2, 3, 4, 5],
+    );
+  });
+
+  it('preserves canonical showcase bytes in an arbitrary runtime object set', () => {
+    const arbitrary = runtimeId('object', 'imported-arch');
+    const canonicalIds = SHOWCASE_OBJECT_IDS.map((id) => runtimeId('object', id));
+    const bytes = assignSceneObjectIdBytes([
+      arbitrary,
+      canonicalIds[4]!,
+      canonicalIds[0]!,
+    ]);
+
+    assert.equal(bytes.get(canonicalIds[0]!), 1);
+    assert.equal(bytes.get(canonicalIds[4]!), 5);
+    assert.notEqual(bytes.get(arbitrary), 0);
+    assert.equal(new Set(bytes.values()).size, bytes.size);
+    assert.deepEqual([...bytes.keys()], [
+      arbitrary,
+      canonicalIds[4]!,
+      canonicalIds[0]!,
+    ]);
+  });
+
+  it('deterministically resolves hash collisions in live-set order', () => {
+    const firstByByte = new Map<number, SceneObjectId>();
+    let collision: readonly [SceneObjectId, SceneObjectId] | undefined;
+
+    for (let index = 0; index < 1_000 && collision === undefined; index += 1) {
+      const objectId = runtimeId('object', `collision-candidate-${index}`);
+      const byte = assignSceneObjectIdBytes([objectId]).get(objectId)!;
+      const first = firstByByte.get(byte);
+      if (first === undefined) {
+        firstByByte.set(byte, objectId);
+      } else {
+        collision = [first, objectId];
+      }
+    }
+
+    assert.ok(collision, 'expected to discover a collision in 1,000 candidates');
+    const forward = assignSceneObjectIdBytes(collision);
+    const repeated = assignSceneObjectIdBytes(collision);
+    const reversed = assignSceneObjectIdBytes([...collision].reverse());
+
+    assert.deepEqual([...repeated], [...forward]);
+    assert.equal(new Set(forward.values()).size, 2);
+    assert.equal(forward.get(collision[0]), reversed.get(collision[1]));
+    assert.equal(forward.get(collision[1]), reversed.get(collision[0]));
+  });
+
+  it('normalizes arbitrary IDs to nonzero byte-roundtrippable channel values', () => {
+    const ids = [
+      runtimeId('object', 'custom-a'),
+      runtimeId('object', 'custom-b'),
+      runtimeId('object', 'custom-a'),
+    ];
+    const bytes = assignSceneObjectIdBytes(ids);
+    const normalized = encodeSceneObjectIds(ids);
+
+    assert.equal(normalized.size, 2);
+    for (const [objectId, value] of normalized) {
+      assert.ok(value > 0 && value <= 1);
+      assert.equal(
+        Math.round(value * SHOWCASE_OBJECT_ID_CHANNEL_MAX),
+        bytes.get(objectId),
+      );
+    }
+  });
+
+  it('rejects live sets that exceed the nonzero 8-bit namespace', () => {
+    const ids = Array.from({ length: 256 }, (_, index) =>
+      runtimeId('object', `overflow-${index}`),
+    );
+    assert.throws(
+      () => assignSceneObjectIdBytes(ids),
+      /at most 255 live objects; received 256/,
     );
   });
 });

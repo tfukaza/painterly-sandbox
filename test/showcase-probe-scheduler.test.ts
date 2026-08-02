@@ -7,7 +7,7 @@ import {
 } from '../src/generator/showcase-probe-scheduler.js';
 
 const IDS = ['a', 'b', 'c'] as const;
-type ObjectId = (typeof IDS)[number];
+type ObjectId = (typeof IDS)[number] | 'd' | 'e';
 type CaptureRequest = ShowcaseProbeCaptureRequest<ObjectId>;
 
 function createHarness(options: ShowcaseProbeSchedulerOptions = {}) {
@@ -48,6 +48,84 @@ function requireRequest(
 }
 
 describe('showcase reflection-probe scheduler', () => {
+  it('adds runtime objects with the configured dirty policy', () => {
+    const { scheduler, ready } = createHarness();
+
+    assert.equal(scheduler.addObject('d'), true);
+    assert.equal(scheduler.addObject('d'), false);
+    assert.equal(scheduler.hasObject('d'), true);
+    assert.deepEqual(scheduler.objectIds, ['a', 'b', 'c', 'd']);
+    assert.deepEqual(scheduler.snapshot().dirty, ['a', 'b', 'c', 'd']);
+    assert.deepEqual(scheduler.snapshot().queued, []);
+
+    ready.add('d');
+    scheduler.setEligible('d', true);
+    assert.deepEqual(scheduler.snapshot().queued, ['d']);
+    assert.equal(requireRequest(scheduler.tick()).objectId, 'd');
+
+    const cleanHarness = createHarness({ initiallyDirty: false });
+    cleanHarness.scheduler.addObject('d');
+    cleanHarness.scheduler.setEligible('d', true);
+    assert.equal(cleanHarness.scheduler.isDirty('d'), false);
+    assert.deepEqual(cleanHarness.scheduler.snapshot().queued, []);
+  });
+
+  it('removes queued objects and forgets their eligibility and revisions', () => {
+    const { scheduler } = createHarness();
+    scheduler.setEligibility(IDS);
+
+    assert.equal(scheduler.removeObject('b'), true);
+    assert.equal(scheduler.removeObject('b'), false);
+    assert.equal(scheduler.hasObject('b'), false);
+    assert.deepEqual(scheduler.objectIds, ['a', 'c']);
+    assert.deepEqual(scheduler.snapshot().eligible, ['a', 'c']);
+    assert.deepEqual(scheduler.snapshot().dirty, ['a', 'c']);
+    assert.deepEqual(scheduler.snapshot().queued, ['a', 'c']);
+    assert.throws(() => scheduler.invalidate('b'), /Unknown showcase probe/);
+  });
+
+  it('cancels a removed in-flight object and rejects its late completion', () => {
+    const { scheduler, ready, cancelled } = createHarness();
+    scheduler.setEligibility(['a', 'b']);
+    const removedRequest = requireRequest(scheduler.tick());
+
+    assert.equal(scheduler.removeObject('a'), true);
+    assert.deepEqual(cancelled, [removedRequest]);
+    assert.equal(scheduler.inFlight, null);
+    assert.equal(scheduler.completeCapture(removedRequest), false);
+    assert.deepEqual(scheduler.snapshot().queued, ['b']);
+
+    assert.equal(scheduler.addObject('a'), true);
+    ready.add('a');
+    scheduler.setEligible('a', true);
+    assert.deepEqual(scheduler.snapshot().queued, ['b', 'a']);
+    assert.equal(scheduler.tick(), null);
+    const next = requireRequest(scheduler.tick());
+    assert.equal(next.objectId, 'b');
+    assert.notEqual(next.token, removedRequest.token);
+  });
+
+  it('reconciles a complete live set without disturbing survivor queue fairness', () => {
+    const { scheduler, cancelled } = createHarness();
+    scheduler.setEligibility(IDS);
+    const active = requireRequest(scheduler.tick());
+    assert.equal(active.objectId, 'a');
+
+    const result = scheduler.reconcileObjects(['c', 'd', 'b']);
+    assert.deepEqual(result, { added: ['d'], removed: ['a'] });
+    assert.deepEqual(cancelled, [active]);
+    assert.deepEqual(scheduler.objectIds, ['c', 'd', 'b']);
+    assert.deepEqual(scheduler.snapshot().eligible, ['c', 'b']);
+    assert.deepEqual(scheduler.snapshot().dirty, ['c', 'd', 'b']);
+    assert.deepEqual(scheduler.snapshot().queued, ['b', 'c']);
+
+    assert.throws(
+      () => scheduler.reconcileObjects(['c', 'c']),
+      /must be unique/,
+    );
+    assert.deepEqual(scheduler.objectIds, ['c', 'd', 'b']);
+  });
+
   it('requests at most one eligible dirty probe per tick', () => {
     const { scheduler, requested } = createHarness();
     scheduler.setEligibility(IDS);

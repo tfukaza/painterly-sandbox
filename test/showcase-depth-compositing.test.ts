@@ -16,6 +16,10 @@ describe('showcase screen-space depth compositing', () => {
     'utf8',
   );
   const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+  const effectPlan = fs.readFileSync(
+    'src/generator/runtime-painterly-effects.ts',
+    'utf8',
+  );
   const illustrationMaterial = fs.readFileSync(
     'src/generator/illustration-material.ts',
     'utf8',
@@ -47,11 +51,11 @@ describe('showcase screen-space depth compositing', () => {
       /SHOWCASE_EFFECTS_BLOOM_BLUR_FRAGMENT[\s\S]*?destinationSceneDepth[\s\S]*?depthVisibilityIsViewDepthVisible/,
     );
     assert.match(
-      scene,
+      effectPlan,
       /const selectiveBloomActive =[\s\S]*?regularSpecularBloom > 0[\s\S]*?exaggeratedSpecularBloom > 0/,
     );
     assert.match(
-      scene,
+      effectPlan,
       /finalKuwaharaStrength: finalFilterActive[\s\S]*?selectiveBloomIntensity: selectiveBloomActive \? 1 : 0/,
     );
   });

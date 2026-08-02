@@ -17,9 +17,44 @@ changing phase boundaries or declaring a phase complete.
 | 5. Terrain | Chunked heightfield, sculpting, surface layers, splat painting, LOD, holes, and water. | Complete |
 | 6. Scatter | Named scatter assets and vegetation placement over the sculpted terrain. | Complete |
 | 7. Output | Named cameras, configurable still rendering, camera keyframes, and video export. | Complete |
+| 8. Arbitrary-object render parity | Finish the renderer half of original Phase 3: replace showcase-only effect/probe assumptions with runtime-ID registration so imported painterly meshes receive the same selective auxiliary effects, using dynamic/lazy probe ownership and clean removal. | Complete |
 
 Phase numbering does not change when prerequisite work is discovered. A late
 object-import fix remains Phase 3 work; portable-container work remains Phase 1.
+Phase 8 is a bounded corrective phase for original Phase 3 renderer work that
+was not completed when object authoring shipped; it does not redefine the
+frozen seven-phase baseline.
+
+## Phase 8: arbitrary-object render parity
+
+Phase 8 makes the existing painterly renderer treat imported scene objects as
+first-class participants. It changes renderer registration and resource
+lifecycle, not the object-authoring feature set or material vocabulary.
+
+Acceptance criteria:
+
+- Selective auxiliary rendering and object-ID encoding key objects by stable
+  runtime ID; no showcase-object union or fixed-roster branch decides
+  whether an imported mesh can participate.
+- Every visible imported mesh using a painterly material participates in the
+  applicable auxiliary MRT/final-Kuwahara and painterly reflection paths under
+  the same documented eligibility rules as built-in showcase meshes.
+- Reflection/environment probes are allocated and refreshed dynamically or
+  lazily from current scene demand. Empty scenes do not eagerly create a probe
+  per historical showcase object, and adding many imported props does not
+  assume a fixed object count.
+- Deleting an object, removing its last painterly mesh, hiding an ineligible
+  object, or closing/replacing a project unregisters it and disposes orphaned
+  auxiliary/probe resources without stale IDs, rendering artifacts, or leaks.
+- Automated coverage exercises runtime registration, imported-mesh effect
+  eligibility, lazy probe creation/reuse, and removal. Browser verification
+  demonstrates an imported painterly mesh entering and leaving the selective
+  effects cleanly.
+
+Explicitly deferred beyond Phase 8: snapping and terrain-normal conforming;
+normal/ORM material channels and reusable subgraphs; multiple simultaneous
+scatter instances; and offline deterministic rendering or additional output
+encoders.
 
 The current project format is v6. Terrain uses a 129² persisted heightfield
 split into 32-cell render chunks, with byte splat/hole fields, textured surface

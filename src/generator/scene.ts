@@ -192,15 +192,15 @@ import {
   showcaseBevelNormalProfile,
 } from './showcase-bevel-normal.js';
 import {
-  DEFAULT_SHOWCASE_EFFECTS_DEBUG_VIEW,
   ShowcaseEffectsPipeline,
   type ShowcaseEffectsDebugView,
 } from './showcase-effects-pipeline.js';
+import { runtimePainterlyEffectPlan } from './runtime-painterly-effects.js';
 import {
   ShowcaseProbeScheduler,
   type ShowcaseProbeCaptureRequest,
 } from './showcase-probe-scheduler.js';
-import { encodeShowcaseObjectId } from './showcase-object-id.js';
+import { encodeSceneObjectIds } from './showcase-object-id.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
   type MaterialAssetId,
@@ -229,6 +229,7 @@ import {
   applyPainterlyBevelNormal,
   applyPainterlyParams,
   createPainterlyReflectionMaterial,
+  type PainterlyParams,
 } from '../reflection/painterly-material.js';
 import {
   applyScreenSpaceOutlineParams,
@@ -335,6 +336,8 @@ export interface PainterlyShaderDiagnostics {
   showcaseProbeDirty: number;
   showcaseProbeQueued: number;
   showcaseProbeInFlight: boolean;
+  runtimePainterlyObjects: number;
+  runtimePainterlyMeshes: number;
   shaderVariant: string;
   textureSamples: number;
   groundCoverInstances: number;
@@ -4165,6 +4168,24 @@ interface ImportedModelTemplate extends SceneRuntimeTemplate {
   container: AssetContainer;
 }
 
+interface RuntimePainterlyMaterialBundle {
+  materialId: MaterialAssetId;
+  params: PainterlyParams & { bevel: number };
+  texture: Texture | null;
+  beauty: ReturnType<typeof createPainterlyReflectionMaterial>;
+  auxiliary: ReturnType<typeof createPainterlyReflectionMaterial>;
+  bloomSource: ReturnType<typeof createPainterlyReflectionMaterial>;
+}
+
+interface RuntimePainterlyObjectResources {
+  objectId: SceneObjectId;
+  root: TransformNode;
+  probe: ReflectionProbe;
+  normalizedObjectId: number;
+  bundles: Map<MaterialAssetId, RuntimePainterlyMaterialBundle>;
+  meshes: Map<AbstractMesh, RuntimePainterlyMaterialBundle>;
+}
+
 const BUILTIN_SOURCE_SCENE_IDS: Record<
   BuiltinSceneObjectKind,
   SceneObjectId
@@ -4267,10 +4288,10 @@ export class PainterlyShaderScene {
   private showcaseMaterialState: ShowcaseMaterialState;
   private onShowcaseMaterialChange: (state: ShowcaseMaterialState) => void;
   private showcaseMeshes: Record<ShowcaseObjectId, Mesh> | null = null;
-  private showcaseProbes: Record<ShowcaseObjectId, ReflectionProbe> | null = null;
-  private showcasePainterlyMaterials: Record<ShowcaseObjectId, Material> | null = null;
-  private showcaseAuxiliaryMaterials: Record<ShowcaseObjectId, Material> | null = null;
-  private showcaseBloomSourceMaterials: Record<ShowcaseObjectId, Material> | null =
+  private showcaseProbes: Partial<Record<ShowcaseObjectId, ReflectionProbe>> | null = null;
+  private showcasePainterlyMaterials: Partial<Record<ShowcaseObjectId, Material>> | null = null;
+  private showcaseAuxiliaryMaterials: Partial<Record<ShowcaseObjectId, Material>> | null = null;
+  private showcaseBloomSourceMaterials: Partial<Record<ShowcaseObjectId, Material>> | null =
     null;
   private showcaseEffectsPipeline: ShowcaseEffectsPipeline | null = null;
   private showcasePbrMaterial: PBRMaterial | null = null;
@@ -4301,6 +4322,10 @@ export class PainterlyShaderScene {
   private projectMaterials: ProjectMaterialsV1 | null = null;
   private projectTextures: ProjectTexturesV1 | null = null;
   private projectMaterialCache = new Map<MaterialAssetId, Material>();
+  private runtimePainterlyObjects = new Map<
+    SceneObjectId,
+    RuntimePainterlyObjectResources
+  >();
   private authoredMeshMaterials = new WeakMap<AbstractMesh, Material | null>();
   private onSceneObjectTransformsChange: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
@@ -4323,14 +4348,14 @@ export class PainterlyShaderScene {
   private showcaseObjectVisibility = Object.fromEntries(
     SHOWCASE_OBJECT_IDS.map((id) => [id, true]),
   ) as Record<ShowcaseObjectId, boolean>;
-  private showcaseProbeScheduler: ShowcaseProbeScheduler<ShowcaseObjectId> | null =
+  private showcaseProbeScheduler: ShowcaseProbeScheduler<SceneObjectId> | null =
     null;
   private showcaseProbeCaptureCallbacks = new Map<
     number,
     (target: RenderTargetTexture) => void
   >();
   private showcaseProbeInvalidationTimer: number | null = null;
-  private showcaseProbePendingInvalidations = new Set<ShowcaseObjectId>();
+  private showcaseProbePendingInvalidations = new Set<SceneObjectId>();
   private showcaseTrainLoadStarted = false;
   private railwaySceneLoadStarted = false;
   private railroadTrack: GroundedProp | null = null;
@@ -5405,47 +5430,10 @@ export class PainterlyShaderScene {
     this.showcaseSelectionHighlight.outerGlow = true;
     this.showcaseSelectionHighlight.numStencilBits = 7;
 
-    this.showcaseProbes = {} as Record<ShowcaseObjectId, ReflectionProbe>;
-    this.showcasePainterlyMaterials = {} as Record<ShowcaseObjectId, Material>;
-    this.showcaseAuxiliaryMaterials = {} as Record<ShowcaseObjectId, Material>;
-    this.showcaseBloomSourceMaterials = {} as Record<
-      ShowcaseObjectId,
-      Material
-    >;
-    for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const probe = new ReflectionProbe(`terrain-${objectId}-probe`, 512, this.scene);
-      probe.attachToMesh(this.showcaseMeshes[objectId]);
-      probe.cubeTexture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
-      this.showcaseProbes[objectId] = probe;
-      const beautyMaterial = createPainterlyReflectionMaterial(
-        this.scene,
-        probe.cubeTexture,
-        {
-          frameUniforms: this.frameUniforms,
-        },
-      );
-      const auxiliaryMaterial = createPainterlyReflectionMaterial(
-        this.scene,
-        probe.cubeTexture,
-        {
-          auxiliary: true,
-          objectId: encodeShowcaseObjectId(objectId),
-          frameUniforms: this.frameUniforms,
-        },
-      );
-      const bloomSourceMaterial = createPainterlyReflectionMaterial(
-        this.scene,
-        probe.cubeTexture,
-        {
-          auxiliaryMode: 'bloom-source',
-          objectId: encodeShowcaseObjectId(objectId),
-          frameUniforms: this.frameUniforms,
-        },
-      );
-      this.showcasePainterlyMaterials[objectId] = beautyMaterial;
-      this.showcaseAuxiliaryMaterials[objectId] = auxiliaryMaterial;
-      this.showcaseBloomSourceMaterials[objectId] = bloomSourceMaterial;
-    }
+    this.showcaseProbes = {};
+    this.showcasePainterlyMaterials = {};
+    this.showcaseAuxiliaryMaterials = {};
+    this.showcaseBloomSourceMaterials = {};
     this.showcaseEffectsPipeline = new ShowcaseEffectsPipeline(this.scene, {
       name: 'terrain-showcase-effects',
       camera: this.camera,
@@ -5466,7 +5454,7 @@ export class PainterlyShaderScene {
       );
     }
     this.showcaseProbeScheduler = new ShowcaseProbeScheduler(
-      SHOWCASE_OBJECT_IDS,
+      Object.values(SHOWCASE_SCENE_OBJECT_IDS),
       {
         isReady: (objectId) => this.prepareShowcaseProbe(objectId),
         requestCapture: (request) => this.armShowcaseProbe(request),
@@ -5662,7 +5650,7 @@ export class PainterlyShaderScene {
     }
     target.computeWorldMatrix(true);
     this.applyShowcaseMaterials();
-    this.invalidateShowcaseProbes(SHOWCASE_OBJECT_IDS, 0);
+    this.invalidateShowcaseProbes(Object.values(SHOWCASE_SCENE_OBJECT_IDS), 0);
   }
 
   private ensureShowcaseTrainLoaded(): void {
@@ -5763,6 +5751,78 @@ export class PainterlyShaderScene {
       );
   }
 
+  private ensureShowcasePainterlyResources(
+    objectId: ShowcaseObjectId,
+  ): boolean {
+    if (
+      !this.showcaseMeshes ||
+      !this.showcaseProbes ||
+      !this.showcasePainterlyMaterials ||
+      !this.showcaseAuxiliaryMaterials ||
+      !this.showcaseBloomSourceMaterials
+    ) return false;
+    if (this.showcaseProbes[objectId]) return true;
+    const mesh = this.showcaseMeshes[objectId];
+    const probe = new ReflectionProbe(`terrain-${objectId}-probe`, 512, this.scene);
+    probe.attachToMesh(mesh);
+    probe.cubeTexture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+    const normalizedObjectId = encodeSceneObjectIds(
+      Object.values(SHOWCASE_SCENE_OBJECT_IDS),
+    ).get(SHOWCASE_SCENE_OBJECT_IDS[objectId])!;
+    this.showcaseProbes[objectId] = probe;
+    this.showcasePainterlyMaterials[objectId] =
+      createPainterlyReflectionMaterial(
+        this.scene,
+        probe.cubeTexture,
+        { frameUniforms: this.frameUniforms },
+      );
+    this.showcaseAuxiliaryMaterials[objectId] =
+      createPainterlyReflectionMaterial(
+        this.scene,
+        probe.cubeTexture,
+        {
+          auxiliaryMode: 'full',
+          objectId: normalizedObjectId,
+          frameUniforms: this.frameUniforms,
+        },
+      );
+    this.showcaseBloomSourceMaterials[objectId] =
+      createPainterlyReflectionMaterial(
+        this.scene,
+        probe.cubeTexture,
+        {
+          auxiliaryMode: 'bloom-source',
+          objectId: normalizedObjectId,
+          frameUniforms: this.frameUniforms,
+        },
+      );
+    return true;
+  }
+
+  private disposeShowcasePainterlyResources(
+    objectId: ShowcaseObjectId,
+  ): void {
+    if (
+      !this.showcaseMeshes ||
+      !this.showcaseProbes ||
+      !this.showcasePainterlyMaterials ||
+      !this.showcaseAuxiliaryMaterials ||
+      !this.showcaseBloomSourceMaterials
+    ) return;
+    const sceneObjectId = SHOWCASE_SCENE_OBJECT_IDS[objectId];
+    this.showcaseProbeScheduler?.setEligible(sceneObjectId, false);
+    this.showcaseEffectsPipeline?.unregisterMesh(this.showcaseMeshes[objectId]);
+    this.showcasePainterlyMaterials[objectId]?.dispose(false, false);
+    this.showcaseAuxiliaryMaterials[objectId]?.dispose(false, false);
+    this.showcaseBloomSourceMaterials[objectId]?.dispose(false, false);
+    this.showcaseProbes[objectId]?.dispose();
+    delete this.showcasePainterlyMaterials[objectId];
+    delete this.showcaseAuxiliaryMaterials[objectId];
+    delete this.showcaseBloomSourceMaterials[objectId];
+    delete this.showcaseProbes[objectId];
+    this.showcaseProbePendingInvalidations.delete(sceneObjectId);
+  }
+
   private applyShowcaseMaterials(): void {
     if (
       !this.showcaseMeshes ||
@@ -5784,22 +5844,27 @@ export class PainterlyShaderScene {
           'painterly-specular' &&
         this.isShowcaseObjectVisible(objectId),
     );
-    const hasVisiblePainterlyAssignment =
-      visiblePainterlyObjectIds.length > 0;
-    const compositeActive =
-      this.showcasePreviewMode === 'composite' &&
-      hasVisiblePainterlyAssignment;
-    const finalFilterActive =
-      painterly.params.finalKuwaharaStrength > 0 &&
-      compositeActive;
-    const selectiveBloomActive =
-      compositeActive &&
-      (painterly.params.regularSpecularBloom > 0 ||
-        painterly.params.exaggeratedSpecularBloom > 0);
+    for (const objectId of visiblePainterlyObjectIds)
+      this.ensureShowcasePainterlyResources(objectId);
+    const visibleRuntimePainterlyObjects = [
+      ...this.runtimePainterlyObjects.values(),
+    ].filter((resources) => this.isRuntimePainterlyObjectVisible(resources));
+    const visiblePainterlyParams = [
+      ...(visiblePainterlyObjectIds.length > 0 ? [painterly.params] : []),
+      ...visibleRuntimePainterlyObjects.flatMap((resources) =>
+        [...new Set(resources.meshes.values())].map((bundle) => bundle.params),
+      ),
+    ];
+    const effectPlan = runtimePainterlyEffectPlan(
+      visiblePainterlyParams,
+      this.showcasePreviewMode === 'composite',
+      this.showcaseEffectsPipeline.currentDebugView,
+    );
     for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const material = this.showcasePainterlyMaterials[objectId] as ReturnType<
-        typeof createPainterlyReflectionMaterial
-      >;
+      const material = this.showcasePainterlyMaterials[objectId] as
+        | ReturnType<typeof createPainterlyReflectionMaterial>
+        | undefined;
+      if (!material) continue;
       applyPainterlyParams(
         material,
         {
@@ -5815,10 +5880,15 @@ export class PainterlyShaderScene {
         showcaseBevelNormalProfile(objectId),
         painterly.params.bevel,
       );
-      for (const auxiliaryMaterial of [
+      const auxiliaryMaterials = [
         this.showcaseAuxiliaryMaterials[objectId],
         this.showcaseBloomSourceMaterials[objectId],
-      ] as ReturnType<typeof createPainterlyReflectionMaterial>[]) {
+      ].filter(
+        (candidate): candidate is ReturnType<
+          typeof createPainterlyReflectionMaterial
+        > => Boolean(candidate),
+      );
+      for (const auxiliaryMaterial of auxiliaryMaterials) {
         applyPainterlyParams(auxiliaryMaterial, {
           ...painterly.params,
           viewMode: 'composite',
@@ -5847,20 +5917,20 @@ export class PainterlyShaderScene {
         painterly.params.borderThicknessPixels,
       );
     }
-    const needsFullSourceColor =
-      finalFilterActive ||
-      this.showcaseEffectsPipeline.currentDebugView === 'source-color' ||
-      this.showcaseEffectsPipeline.currentDebugView === 'kuwahara';
+    const { needsFullSourceColor } = effectPlan;
     for (const objectId of SHOWCASE_OBJECT_IDS) {
       const mesh = this.showcaseMeshes[objectId];
       const usesPainterly =
         this.showcaseMaterialState.assignments[objectId] === 'painterly-specular';
-      if (usesPainterly && this.isShowcaseObjectVisible(objectId)) {
+      const visible = this.isShowcaseObjectVisible(objectId);
+      const hasPainterlyResources = usesPainterly && visible &&
+        this.ensureShowcasePainterlyResources(objectId);
+      if (hasPainterlyResources) {
         this.showcaseEffectsPipeline.registerMesh(
           mesh,
           needsFullSourceColor
-            ? this.showcaseAuxiliaryMaterials[objectId]
-            : this.showcaseBloomSourceMaterials[objectId],
+            ? this.showcaseAuxiliaryMaterials[objectId]!
+            : this.showcaseBloomSourceMaterials[objectId]!,
         );
       } else {
         this.showcaseEffectsPipeline.unregisterMesh(mesh);
@@ -5869,32 +5939,33 @@ export class PainterlyShaderScene {
         objectId === this.selectedShowcaseObject &&
         this.showcasePreviewMode !== 'composite';
       mesh.material = usesPainterly
-        ? this.showcasePainterlyMaterials[objectId]
+        ? this.showcasePainterlyMaterials[objectId] ?? this.showcasePbrMaterial
         : this.showcasePbrMaterial;
       this.showcaseOutlineMeshes[objectId].setEnabled(
         usesPainterly &&
         painterly.params.borderThicknessPixels > 0 &&
         !inspectingLayer,
       );
+      if (!hasPainterlyResources)
+        this.disposeShowcasePainterlyResources(objectId);
     }
-    const diagnosticsActive =
-      this.showcaseEffectsPipeline.currentDebugView !==
-      DEFAULT_SHOWCASE_EFFECTS_DEBUG_VIEW;
-    const effectsEnabled =
-      compositeActive &&
-      (finalFilterActive || selectiveBloomActive || diagnosticsActive);
-    this.showcaseEffectsPipeline.setSettings({
-      enabled: effectsEnabled,
-      finalKuwaharaStrength: finalFilterActive
-        ? painterly.params.finalKuwaharaStrength
-        : 0,
-      finalKuwaharaRadiusPixels:
-        painterly.params.finalKuwaharaRadiusPixels,
-      // Each auxiliary material already writes both adjustable highlight
-      // strengths into emission. The compositor must not scale them twice.
-      selectiveBloomIntensity: selectiveBloomActive ? 1 : 0,
-      selectiveBloomRadiusPixels: painterly.params.specularBloomRadius,
-    });
+    for (const resources of this.runtimePainterlyObjects.values()) {
+      const visible = this.isRuntimePainterlyObjectVisible(resources);
+      for (const [mesh, bundle] of resources.meshes) {
+        if (visible) {
+          this.showcaseEffectsPipeline.registerMesh(
+            mesh,
+            needsFullSourceColor ? bundle.auxiliary : bundle.bloomSource,
+          );
+        } else {
+          this.showcaseEffectsPipeline.unregisterMesh(mesh);
+        }
+      }
+    }
+    // Each auxiliary material already writes both adjustable highlight
+    // strengths into emission. The compositor plan therefore uses a binary
+    // extraction intensity and never scales those authored values twice.
+    this.showcaseEffectsPipeline.setSettings(effectPlan.settings);
     this.syncShowcaseProbeEligibility();
   }
 
@@ -5912,21 +5983,59 @@ export class PainterlyShaderScene {
 
   private syncShowcaseProbeEligibility(): void {
     if (!this.showcaseProbeScheduler) return;
-    const eligible = SHOWCASE_OBJECT_IDS.filter(
+    const showcaseEligible = SHOWCASE_OBJECT_IDS.filter(
       (objectId) =>
         this.showcaseMaterialState.assignments[objectId] ===
           'painterly-specular' &&
         this.isShowcaseObjectVisible(objectId),
-    );
+    ).map((objectId) => SHOWCASE_SCENE_OBJECT_IDS[objectId]);
+    const runtimeEligible = [...this.runtimePainterlyObjects.values()]
+      .filter((resources) => this.isRuntimePainterlyObjectVisible(resources))
+      .map((resources) => resources.objectId);
+    const eligible = [...showcaseEligible, ...runtimeEligible];
+    this.showcaseProbeScheduler.reconcileObjects([
+      ...Object.values(SHOWCASE_SCENE_OBJECT_IDS),
+      ...this.runtimePainterlyObjects.keys(),
+    ]);
     this.showcaseProbeScheduler.setEligibility(eligible);
     this.showcaseProbeScheduler.setEnabled(eligible.length > 0);
   }
 
-  private showcaseProbeRenderList(): Mesh[] {
+  private isRuntimePainterlyObjectVisible(
+    resources: RuntimePainterlyObjectResources,
+  ): boolean {
+    const object = this.projectScene?.objects[resources.objectId];
+    return Boolean(
+      object &&
+        resources.meshes.size > 0 &&
+        this.sceneObjectVisible(object) &&
+        resources.root.isEnabled(),
+    );
+  }
+
+  private painterlyProbeForSceneObject(
+    objectId: SceneObjectId,
+  ): ReflectionProbe | null {
+    const showcaseObjectId = showcaseObjectForSceneId(objectId);
+    return showcaseObjectId
+      ? this.showcaseProbes?.[showcaseObjectId] ?? null
+      : this.runtimePainterlyObjects.get(objectId)?.probe ?? null;
+  }
+
+  private isPainterlySceneObjectVisible(objectId: SceneObjectId): boolean {
+    const showcaseObjectId = showcaseObjectForSceneId(objectId);
+    if (showcaseObjectId) return this.isShowcaseObjectVisible(showcaseObjectId);
+    const resources = this.runtimePainterlyObjects.get(objectId);
+    return resources ? this.isRuntimePainterlyObjectVisible(resources) : false;
+  }
+
+  private showcaseProbeRenderList(objectId: SceneObjectId): Mesh[] {
     if (!this.showcaseMeshes) return [];
-    const excluded = new Set<Mesh>([
+    const runtimeResources = this.runtimePainterlyObjects.get(objectId);
+    const excluded = new Set<AbstractMesh>([
       ...Object.values(this.showcaseMeshes),
       ...Object.values(this.showcaseOutlineMeshes ?? {}),
+      ...(runtimeResources?.meshes.keys() ?? []),
       this.editorCube,
       this.interactionSphere,
     ]);
@@ -5940,17 +6049,17 @@ export class PainterlyShaderScene {
     );
   }
 
-  private prepareShowcaseProbe(objectId: ShowcaseObjectId): boolean {
-    const probe = this.showcaseProbes?.[objectId];
-    if (!probe || !this.isShowcaseObjectVisible(objectId)) return false;
-    probe.renderList = this.showcaseProbeRenderList();
+  private prepareShowcaseProbe(objectId: SceneObjectId): boolean {
+    const probe = this.painterlyProbeForSceneObject(objectId);
+    if (!probe || !this.isPainterlySceneObjectVisible(objectId)) return false;
+    probe.renderList = this.showcaseProbeRenderList(objectId);
     return probe.cubeTexture.isReadyForRendering();
   }
 
   private armShowcaseProbe(
-    request: ShowcaseProbeCaptureRequest<ShowcaseObjectId>,
+    request: ShowcaseProbeCaptureRequest<SceneObjectId>,
   ): void {
-    const probe = this.showcaseProbes?.[request.objectId];
+    const probe = this.painterlyProbeForSceneObject(request.objectId);
     if (!probe) {
       throw new Error(`Missing reflection probe for ${request.objectId}`);
     }
@@ -5968,9 +6077,9 @@ export class PainterlyShaderScene {
   }
 
   private cancelShowcaseProbe(
-    request: ShowcaseProbeCaptureRequest<ShowcaseObjectId>,
+    request: ShowcaseProbeCaptureRequest<SceneObjectId>,
   ): void {
-    const target = this.showcaseProbes?.[request.objectId]?.cubeTexture;
+    const target = this.painterlyProbeForSceneObject(request.objectId)?.cubeTexture;
     if (!target) return;
     const complete = this.showcaseProbeCaptureCallbacks.get(request.token);
     if (complete) {
@@ -5990,7 +6099,7 @@ export class PainterlyShaderScene {
   }
 
   private invalidateShowcaseProbes(
-    objectIds: readonly ShowcaseObjectId[] = SHOWCASE_OBJECT_IDS,
+    objectIds: readonly SceneObjectId[] = this.showcaseProbeScheduler?.objectIds ?? [],
     delayMs = 120,
   ): void {
     if (!this.showcaseProbeScheduler || objectIds.length === 0) return;
@@ -6024,13 +6133,16 @@ export class PainterlyShaderScene {
       mesh.position.set(x, y, z);
       mesh.computeWorldMatrix(true);
     }
-    this.invalidateShowcaseProbes(moved);
+    this.invalidateShowcaseProbes(
+      moved.map((objectId) => SHOWCASE_SCENE_OBJECT_IDS[objectId]),
+    );
   }
 
   private disposeImportedModelTemplate(assetId: ModelAssetId): void {
     const sourceKey = `model:${assetId}`;
     for (const [objectId, handle] of this.sceneRuntimeHandles) {
       if (!handle.owned || handle.sourceKey !== sourceKey) continue;
+      this.disposeRuntimePainterlyObject(objectId);
       handle.root.dispose(false);
       this.sceneRuntimeHandles.delete(objectId);
     }
@@ -6401,12 +6513,31 @@ export class PainterlyShaderScene {
     this.projectMaterialCache.clear();
   }
 
-  private createProjectMaterial(materialId: MaterialAssetId): Material | null {
-    const cached = this.projectMaterialCache.get(materialId);
-    if (cached) return cached;
-    const asset = this.projectMaterials?.assets[materialId];
-    if (!asset) return null;
-    const compiled = compileMaterialGraph(asset.name, asset.graph);
+  private disposeRuntimePainterlyObject(objectId: SceneObjectId): void {
+    const resources = this.runtimePainterlyObjects.get(objectId);
+    if (!resources) return;
+    for (const mesh of resources.meshes.keys())
+      this.showcaseEffectsPipeline?.unregisterMesh(mesh);
+    for (const bundle of resources.bundles.values()) {
+      bundle.beauty.dispose(false, false);
+      bundle.auxiliary.dispose(false, false);
+      bundle.bloomSource.dispose(false, false);
+      bundle.texture?.dispose();
+    }
+    this.showcaseProbeScheduler?.removeObject(objectId);
+    resources.probe.dispose();
+    this.runtimePainterlyObjects.delete(objectId);
+    this.showcaseProbePendingInvalidations.delete(objectId);
+  }
+
+  private disposeRuntimePainterlyObjects(): void {
+    for (const objectId of [...this.runtimePainterlyObjects.keys()])
+      this.disposeRuntimePainterlyObject(objectId);
+  }
+
+  private createCompiledMaterialTexture(
+    compiled: ReturnType<typeof compileMaterialGraph>,
+  ): Texture | null {
     const textureAsset = compiled.baseColorTextureId
       ? this.projectTextures?.assets[compiled.baseColorTextureId]
       : null;
@@ -6421,6 +6552,120 @@ export class PainterlyShaderScene {
       texture.vOffset = compiled.uv.offset[1];
       texture.wAng = compiled.uv.rotation;
     }
+    return texture;
+  }
+
+  private ensureRuntimePainterlyObject(
+    object: ProjectSceneObjectV1,
+    handle: SceneRuntimeHandle,
+    normalizedObjectId: number,
+  ): RuntimePainterlyObjectResources | null {
+    const anchor = handle.pickMeshes[0];
+    if (!anchor) return null;
+    let resources = this.runtimePainterlyObjects.get(object.id);
+    if (
+      resources &&
+      (resources.root !== handle.root ||
+        resources.normalizedObjectId !== normalizedObjectId)
+    ) {
+      this.disposeRuntimePainterlyObject(object.id);
+      resources = undefined;
+    }
+    if (resources) return resources;
+
+    const probe = new ReflectionProbe(
+      `project-${object.id}-probe`,
+      256,
+      this.scene,
+    );
+    probe.attachToMesh(anchor);
+    probe.cubeTexture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+    resources = {
+      objectId: object.id,
+      root: handle.root,
+      probe,
+      normalizedObjectId,
+      bundles: new Map(),
+      meshes: new Map(),
+    };
+    this.runtimePainterlyObjects.set(object.id, resources);
+    this.showcaseProbeScheduler?.addObject(object.id);
+    return resources;
+  }
+
+  private ensureRuntimePainterlyMaterial(
+    resources: RuntimePainterlyObjectResources,
+    materialId: MaterialAssetId,
+  ): RuntimePainterlyMaterialBundle | null {
+    const cached = resources.bundles.get(materialId);
+    if (cached) return cached;
+    const asset = this.projectMaterials?.assets[materialId];
+    if (!asset) return null;
+    const compiled = compileMaterialGraph(asset.name, asset.graph);
+    if (compiled.definition.kind !== 'painterly-reflection') return null;
+    const texture = this.createCompiledMaterialTexture(compiled);
+    const materialOptions = {
+      baseColorTexture: texture,
+      frameUniforms: this.frameUniforms,
+    };
+    const beauty = createPainterlyReflectionMaterial(
+      this.scene,
+      resources.probe.cubeTexture,
+      materialOptions,
+    );
+    const auxiliary = createPainterlyReflectionMaterial(
+      this.scene,
+      resources.probe.cubeTexture,
+      {
+        ...materialOptions,
+        auxiliaryMode: 'full',
+        objectId: resources.normalizedObjectId,
+      },
+    );
+    const bloomSource = createPainterlyReflectionMaterial(
+      this.scene,
+      resources.probe.cubeTexture,
+      {
+        ...materialOptions,
+        auxiliaryMode: 'bloom-source',
+        objectId: resources.normalizedObjectId,
+      },
+    );
+    const params = compiled.definition.params;
+    for (const material of [beauty, auxiliary, bloomSource]) {
+      material.name = `${asset.name}:${resources.objectId}`;
+      applyPainterlyParams(material, { ...params, viewMode: 'composite' });
+      material.setVector2('uUvScale', Vector2.FromArray(compiled.uv.scale));
+      material.setVector2('uUvOffset', Vector2.FromArray(compiled.uv.offset));
+      material.setFloat('uUvRotation', compiled.uv.rotation);
+      // Arbitrary imported topology has no analytic primitive profile. Keep
+      // its authored normals intact until a normal/ORM material phase adds a
+      // geometry-aware replacement for the legacy primitive bevel helper.
+      applyPainterlyBevelNormal(
+        material,
+        { shape: 0, halfExtents: [1, 1, 1] },
+        0,
+      );
+    }
+    const bundle: RuntimePainterlyMaterialBundle = {
+      materialId,
+      params,
+      texture,
+      beauty,
+      auxiliary,
+      bloomSource,
+    };
+    resources.bundles.set(materialId, bundle);
+    return bundle;
+  }
+
+  private createProjectMaterial(materialId: MaterialAssetId): Material | null {
+    const cached = this.projectMaterialCache.get(materialId);
+    if (cached) return cached;
+    const asset = this.projectMaterials?.assets[materialId];
+    if (!asset) return null;
+    const compiled = compileMaterialGraph(asset.name, asset.graph);
+    const texture = this.createCompiledMaterialTexture(compiled);
     let material: Material;
     if (compiled.definition.kind === 'pbr') {
       const pbr = new PBRMaterial(`project-material:${materialId}`, this.scene);
@@ -6448,13 +6693,32 @@ export class PainterlyShaderScene {
   }
 
   private applyProjectMaterialAssignments(): void {
-    if (!this.projectScene) return;
+    if (!this.projectScene) {
+      this.disposeRuntimePainterlyObjects();
+      return;
+    }
+    for (const resources of this.runtimePainterlyObjects.values()) {
+      for (const mesh of resources.meshes.keys())
+        this.showcaseEffectsPipeline?.unregisterMesh(mesh);
+      resources.meshes.clear();
+    }
+    const plans: Array<{
+      object: ProjectSceneObjectV1;
+      handle: SceneRuntimeHandle;
+      meshes: Array<{
+        mesh: AbstractMesh;
+        authored: Material | null;
+        materialId: MaterialAssetId | null;
+        painterly: boolean;
+      }>;
+    }> = [];
     for (const object of Object.values(this.projectScene.objects)) {
       if (object.source.kind !== 'model') continue;
       const handle = this.sceneRuntimeHandles.get(object.id);
       const asset = this.projectModels?.assets[object.source.assetId];
       if (!handle || !asset) continue;
       const fallbackSlots = new Map<string, number>();
+      const meshes: (typeof plans)[number]['meshes'] = [];
       for (const mesh of handle.pickMeshes) {
         if (!this.authoredMeshMaterials.has(mesh))
           this.authoredMeshMaterials.set(mesh, mesh.material);
@@ -6467,17 +6731,85 @@ export class PainterlyShaderScene {
           slot = fallbackSlots.get(key)!;
         }
         const assignment = object.materialSlots.find((candidate) => candidate.slot === slot);
-        mesh.material = assignment?.materialId
-          ? this.createProjectMaterial(assignment.materialId)
-          : authored;
+        const materialAsset = assignment?.materialId
+          ? this.projectMaterials?.assets[assignment.materialId]
+          : null;
+        const painterly = materialAsset
+          ? compileMaterialGraph(materialAsset.name, materialAsset.graph).definition.kind ===
+            'painterly-reflection'
+          : false;
+        meshes.push({
+          mesh,
+          authored,
+          materialId: assignment?.materialId ?? null,
+          painterly,
+        });
+      }
+      plans.push({ object, handle, meshes });
+    }
+
+    const painterlyObjectIds = plans
+      .filter(
+        (plan) =>
+          this.sceneObjectVisible(plan.object) &&
+          plan.meshes.some((mesh) => mesh.painterly),
+      )
+      .map((plan) => plan.object.id)
+      .sort();
+    const effectObjectIds = painterlyObjectIds.slice(
+      0,
+      255 - SHOWCASE_OBJECT_IDS.length,
+    );
+    if (painterlyObjectIds.length > effectObjectIds.length) {
+      this.onError(
+        `Painterly screen effects support ${255 - SHOWCASE_OBJECT_IDS.length} imported objects at once; additional objects keep beauty shading without selective effects.`,
+      );
+    }
+    const encodedIds = encodeSceneObjectIds([
+      ...Object.values(SHOWCASE_SCENE_OBJECT_IDS),
+      ...effectObjectIds,
+    ]);
+    const liveResources = new Set<SceneObjectId>();
+    for (const plan of plans) {
+      const normalizedObjectId = encodedIds.get(plan.object.id);
+      const resources = normalizedObjectId === undefined
+        ? null
+        : this.ensureRuntimePainterlyObject(
+            plan.object,
+            plan.handle,
+            normalizedObjectId,
+          );
+      if (resources) liveResources.add(plan.object.id);
+      for (const meshPlan of plan.meshes) {
+        if (meshPlan.painterly && meshPlan.materialId && resources) {
+          const bundle = this.ensureRuntimePainterlyMaterial(
+            resources,
+            meshPlan.materialId,
+          );
+          if (bundle) {
+            resources.meshes.set(meshPlan.mesh, bundle);
+            meshPlan.mesh.material = bundle.beauty;
+            continue;
+          }
+        }
+        meshPlan.mesh.material = meshPlan.materialId
+          ? this.createProjectMaterial(meshPlan.materialId)
+          : meshPlan.authored;
       }
     }
+    for (const objectId of [...this.runtimePainterlyObjects.keys()]) {
+      const resources = this.runtimePainterlyObjects.get(objectId)!;
+      if (!liveResources.has(objectId) || resources.meshes.size === 0)
+        this.disposeRuntimePainterlyObject(objectId);
+    }
+    this.applyShowcaseMaterials();
   }
 
   setProjectMaterials(materials: ProjectMaterialsV1, textures: ProjectTexturesV1): void {
     this.projectMaterials = structuredClone(materials);
     this.projectTextures = structuredClone(textures);
     this.disposeProjectMaterialCache();
+    this.disposeRuntimePainterlyObjects();
     this.applyProjectMaterialAssignments();
     if (this.projectTerrain) {
       const revision = ++this.terrainSurfaceRevision;
@@ -6720,6 +7052,7 @@ export class PainterlyShaderScene {
       if (!handle.owned && !object) handle.root.setEnabled(false);
       if (handle.owned && (!object || handle.sourceKey !== sceneSourceKey(object))) {
         this.showcaseSelectionHighlight?.removeAllMeshes();
+        this.disposeRuntimePainterlyObject(id);
         handle.root.dispose(false);
         this.sceneRuntimeHandles.delete(id);
       }
@@ -6739,6 +7072,7 @@ export class PainterlyShaderScene {
       this.selectedSceneObjectIds,
       this.sceneViewportToolMode,
     );
+    this.invalidateShowcaseProbes();
   }
 
   private pickedSceneObjectId(mesh: AbstractMesh | null): SceneObjectId | null {
@@ -6887,7 +7221,8 @@ export class PainterlyShaderScene {
     ];
     this.showcaseMaterialState = normalizeShowcaseMaterialState(next);
     this.onShowcaseMaterialChange(structuredClone(this.showcaseMaterialState));
-    if (invalidateProbe) this.invalidateShowcaseProbes([objectId], 0);
+    if (invalidateProbe)
+      this.invalidateShowcaseProbes([SHOWCASE_SCENE_OBJECT_IDS[objectId]], 0);
   }
 
   setShowcaseMaterialState(state: ShowcaseMaterialState): void {
@@ -8662,6 +8997,9 @@ export class PainterlyShaderScene {
       showcaseProbeDirty: showcaseProbeSnapshot?.dirty.length ?? 0,
       showcaseProbeQueued: showcaseProbeSnapshot?.queued.length ?? 0,
       showcaseProbeInFlight: showcaseProbeSnapshot?.inFlight != null,
+      runtimePainterlyObjects: this.runtimePainterlyObjects.size,
+      runtimePainterlyMeshes: [...this.runtimePainterlyObjects.values()]
+        .reduce((total, resources) => total + resources.meshes.size, 0),
       shaderVariant: shaderVariantKey(this.config, this.referenceMode),
       textureSamples: this.referenceMode ? 4 : estimateTextureSamples(this.config),
       groundCoverInstances: this.groundCover.instanceCount,
@@ -9028,11 +9366,14 @@ export class PainterlyShaderScene {
       this.showcaseProbeInvalidationTimer = null;
     }
     this.showcaseProbePendingInvalidations.clear();
+    for (const objectId of SHOWCASE_OBJECT_IDS)
+      this.disposeShowcasePainterlyResources(objectId);
     this.showcaseProbeScheduler?.setEnabled(false);
     this.showcaseEffectsPipeline?.dispose();
     for (const assetId of [...this.importedModelTemplates.keys()])
       this.disposeImportedModelTemplate(assetId);
     this.importedModelLoads.clear();
+    this.disposeRuntimePainterlyObjects();
     this.disposeProjectMaterialCache();
     this.colorGradePostProcess.dispose(this.camera);
     this.postProcessingPipeline.dispose();

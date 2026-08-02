@@ -53,6 +53,11 @@ export interface ShowcaseProbeSchedulerOptions {
   initiallyDirty?: boolean;
 }
 
+export interface ShowcaseProbeReconcileResult<ObjectId extends string> {
+  readonly added: readonly ObjectId[];
+  readonly removed: readonly ObjectId[];
+}
+
 export interface ShowcaseProbeSchedulerSnapshot<ObjectId extends string> {
   readonly enabled: boolean;
   readonly revision: number;
@@ -77,6 +82,7 @@ export class ShowcaseProbeScheduler<ObjectId extends string> {
   private readonly queued = new Set<ObjectId>();
   private readonly captureIntervalTicksValue: number;
   private readonly maxReadinessChecksPerTickValue: number;
+  private readonly initiallyDirtyValue: boolean;
   private enabledValue: boolean;
   private revisionValue = 0;
   private nextToken = 1;
@@ -105,7 +111,8 @@ export class ShowcaseProbeScheduler<ObjectId extends string> {
       1,
       'maxReadinessChecksPerTick',
     );
-    const initialRevision = options.initiallyDirty === false ? -1 : 0;
+    this.initiallyDirtyValue = options.initiallyDirty !== false;
+    const initialRevision = this.initiallyDirtyValue ? 0 : -1;
     for (const objectId of this.objectOrder) {
       this.desiredRevision.set(objectId, initialRevision);
       this.capturedRevision.set(objectId, -1);
@@ -134,6 +141,80 @@ export class ShowcaseProbeScheduler<ObjectId extends string> {
 
   get inFlight(): ShowcaseProbeCaptureRequest<ObjectId> | null {
     return this.inFlightValue;
+  }
+
+  /** Registered object IDs in their canonical scheduling order. */
+  get objectIds(): readonly ObjectId[] {
+    return [...this.objectOrder];
+  }
+
+  hasObject(objectId: ObjectId): boolean {
+    return this.objectSet.has(objectId);
+  }
+
+  /**
+   * Register a runtime object. New objects start ineligible and follow the
+   * scheduler's initiallyDirty policy. Returns false when already registered.
+   */
+  addObject(objectId: ObjectId): boolean {
+    if (this.objectSet.has(objectId)) return false;
+    this.objectOrder.push(objectId);
+    this.objectSet.add(objectId);
+    this.desiredRevision.set(
+      objectId,
+      this.initiallyDirtyValue ? this.revisionValue : -1,
+    );
+    this.capturedRevision.set(objectId, -1);
+    return true;
+  }
+
+  /**
+   * Unregister a runtime object and discard all of its scheduler state. An
+   * armed capture is detached before its late completion can affect state.
+   * Returns false when the object is not registered.
+   */
+  removeObject(objectId: ObjectId): boolean {
+    if (!this.objectSet.delete(objectId)) return false;
+
+    const index = this.objectOrder.indexOf(objectId);
+    if (index >= 0) this.objectOrder.splice(index, 1);
+    this.eligible.delete(objectId);
+    this.removeFromQueue(objectId);
+    this.desiredRevision.delete(objectId);
+    this.capturedRevision.delete(objectId);
+
+    if (this.inFlightValue?.objectId === objectId) {
+      this.cancelInFlight();
+    }
+    return true;
+  }
+
+  /**
+   * Reconcile the scheduler with a complete live object set. Surviving queued
+   * work keeps its fair FIFO position, while canonical snapshot/invalidation
+   * order follows objectIds. Duplicate input is rejected before state changes.
+   */
+  reconcileObjects(
+    objectIds: readonly ObjectId[],
+  ): ShowcaseProbeReconcileResult<ObjectId> {
+    const nextSet = new Set(objectIds);
+    if (nextSet.size !== objectIds.length) {
+      throw new Error('Showcase probe object IDs must be unique.');
+    }
+
+    const removed = this.objectOrder.filter(
+      (objectId) => !nextSet.has(objectId),
+    );
+    const added = objectIds.filter(
+      (objectId) => !this.objectSet.has(objectId),
+    );
+
+    for (const objectId of removed) this.removeObject(objectId);
+    for (const objectId of added) this.addObject(objectId);
+
+    // Reconciliation also defines the canonical order of surviving objects.
+    this.objectOrder.splice(0, this.objectOrder.length, ...objectIds);
+    return { added, removed };
   }
 
   /**
