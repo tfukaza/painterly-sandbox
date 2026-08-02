@@ -199,6 +199,15 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.match(scene, /applyStandardDiffuseModel\(prop\)/);
     assert.match(scene, /material = new StandardMaterial/);
     assert.match(scene, /material\.specularColor = Color3\.Black\(\)/);
+    assert.match(scene, /material\.diffuseTexture = source\.albedoTexture/);
+    assert.match(
+      scene,
+      /material\.useAlphaFromDiffuseTexture = source\.useAlphaFromAlbedoTexture/,
+    );
+    assert.match(scene, /material\.opacityTexture = source\.opacityTexture/);
+    assert.match(scene, /material\.bumpTexture = source\.bumpTexture/);
+    assert.match(scene, /material\.emissiveTexture = source\.emissiveTexture/);
+    assert.match(scene, /material\.twoSidedLighting = !source\.backFaceCulling/);
   });
 
   it('keeps the blue-stripe train as a source-only asset outside the client build', async () => {

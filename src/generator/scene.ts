@@ -5633,15 +5633,26 @@ export class PainterlyShaderScene {
         if (source instanceof PBRMaterial) {
           material.diffuseColor.copyFrom(source.albedoColor);
           material.diffuseTexture = source.albedoTexture;
-          material.alpha = source.alpha;
-          material.backFaceCulling = source.backFaceCulling;
+          material.useAlphaFromDiffuseTexture = source.useAlphaFromAlbedoTexture;
+          material.opacityTexture = source.opacityTexture;
+          material.bumpTexture = source.bumpTexture;
+          material.emissiveColor.copyFrom(source.emissiveColor);
+          material.emissiveTexture = source.emissiveTexture;
         } else if (source instanceof StandardMaterial) {
           material.diffuseColor.copyFrom(source.diffuseColor);
           material.diffuseTexture = source.diffuseTexture;
-          material.alpha = source.alpha;
-          material.backFaceCulling = source.backFaceCulling;
+          material.useAlphaFromDiffuseTexture = source.useAlphaFromDiffuseTexture;
+          material.opacityTexture = source.opacityTexture;
+          material.bumpTexture = source.bumpTexture;
+          material.emissiveColor.copyFrom(source.emissiveColor);
+          material.emissiveTexture = source.emissiveTexture;
         } else {
           material.diffuseColor = Color3.FromHexString('#8f806c').toLinearSpace();
+        }
+        if (source) {
+          material.alpha = source.alpha;
+          material.backFaceCulling = source.backFaceCulling;
+          material.twoSidedLighting = !source.backFaceCulling;
         }
         replacements.set(source, material);
       }
