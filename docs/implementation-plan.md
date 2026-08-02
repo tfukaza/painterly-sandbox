@@ -4,6 +4,10 @@ This is the canonical delivery sequence for the scenery-authoring product. A
 phase is complete only when its data model, editor workflow, renderer path,
 portable persistence, migration, and verification agree.
 
+The immutable scope baseline is preserved in
+[`original-phase-plan.md`](original-phase-plan.md). Review that snapshot before
+changing phase boundaries or declaring a phase complete.
+
 | Phase | Deliverable | Status |
 | --- | --- | --- |
 | 1. Project foundation | Unified versioned `ProjectDocument`, forward migrations, recovery cache, command-based undo/redo, legacy localStorage import, and portable `.painterly` bundles. | Complete |
