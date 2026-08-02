@@ -30,6 +30,8 @@ import {
 import ViewportPane from './ViewportPane.svelte';
 import NodeCanvasPane from './NodeCanvasPane.svelte';
 import MaterialEditorPane from './MaterialEditorPane.svelte';
+import OutlinerPane from './OutlinerPane.svelte';
+import InspectorPane from './InspectorPane.svelte';
 import {
   currentEnvironment,
   onEnvironmentChange,
@@ -38,17 +40,9 @@ import {
 import {
   createDefaultWorldEditorState,
   normalizeWorldEditorState,
-  type EditorCubeTool,
-  type EditorVector3,
   type WorldEditorState,
 } from '../generator/world-editor.js';
-import {
-  initialAppMode,
-  initialViewMode,
-  nextViewMode,
-  type AppMode,
-  type ViewMode,
-} from './view-mode.js';
+import { initialAppMode, type AppMode } from './view-mode.js';
 import IntroOverlay from './IntroOverlay.svelte';
 import TourGuide from './tour/TourGuide.svelte';
 import {
@@ -69,6 +63,8 @@ import {
   selectShowcaseCompatibilitySlice,
   selectShowcaseMaterialState,
   selectWorldEditorState,
+  showcaseObjectIdForRuntimeId,
+  SHOWCASE_RUNTIME_IDS,
 } from '../project/compatibility.js';
 import {
   projectChange,
@@ -81,12 +77,41 @@ import {
   flushProjectRecovery,
   mutateProjectSlice,
   onProjectChange,
+  project,
   projectHistory,
   projectStatus,
   redoProject,
   replaceCurrentProject,
   undoProject,
 } from '../project/store.js';
+import {
+  BUILTIN_SCENE_OBJECT_IDS,
+  type MaterialAssetId,
+  type SceneObjectId,
+} from '../project/ids.js';
+import type {
+  BuiltinSceneObjectKind,
+  ProjectSceneV1,
+  ProjectTransformV1,
+} from '../project/types.js';
+import {
+  createBuiltinSceneObject,
+  deleteSceneObjects,
+  duplicateSceneObjects,
+  groupSceneObjects,
+  moveSceneObjects,
+  reparentSceneObjects,
+  sceneDescendantIds,
+  topLevelSceneSelection,
+  ungroupSceneObject,
+} from '../project/scene-operations.js';
+import {
+  TERRAIN_SELECTION_ID,
+  selectionIntentFromModifiers,
+  workspaceStore,
+  type ViewportToolMode,
+  type WorkspaceSelectionId,
+} from './workspace/store.js';
 
 const emptyDiagnostics: PainterlyShaderDiagnostics = {
   fps: 0,
@@ -163,9 +188,6 @@ let errorMessage = initialProjectStatus.message ?? '';
 let copyNodesLabel = 'Copy Nodes';
 let copyEnvironmentLabel = 'Copy Environment';
 const appMode: AppMode = initialAppMode(window.location.search);
-let viewMode: ViewMode = initialViewMode(window.location.search, appMode);
-const hasExplicitViewMode = new URLSearchParams(window.location.search).has('view');
-let viewModeWasChosen = false;
 let introVisible = appMode === 'public';
 let sceneReady = false;
 let tourActive = false;
@@ -183,14 +205,40 @@ let soakStatus: 'idle' | 'running' | 'complete' | 'failed' = 'idle';
 let soakResult: PainterlyShaderStutterSoak | null = null;
 let soakCopyLabel = 'Copy soak JSON';
 let worldEditorState = selectWorldEditorState(currentProject());
-let cubeSelected = worldEditorState.cube.visible;
+let cubeSelected = false;
 let showcaseMaterialState = selectShowcaseMaterialState(currentProject());
 let selectedShowcaseObject: ShowcaseObjectId | null = null;
 let showcasePreviewMode: ShowcasePreviewMode = 'composite';
 let applyingProjectRendererState = false;
+let placingBuiltin: BuiltinSceneObjectKind | null = null;
 const groundInitialCube =
   initialProjectStatus.source === 'default' ||
   initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
+
+$: selectedSceneObjectIds = $workspaceStore.selectedIds.filter(
+  (id): id is SceneObjectId => id.startsWith('object:'),
+);
+$: activeSceneObjectId = selectedSceneObjectIds.at(-1) ?? null;
+$: cubeSelected = activeSceneObjectId === BUILTIN_SCENE_OBJECT_IDS.editorCube;
+$: selectedShowcaseObject = activeSceneObjectId
+  ? showcaseObjectIdForRuntimeId(activeSceneObjectId)
+  : null;
+$: materialEditorObject =
+  $workspaceStore.assetEditor.target?.kind === 'material'
+    ? $workspaceStore.assetEditor.target.sourceObjectId
+      ? showcaseObjectIdForRuntimeId(
+          $workspaceStore.assetEditor.target.sourceObjectId,
+        )
+      : null
+    : null;
+$: if (renderer && !tourActive) {
+  synchronizeProjectRenderer(() =>
+    renderer?.setSceneObjectSelection(
+      selectedSceneObjectIds,
+      rendererToolMode($workspaceStore.toolMode),
+    ),
+  );
+}
 
 function synchronizeProjectRenderer<Result>(operation: () => Result): Result {
   const previous = applyingProjectRendererState;
@@ -200,6 +248,33 @@ function synchronizeProjectRenderer<Result>(operation: () => Result): Result {
   } finally {
     applyingProjectRendererState = previous;
   }
+}
+
+function showcaseVisibility(
+  scene: ProjectSceneV1,
+): Record<ShowcaseObjectId, boolean> {
+  return Object.fromEntries(
+    (Object.entries(SHOWCASE_RUNTIME_IDS) as [ShowcaseObjectId, SceneObjectId][])
+      .map(([showcaseId, runtimeId]) => [
+        showcaseId,
+        scene.objects[runtimeId]?.visible ?? false,
+      ]),
+  ) as Record<ShowcaseObjectId, boolean>;
+}
+
+function validWorkspaceSelectionIds(scene: ProjectSceneV1): Set<WorkspaceSelectionId> {
+  return new Set<WorkspaceSelectionId>([
+    TERRAIN_SELECTION_ID,
+    ...Object.values(scene.objects).map((object) => object.id),
+  ]);
+}
+
+function rendererToolMode(
+  mode: ViewportToolMode,
+): 'select' | 'move' | 'rotate' | 'scale' {
+  return mode === 'move' || mode === 'rotate' || mode === 'scale'
+    ? mode
+    : 'select';
 }
 $: entryPhase =
   appMode === 'dev'
@@ -262,15 +337,6 @@ function handleGraphChange(changeClass: GraphChangeClass): void {
 onMount(() => {
   let disposed = false;
   let readyPoll: number | null = null;
-  const mobileEditorQuery = window.matchMedia('(max-width: 800px)');
-  const syncResponsiveEditorLayout = (): void => {
-    if (appMode !== 'dev' || hasExplicitViewMode || viewModeWasChosen) return;
-    // "horizontal" is the editor's top/bottom split: the preview is above the
-    // node or material editor, which is the useful orientation on a phone.
-    viewMode = mobileEditorQuery.matches ? 'horizontal' : 'vertical';
-  };
-  syncResponsiveEditorLayout();
-  mobileEditorQuery.addEventListener('change', syncResponsiveEditorLayout);
   // Babylon and the scene stack load behind the intro overlay so first paint
   // is not blocked by the WebGL/shader code.
   void (async () => {
@@ -299,13 +365,11 @@ onMount(() => {
         (message) => (errorMessage = message),
         {
           initialWorldEditorState: worldEditorState,
-          onWorldEditorChange: (state, selected) => {
+          onWorldEditorChange: (state) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
-            cubeSelected = selected;
             commitWorldEditorState(state, {
               label: 'Transform scene object',
               coalesceKey: 'scene:world-editor:gizmo',
-              selectCube: selected,
             });
           },
           groundInitialCube,
@@ -317,14 +381,47 @@ onMount(() => {
               coalesceKey: 'scene:showcase-position',
             });
           },
-          onShowcaseSelectionChange: (objectId) => {
-            selectedShowcaseObject = objectId;
+          onSceneObjectPick: (objectId, modifiers) => {
+            if (applyingTourRendererState || applyingProjectRendererState) return;
+            const intent = selectionIntentFromModifiers(modifiers);
+            if (objectId) workspaceStore.select(objectId, intent);
+            else if (intent === 'replace') workspaceStore.clearSelection();
+          },
+          initialProjectScene: currentProject().scene,
+          onSceneObjectTransformsChange: (transforms) => {
+            if (applyingTourRendererState || applyingProjectRendererState) return;
+            mutateScene(
+              'Transform scene object',
+              (scene) => {
+                for (const [id, transform] of Object.entries(transforms)) {
+                  const object = scene.objects[id];
+                  if (object) object.transform = structuredClone(transform);
+                }
+              },
+              'scene:gizmo',
+            );
+          },
+          onSceneObjectPlacement: (builtin, position) => {
+            if (applyingTourRendererState || applyingProjectRendererState) return;
+            addBuiltinSceneObject(builtin, position);
+            finishPlacement();
           },
         },
       ));
       // Replay UI state the user may have changed while the chunk loaded;
       // renderer?.* calls during that window were silent no-ops.
       synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
+      synchronizeProjectRenderer(() => {
+        renderer?.setProjectScene(currentProject().scene);
+        renderer?.setPlacementMode(placingBuiltin);
+        renderer?.setShowcaseObjectVisibility(
+          showcaseVisibility(currentProject().scene),
+        );
+        renderer?.setSceneObjectSelection(
+          selectedSceneObjectIds,
+          rendererToolMode($workspaceStore.toolMode),
+        );
+      });
       if (appMode === 'dev' && showcaseEffectsDebugView !== null)
         renderer.setShowcaseEffectsDebugView(showcaseEffectsDebugView);
       if (debugView !== 'final' || referenceMode)
@@ -361,11 +458,20 @@ onMount(() => {
   const unsubscribeProjectState = onProjectChange((change, project) => {
     if (projectChangeTouches(change, 'scene')) {
       worldEditorState = selectWorldEditorState(project);
-      cubeSelected = cubeSelected && worldEditorState.cube.visible;
+      workspaceStore.pruneSelection(validWorkspaceSelectionIds(project.scene));
       if (!tourActive && renderer) {
-        synchronizeProjectRenderer(() =>
-          renderer?.setWorldEditorState(worldEditorState, cubeSelected),
-        );
+        synchronizeProjectRenderer(() => {
+          renderer?.setWorldEditorState(worldEditorState, cubeSelected);
+          renderer?.setShowcaseObjectVisibility(showcaseVisibility(project.scene));
+          renderer?.setProjectScene(project.scene);
+          const workspace = workspaceStore.current();
+          renderer?.setSceneObjectSelection(
+            workspace.selectedIds.filter(
+              (id): id is SceneObjectId => id.startsWith('object:'),
+            ),
+            rendererToolMode(workspace.toolMode),
+          );
+        });
       }
     }
     if (
@@ -390,9 +496,45 @@ onMount(() => {
     (target instanceof HTMLElement && target.isContentEditable);
   const handleProjectHistoryKeydown = (event: KeyboardEvent): void => {
     if (editableTarget(event.target) || event.altKey) return;
+    if (event.key === 'Escape') {
+      if (placingBuiltin) cancelPlacement();
+      else workspaceStore.cancelTool();
+      return;
+    }
     const modifier = event.metaKey || event.ctrlKey;
-    if (!modifier) return;
     const key = event.key.toLowerCase();
+    if (!modifier && (key === 'w' || key === 'e' || key === 'r')) {
+      const activeId = workspaceStore.current().selectedIds.at(-1);
+      const activeObject = activeId?.startsWith('object:')
+        ? currentProject().scene.objects[activeId]
+        : null;
+      if (activeObject) {
+        chooseTransformTool(
+          key === 'w' ? 'move' : key === 'e' ? 'rotate' : 'scale',
+        );
+        event.preventDefault();
+      }
+      return;
+    }
+    if (!modifier && (key === 'delete' || key === 'backspace')) {
+      if (!selectedWorkspaceSceneIds().length) return;
+      deleteSelectedSceneObjects();
+      event.preventDefault();
+      return;
+    }
+    if (!modifier) return;
+    if (key === 'd') {
+      if (!selectedWorkspaceSceneIds().length) return;
+      duplicateSelectedSceneObjects();
+      event.preventDefault();
+      return;
+    }
+    if (key === 'g') {
+      if (!selectedWorkspaceSceneIds().length) return;
+      groupSelectedSceneObjects();
+      event.preventDefault();
+      return;
+    }
     const redo =
       (key === 'z' && event.shiftKey) ||
       (key === 'y' && event.ctrlKey && !event.metaKey);
@@ -448,7 +590,6 @@ onMount(() => {
   const interval = window.setInterval(refreshDiagnostics, 1000);
   return () => {
     disposed = true;
-    mobileEditorQuery.removeEventListener('change', syncResponsiveEditorLayout);
     if (readyPoll !== null) window.clearInterval(readyPoll);
     unsubscribeGraph();
     unsubscribeEnvironment();
@@ -546,6 +687,14 @@ function restoreEditorRendererState(): void {
   try {
     renderer.setPreviewState(previewState);
     renderer.setWorldEditorState(worldEditorState, cubeSelected);
+    renderer.setShowcaseObjectVisibility(
+      showcaseVisibility(currentProject().scene),
+    );
+    renderer.setProjectScene(currentProject().scene);
+    renderer.setSceneObjectSelection(
+      selectedSceneObjectIds,
+      rendererToolMode($workspaceStore.toolMode),
+    );
     renderer.apply(compiled, debugView, referenceMode);
   } finally {
     applyingTourRendererState = false;
@@ -613,7 +762,6 @@ function exitTour(): void {
   if (!tourActive || !renderer) return;
   tourActive = false;
   restoreEditorRendererState();
-  if (appMode === 'public') viewMode = 'vertical';
 }
 
 function chooseDebugView(event: Event): void {
@@ -662,7 +810,7 @@ interface WorldEditorCommitOptions {
   label: string;
   coalesceKey?: string;
   recordHistory?: boolean;
-  selectCube?: boolean;
+  preserveShowcaseVisibility?: boolean;
 }
 
 function commitWorldEditorState(
@@ -671,7 +819,6 @@ function commitWorldEditorState(
 ): void {
   const normalized = normalizeWorldEditorState(next);
   if (!normalized) return;
-  cubeSelected = (options.selectCube ?? cubeSelected) && normalized.cube.visible;
   mutateProjectSlice(
     {
       label: options.label,
@@ -680,7 +827,20 @@ function commitWorldEditorState(
       replace: (project, scene) => {
         project.scene = scene;
       },
-      mutate: (scene) => applyWorldEditorStateToScene(scene, normalized),
+      mutate: (scene) => {
+        const preservedVisibility = new Map(
+          Object.values(SHOWCASE_RUNTIME_IDS).map((id) => [
+            id,
+            scene.objects[id]?.visible ?? false,
+          ]),
+        );
+        applyWorldEditorStateToScene(scene, normalized);
+        if (options.preserveShowcaseVisibility ?? true) {
+          for (const [id, visible] of preservedVisibility) {
+            if (scene.objects[id]) scene.objects[id]!.visible = visible;
+          }
+        }
+      },
       ...(options.coalesceKey === undefined
         ? {}
         : { coalesceKey: options.coalesceKey }),
@@ -720,7 +880,7 @@ function applyShowcaseMaterialState(next: ShowcaseMaterialState): void {
 }
 
 function selectShowcaseObject(objectId: ShowcaseObjectId): void {
-  renderer?.setSelectedShowcaseObject(objectId);
+  workspaceStore.select(SHOWCASE_RUNTIME_IDS[objectId]);
 }
 
 function previewShowcaseMaterial(mode: ShowcasePreviewMode): void {
@@ -731,100 +891,246 @@ function previewShowcaseMaterial(mode: ShowcasePreviewMode): void {
 function deselectShowcaseObject(): void {
   showcasePreviewMode = 'composite';
   renderer?.setShowcasePreviewMode('composite');
-  renderer?.setSelectedShowcaseObject(null);
+  workspaceStore.closeAssetEditor();
 }
 
-function chooseCubeTool(tool: EditorCubeTool): void {
-  commitWorldEditorState(
-    {
-      ...structuredClone(worldEditorState),
-      cube: { ...structuredClone(worldEditorState.cube), tool },
-    },
+function chooseTransformTool(tool: 'move' | 'rotate' | 'scale'): void {
+  workspaceStore.setToolMode(tool);
+  mutateProjectSlice(
     {
       label: 'Choose transform tool',
-      recordHistory: false,
-      selectCube: true,
+      change: projectChange('scene'),
+      select: (value) => value.scene,
+      replace: (value, scene) => {
+        value.scene = scene;
+      },
+      mutate: (scene) => {
+        scene.transformTool = tool;
+      },
+    },
+    false,
+  );
+}
+
+function selectWorkspaceItem(
+  id: WorkspaceSelectionId,
+  event: Pick<MouseEvent, 'shiftKey' | 'ctrlKey' | 'metaKey'>,
+): void {
+  workspaceStore.select(id, selectionIntentFromModifiers(event));
+}
+
+function mutateScene(
+  label: string,
+  mutate: (scene: ProjectSceneV1) => void,
+  coalesceKey?: string,
+): void {
+  mutateProjectSlice({
+    label,
+    change: projectChange('scene'),
+    select: (value) => value.scene,
+    replace: (value, scene) => {
+      value.scene = scene;
+    },
+    mutate,
+    ...(coalesceKey ? { coalesceKey } : {}),
+  });
+}
+
+function setSceneObjectVisibility(
+  ids: readonly SceneObjectId[],
+  visible: boolean,
+): void {
+  mutateScene(
+    `${visible ? 'Show' : 'Hide'} scene object${ids.length === 1 ? '' : 's'}`,
+    (scene) => {
+      for (const id of ids) {
+        if (scene.objects[id]) scene.objects[id]!.visible = visible;
+      }
     },
   );
 }
 
-function toggleCubeVisibility(visible: boolean): void {
-  commitWorldEditorState(
-    {
-      ...structuredClone(worldEditorState),
-      cube: { ...structuredClone(worldEditorState.cube), visible },
-    },
-    { label: 'Toggle cube visibility', selectCube: visible },
-  );
+function renameSceneObject(id: SceneObjectId, name: string): void {
+  const normalizedName = name.trim();
+  if (!normalizedName) return;
+  mutateScene('Rename scene object', (scene) => {
+    if (scene.objects[id]) scene.objects[id]!.name = normalizedName;
+  });
 }
 
-function toggleRustedCarVisibility(visible: boolean): void {
-  commitWorldEditorState(
-    {
-      ...structuredClone(worldEditorState),
-      rustedCarVisible: visible,
-    },
-    { label: 'Toggle rusting relic visibility' },
-  );
-}
-
-function toggleStopSignVisibility(visible: boolean): void {
-  commitWorldEditorState(
-    {
-      ...structuredClone(worldEditorState),
-      stopSignVisible: visible,
-    },
-    { label: 'Toggle stop sign visibility' },
-  );
-}
-
-function toggleInteractionSphereVisibility(visible: boolean): void {
-  commitWorldEditorState(
-    {
-      ...structuredClone(worldEditorState),
-      interactionSphereVisible: visible,
-    },
-    { label: 'Toggle interaction sphere visibility' },
-  );
-}
-
-function toggleShowcaseObjectsVisibility(visible: boolean): void {
-  commitWorldEditorState(
-    {
-      ...structuredClone(worldEditorState),
-      showcaseObjectsVisible: visible,
-    },
-    { label: 'Toggle showcase object visibility' },
-  );
-}
-
-function setCubeVector(
-  kind: 'position' | 'size',
+function setSceneObjectTransform(
+  ids: readonly SceneObjectId[],
+  property: keyof ProjectTransformV1,
   axis: number,
   value: number,
 ): void {
   if (axis < 0 || axis > 2 || !Number.isFinite(value)) return;
-  const next = structuredClone(worldEditorState);
-  const vector = [...next.cube[kind]] as EditorVector3;
-  vector[axis] = value;
-  next.cube[kind] = vector;
-  commitWorldEditorState(next, {
-    label: `Set cube ${kind}`,
-    coalesceKey: `scene:cube:${kind}:${axis}`,
-    selectCube: true,
+  const transformAxis = axis as 0 | 1 | 2;
+  mutateScene(
+    `Set object ${property}`,
+    (scene) => {
+      for (const id of topLevelSceneSelection(scene, ids)) {
+        const object = scene.objects[id];
+        if (!object) continue;
+        const nextValue = property === 'scale'
+          ? Math.max(0.01, Math.min(128, value))
+          : value;
+        const previous = object.transform[property][transformAxis];
+        const descendants = object.source.kind === 'group'
+          ? sceneDescendantIds(scene, id)
+          : [];
+        if (property === 'position') {
+          const delta = nextValue - previous;
+          object.transform.position[transformAxis] = nextValue;
+          for (const descendantId of descendants)
+            scene.objects[descendantId]!.transform.position[transformAxis] += delta;
+        } else if (property === 'rotation') {
+          const delta = nextValue - previous;
+          object.transform.rotation[transformAxis] = nextValue;
+          const pivot = object.transform.position;
+          const cosine = Math.cos(delta);
+          const sine = Math.sin(delta);
+          for (const descendantId of descendants) {
+            const transform = scene.objects[descendantId]!.transform;
+            transform.rotation[transformAxis] += delta;
+            const first: 0 | 1 = transformAxis === 0 ? 1 : 0;
+            const second: 1 | 2 = transformAxis === 2 ? 1 : 2;
+            const a = transform.position[first] - pivot[first];
+            const b = transform.position[second] - pivot[second];
+            transform.position[first] = pivot[first] + a * cosine - b * sine;
+            transform.position[second] = pivot[second] + a * sine + b * cosine;
+          }
+        } else {
+          const ratio = nextValue / Math.max(0.0001, previous);
+          object.transform.scale[transformAxis] = nextValue;
+          for (const descendantId of descendants) {
+            const transform = scene.objects[descendantId]!.transform;
+            transform.scale[transformAxis] = Math.max(
+              0.01,
+              transform.scale[transformAxis] * ratio,
+            );
+            transform.position[transformAxis] = object.transform.position[transformAxis] +
+              (transform.position[transformAxis] - object.transform.position[transformAxis]) * ratio;
+          }
+        }
+      }
+    },
+    `scene:inspector:${property}:${axis}:${ids.join(',')}`,
+  );
+}
+
+function selectedWorkspaceSceneIds(): SceneObjectId[] {
+  return workspaceStore.current().selectedIds.filter(
+    (id): id is SceneObjectId => id.startsWith('object:'),
+  );
+}
+
+function duplicateSelectedSceneObjects(): void {
+  const ids = selectedWorkspaceSceneIds();
+  let nextSelection: SceneObjectId[] = [];
+  mutateScene('Duplicate scene objects', (scene) => {
+    nextSelection = duplicateSceneObjects(scene, ids).selectedIds;
+  });
+  if (nextSelection.length) workspaceStore.selectMany(nextSelection);
+}
+
+function deleteSelectedSceneObjects(): void {
+  const ids = selectedWorkspaceSceneIds();
+  if (!ids.length) return;
+  mutateScene('Delete scene objects', (scene) => {
+    deleteSceneObjects(scene, ids);
+  });
+  workspaceStore.clearSelection();
+}
+
+function groupSelectedSceneObjects(): void {
+  const ids = selectedWorkspaceSceneIds();
+  let nextSelection: SceneObjectId[] = [];
+  mutateScene('Group scene objects', (scene) => {
+    nextSelection = groupSceneObjects(scene, ids).selectedIds;
+  });
+  if (nextSelection.length) workspaceStore.selectMany(nextSelection);
+}
+
+function ungroupSelectedSceneObject(): void {
+  const groupId = selectedWorkspaceSceneIds().at(-1);
+  if (!groupId) return;
+  let nextSelection: SceneObjectId[] = [];
+  mutateScene('Ungroup scene object', (scene) => {
+    nextSelection = ungroupSceneObject(scene, groupId).selectedIds;
+  });
+  if (nextSelection.length) workspaceStore.selectMany(nextSelection);
+}
+
+function moveSelectedSceneObject(direction: -1 | 1): void {
+  const ids = selectedWorkspaceSceneIds();
+  mutateScene('Reorder scene object', (scene) => {
+    moveSceneObjects(scene, ids, direction);
   });
 }
 
-function placeCubeOnGround(): void {
-  renderer?.placeEditorCubeOnGround();
+function reparentSelectedSceneObjects(parentId: SceneObjectId | null): void {
+  const ids = selectedWorkspaceSceneIds();
+  mutateScene('Reparent scene objects', (scene) => {
+    reparentSceneObjects(scene, ids, parentId);
+  });
 }
 
-function resetCube(): void {
-  renderer?.resetEditorCube();
+function addBuiltinSceneObject(
+  builtin: BuiltinSceneObjectKind,
+  position: ProjectTransformV1['position'] = [0, 0, 0],
+): void {
+  let nextSelection: SceneObjectId[] = [];
+  mutateScene('Place scene object', (scene) => {
+    nextSelection = createBuiltinSceneObject(scene, builtin, position).selectedIds;
+  });
+  if (nextSelection.length) workspaceStore.selectMany(nextSelection);
 }
 
-function deselectCube(): void {
-  renderer?.setEditorCubeSelected(false);
+function beginPlacement(builtin: BuiltinSceneObjectKind): void {
+  placingBuiltin = builtin;
+  workspaceStore.setToolMode('place');
+  renderer?.setPlacementMode(builtin);
+}
+
+function finishPlacement(): void {
+  placingBuiltin = null;
+  renderer?.setPlacementMode(null);
+  workspaceStore.setToolMode('move');
+}
+
+function cancelPlacement(): void {
+  placingBuiltin = null;
+  renderer?.setPlacementMode(null);
+  workspaceStore.cancelTool();
+}
+
+function openMaterialEditor(
+  objectId: SceneObjectId,
+  materialId: MaterialAssetId,
+): void {
+  workspaceStore.openAssetEditor({
+    kind: 'material',
+    assetId: materialId,
+    sourceObjectId: objectId,
+  });
+}
+
+function openScatterEditor(): void {
+  workspaceStore.openAssetEditor({
+    kind: 'scatter',
+    assetId: currentProject().scatter.activeAssetId,
+  });
+}
+
+function toggleAssetEditor(): void {
+  if (!$workspaceStore.assetEditor.target) {
+    openScatterEditor();
+    return;
+  }
+  workspaceStore.setAssetEditorCollapsed(
+    !$workspaceStore.assetEditor.collapsed,
+  );
 }
 
 function resetAll(): void {
@@ -843,16 +1149,11 @@ function resetAll(): void {
     createDefaultProject({ id: current.id, name: current.name }),
     { label: 'Reset project', change: wholeProjectChange() },
   );
-  cubeSelected = false;
+  workspaceStore.clearSelection();
+  workspaceStore.closeAssetEditor();
   showcasePreviewMode = 'composite';
   renderer?.setShowcasePreviewMode('composite');
-  renderer?.setSelectedShowcaseObject(null);
   void soundscape?.activate();
-}
-
-function cycleViewMode(): void {
-  viewModeWasChosen = true;
-  viewMode = nextViewMode(viewMode);
 }
 
 function chooseCameraPreset(preset: CameraPreset): void {
@@ -945,7 +1246,7 @@ async function copyEnvironment(): Promise<void> {
 }
 </script>
 
-<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-project-source={$projectStatus.source} data-project-persistence={$projectStatus.persistence} data-undo-depth={$projectHistory.undoDepth} data-undo-label={$projectHistory.undoLabel ?? ''} data-redo-depth={$projectHistory.redoDepth} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-specular-train-material={showcaseMaterialState.assignments['specular-train']} data-specular-train-position={showcaseMaterialState.positions['specular-train'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled}>
+<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-project-source={$projectStatus.source} data-project-persistence={$projectStatus.persistence} data-undo-depth={$projectHistory.undoDepth} data-undo-label={$projectHistory.undoLabel ?? ''} data-redo-depth={$projectHistory.redoDepth} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-specular-train-material={showcaseMaterialState.assignments['specular-train']} data-specular-train-position={showcaseMaterialState.positions['specular-train'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled} data-selection={$workspaceStore.selectedIds.join(',')} data-active-selection={activeSceneObjectId ?? ''} data-viewport-tool={$workspaceStore.toolMode} data-asset-editor={$workspaceStore.assetEditor.target?.kind ?? 'closed'} data-asset-editor-collapsed={$workspaceStore.assetEditor.collapsed}>
 
   {#if errorMessage}
     <div class="error-banner" role="alert">{errorMessage}</div>
@@ -958,8 +1259,25 @@ async function copyEnvironment(): Promise<void> {
     />
   {/if}
 
-  <div class="workspace" data-view-mode={viewMode} data-tour={tourActive}>
-    <ViewportPane
+  <div class="workspace" data-tour={tourActive}>
+    {#if !tourActive}
+      <OutlinerPane
+        scene={$project.scene}
+        selectedIds={$workspaceStore.selectedIds}
+        onSelect={selectWorkspaceItem}
+        onVisibility={(id, visible) => setSceneObjectVisibility([id], visible)}
+        onDuplicate={duplicateSelectedSceneObjects}
+        onDelete={deleteSelectedSceneObjects}
+        onGroup={groupSelectedSceneObjects}
+        onUngroup={ungroupSelectedSceneObject}
+        onMove={moveSelectedSceneObject}
+        onReparent={reparentSelectedSceneObjects}
+        onAdd={beginPlacement}
+      />
+    {/if}
+
+    <div class="viewport-region">
+      <ViewportPane
       bind:canvas
       {diagnostics}
       {debugView}
@@ -968,8 +1286,6 @@ async function copyEnvironment(): Promise<void> {
       showShowcaseEffectsDebug={appMode === 'dev'}
       {previewState}
       {previewLayers}
-      {worldEditorState}
-      {cubeSelected}
       {autoFlyby}
       {captureLabel}
       {profileStatus}
@@ -977,9 +1293,7 @@ async function copyEnvironment(): Promise<void> {
       {soakStatus}
       {soakResult}
       {soakCopyLabel}
-      {viewMode}
       tourMode={tourActive}
-      onCycleViewMode={cycleViewMode}
       onStartTour={() => void startTour()}
       onCameraPreset={chooseCameraPreset}
       onToggleFlyby={toggleAutoFlyby}
@@ -989,43 +1303,87 @@ async function copyEnvironment(): Promise<void> {
       onPreviewLayer={choosePreviewLayer}
       onPreviewMotion={togglePreviewMotion}
       onPreviewNormalDebug={setPreviewNormalDebug}
-      onCubeTool={chooseCubeTool}
-      onCubeVisibility={toggleCubeVisibility}
-      onRustedCarVisibility={toggleRustedCarVisibility}
-      onStopSignVisibility={toggleStopSignVisibility}
-      onInteractionSphereVisibility={toggleInteractionSphereVisibility}
-      onShowcaseObjectsVisibility={toggleShowcaseObjectsVisibility}
-      onCubeVector={setCubeVector}
-      onGroundCube={placeCubeOnGround}
-      onResetCube={resetCube}
-      onDeselectCube={deselectCube}
       onRunProfiler={runProfiler}
       onToggleSoak={runOrCancelStutterSoak}
       onCopySoak={copySoakJson}
-    />
-    {#if selectedShowcaseObject}
-      <MaterialEditorPane
-        state={showcaseMaterialState}
-        selectedObject={selectedShowcaseObject}
-        previewMode={showcasePreviewMode}
-        onChange={applyShowcaseMaterialState}
-        onSelectObject={selectShowcaseObject}
-        onPreviewMode={previewShowcaseMaterial}
-        onBack={deselectShowcaseObject}
       />
-    {:else}
-      <NodeCanvasPane
-        {soundConfig}
-        {soundStatus}
-        {copyNodesLabel}
-        {copyEnvironmentLabel}
-        soakRunning={soakStatus === 'running'}
-        onSound={applySound}
-        onReset={resetAll}
-        onCopyNodes={copyNodes}
-        onCopyEnvironment={copyEnvironment}
-        onPreviewSound={previewMeadowSound}
+      {#if placingBuiltin}
+        <div class="placement-banner" role="status">
+          <span>Place <strong>{placingBuiltin}</strong> · click the terrain to confirm</span>
+          <button on:click={cancelPlacement}>Cancel <kbd>Esc</kbd></button>
+        </div>
+      {/if}
+    </div>
+
+    {#if !tourActive}
+      <InspectorPane
+        project={$project}
+        selectedIds={$workspaceStore.selectedIds}
+        toolMode={$workspaceStore.toolMode}
+        onRename={renameSceneObject}
+        onVisibility={setSceneObjectVisibility}
+        onTransform={setSceneObjectTransform}
+        onTool={chooseTransformTool}
+        onOpenMaterial={openMaterialEditor}
       />
+
+      <section
+        class:collapsed={$workspaceStore.assetEditor.collapsed}
+        class="asset-editor-dock"
+        aria-label="Asset editor"
+      >
+        <header class="asset-editor-header">
+          <div>
+            <span>Asset editor</span>
+            <strong>
+              {$workspaceStore.assetEditor.target?.kind === 'material'
+                ? 'Material'
+                : $workspaceStore.assetEditor.target?.kind === 'scatter'
+                  ? 'Scatter graph'
+                  : 'Closed'}
+            </strong>
+          </div>
+          <nav aria-label="Asset editor actions">
+            <button on:click={openScatterEditor}>Open scatter graph</button>
+            <button
+              aria-label={$workspaceStore.assetEditor.collapsed ? 'Expand asset editor' : 'Collapse asset editor'}
+              aria-expanded={!$workspaceStore.assetEditor.collapsed}
+              on:click={toggleAssetEditor}
+            >{$workspaceStore.assetEditor.collapsed ? 'Expand' : 'Collapse'}</button>
+            {#if $workspaceStore.assetEditor.target}
+              <button aria-label="Close asset editor" on:click={() => workspaceStore.closeAssetEditor()}>×</button>
+            {/if}
+          </nav>
+        </header>
+        {#if !$workspaceStore.assetEditor.collapsed && $workspaceStore.assetEditor.target}
+          <div class="asset-editor-content">
+            {#if $workspaceStore.assetEditor.target.kind === 'material'}
+              <MaterialEditorPane
+                state={showcaseMaterialState}
+                selectedObject={selectedShowcaseObject ?? materialEditorObject ?? 'specular-sphere'}
+                previewMode={showcasePreviewMode}
+                onChange={applyShowcaseMaterialState}
+                onSelectObject={selectShowcaseObject}
+                onPreviewMode={previewShowcaseMaterial}
+                onBack={deselectShowcaseObject}
+              />
+            {:else}
+              <NodeCanvasPane
+                {soundConfig}
+                {soundStatus}
+                {copyNodesLabel}
+                {copyEnvironmentLabel}
+                soakRunning={soakStatus === 'running'}
+                onSound={applySound}
+                onReset={resetAll}
+                onCopyNodes={copyNodes}
+                onCopyEnvironment={copyEnvironment}
+                onPreviewSound={previewMeadowSound}
+              />
+            {/if}
+          </div>
+        {/if}
+      </section>
     {/if}
     {#if tourActive && tourDefinition}
       <TourGuide

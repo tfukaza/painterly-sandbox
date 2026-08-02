@@ -90,6 +90,11 @@ test('tour advances through authored chapters and returns to the untouched lab',
 
   await page.keyboard.press('Escape');
   await expect(lab).toHaveAttribute('data-tour-active', 'false');
-  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Outliner' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Terrain preview' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Asset editor' })).toBeVisible();
+  await expect(lab).toHaveAttribute('data-asset-editor', 'closed');
+  await expect(lab).toHaveAttribute('data-asset-editor-collapsed', 'true');
   expect(await page.evaluate(() => JSON.stringify(localStorage))).toBe(storageBefore);
 });

@@ -94,8 +94,22 @@ async function selectAndPlaceNode(
   );
 }
 
+async function openScatterGraph(page: Page): Promise<void> {
+  const lab = page.locator('.painterly-sandbox');
+  await expect(lab).toBeVisible();
+  const kind = await lab.getAttribute('data-asset-editor');
+  const collapsed = await lab.getAttribute('data-asset-editor-collapsed');
+  if (kind !== 'scatter') {
+    await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  } else if (collapsed === 'true') {
+    await page.getByRole('button', { name: 'Expand asset editor' }).click();
+  }
+  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
+}
+
 test('node headers use generic kind names while descriptive labels remain available', async ({ page }) => {
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
   await expect(page.getByRole('heading', { name: 'Foliage', exact: true })).toHaveCount(4);
@@ -112,6 +126,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
@@ -160,12 +175,14 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   // The graph document persists (localStorage) across reloads.
   await page.waitForTimeout(600);
   await page.reload();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
   await expect(page.getByRole('checkbox', { name: 'Flower Blue enabled' })).not.toBeChecked();
 
   // Reset restores the default graph.
   await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
   await expect(page.getByRole('checkbox', { name: 'Flower Blue enabled' })).toBeChecked();
 
@@ -177,24 +194,11 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   await dragFromTo(page, await centerOf(patchesOut), await centerOf(scaleIn));
   await expect(lines).toHaveCount(33);
 
-  // View mode cycles through both split orientations and preview-only.
-  const workspace = page.locator('.workspace');
-  const viewport = page.getByRole('region', { name: 'Terrain preview' });
-  const viewModeButton = viewport.getByRole('button', { name: 'Cycle view mode' });
-  await expect(viewModeButton).toBeVisible();
-  await expect(page.locator('.painterly-sandbox-header').getByRole('button', { name: 'Cycle view mode' })).toHaveCount(0);
-  await expect(workspace).toHaveAttribute('data-view-mode', 'vertical');
-  await viewModeButton.click();
-  await expect(workspace).toHaveAttribute('data-view-mode', 'horizontal');
+  // The viewport remains mounted while the explicit scatter asset editor is open.
   await expect(page.locator('.viewport canvas')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Outliner' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
   await expect(nodes).toHaveCount(29);
-  await viewModeButton.click();
-  await expect(workspace).toHaveAttribute('data-view-mode', 'preview');
-  await expect(page.locator('.node-canvas')).toBeHidden();
-  await expect(page.locator('.viewport canvas')).toBeVisible();
-  await viewModeButton.click();
-  await expect(workspace).toHaveAttribute('data-view-mode', 'vertical');
-  await expect(page.locator('.node-canvas')).toBeVisible();
 
   // Output inputs are managed explicitly: + appends a row, ✕ removes one.
   // Removing a connected row unplugs that layer from the meadow. This block
@@ -219,6 +223,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
   // Reset drops the extra scale edge (its stale line is swept) and re-adds
   // the grass layer edge removed above: back to the default 32.
   await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await openScatterGraph(page);
   await expect(lines).toHaveCount(32);
   await expect(lab).toHaveAttribute('data-flower-instances', '196', { timeout: 10_000 });
   await expect
@@ -233,6 +238,7 @@ test('output layers sort on drop while connected lines follow the live drag', as
   await page.goto('/?dev=true');
   await replaceRecoveryGraph(page, sortableOutputGraph);
   await page.reload();
+  await openScatterGraph(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
   });
@@ -313,6 +319,7 @@ test('output layers sort on drop while connected lines follow the live drag', as
 
   await page.waitForTimeout(600);
   await page.reload();
+  await openScatterGraph(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
   });
@@ -329,6 +336,7 @@ test('output layers sort on drop while connected lines follow the live drag', as
 
 test('global settings use a collapsible tabbed sidebar on the node canvas', async ({ page }) => {
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 
@@ -400,6 +408,7 @@ test('global settings use a collapsible tabbed sidebar on the node canvas', asyn
 
 test('node palette previews placement, commits at the pointer, and cancels cleanly', async ({ page }) => {
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const canvas = page.getByRole('region', { name: 'Node graph' });
@@ -440,6 +449,7 @@ test('node palette previews placement, commits at the pointer, and cancels clean
   await page.waitForTimeout(500);
   const beforeReload = await addedMath.boundingBox();
   await page.reload();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const reloadedMath = nodes.filter({ has: page.getByRole('heading', { name: 'Math', exact: true }) }).last();
   const afterReload = await reloadedMath.boundingBox();
@@ -447,12 +457,14 @@ test('node palette previews placement, commits at the pointer, and cancels clean
   expect(Math.abs(afterReload!.y - beforeReload!.y)).toBeLessThan(4);
 
   await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await openScatterGraph(page);
   await expect(nodes).toHaveCount(initialCount);
 });
 
 test('dropping onto an occupied input replaces its persisted source', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
@@ -503,6 +515,7 @@ test('dropping onto an occupied input replaces its persisted source', async ({ p
     .toEqual({ kind: 'blade-model', label: expect.stringMatching(/^Blade model \d+$/) });
 
   await page.getByRole('button', { name: 'Reset all', exact: true }).click();
+  await openScatterGraph(page);
   await expect(lines).toHaveCount(lineCount);
 });
 
@@ -558,6 +571,7 @@ test('field size preserves authored density instead of thinning large meadows', 
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
@@ -595,6 +609,7 @@ test('field size preserves authored density instead of thinning large meadows', 
 test('vector map node previews and tunes its generated RGB map', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const clumpNode = page
@@ -645,6 +660,7 @@ test('grass exposes mapped wind influence with independent per-blade randomness'
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const grassNode = page
@@ -671,6 +687,7 @@ test('node widgets edit parameters without fighting node drag or port types', as
   });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
@@ -804,6 +821,7 @@ test('canvas pans and zooms while nodes stay deletable and connectable', async (
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const nodes = page.locator("[data-snapline-type='node']");
@@ -865,8 +883,10 @@ test('rubber-band selects multiple nodes and moves them together, persisting', a
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   await replaceRecoveryGraph(page, outputOnlyGraph);
   await page.reload();
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
@@ -911,6 +931,7 @@ test('rubber-band selects multiple nodes and moves them together, persisting', a
   // Positions persist across a reload (both moved nodes were written).
   await page.waitForTimeout(600);
   await page.reload();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const materialReloaded = await materialNode.boundingBox();
   expect(Math.abs(materialReloaded!.x - materialAfter!.x)).toBeLessThan(4);
@@ -922,9 +943,11 @@ test('rubber-band selects multiple nodes and moves them together, persisting', a
 test('the app maps Shift to toggle/add selection and Delete removes the selection', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await replaceRecoveryGraph(page, outputOnlyGraph);
   await page.reload();
+  await openScatterGraph(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();
 
@@ -978,6 +1001,7 @@ test('the app maps Shift to toggle/add selection and Delete removes the selectio
 test('dragging controls and body content does not move a node', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
 

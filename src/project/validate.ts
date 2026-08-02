@@ -115,13 +115,16 @@ function validateSceneObject(
   }
   if (typeof object.visible !== 'boolean')
     issues.push(`${path}.visible must be boolean.`);
+  if (!Number.isInteger(object.order) || (object.order as number) < 0)
+    issues.push(`${path}.order must be a non-negative integer.`);
   const source = record(object.source);
   if (
     !source ||
-    source.kind !== 'builtin' ||
-    !BUILTIN_SCENE_OBJECT_KINDS.includes(
-      source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
-    )
+    (source.kind !== 'group' &&
+      (source.kind !== 'builtin' ||
+        !BUILTIN_SCENE_OBJECT_KINDS.includes(
+          source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
+        )))
   ) {
     issues.push(`${path}.source is invalid.`);
   }
@@ -249,7 +252,12 @@ export function validateProjectDocument(
       }
     }
   }
-  if (scene && scene.transformTool !== 'move' && scene.transformTool !== 'scale')
+  if (
+    scene &&
+    scene.transformTool !== 'move' &&
+    scene.transformTool !== 'rotate' &&
+    scene.transformTool !== 'scale'
+  )
     issues.push('scene.transformTool is invalid.');
 
   const terrain = record(document.terrain);

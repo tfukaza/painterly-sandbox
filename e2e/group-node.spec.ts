@@ -58,6 +58,11 @@ async function dragFromTo(page: Page, from: { x: number; y: number }, to: { x: n
   await page.mouse.up();
 }
 
+async function openScatterGraph(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
+}
+
 async function openWithCleanGraph(
   page: Page,
   graph: typeof meadowWithoutGroups = meadowWithoutGroups,
@@ -65,6 +70,7 @@ async function openWithCleanGraph(
   await page.goto('/?dev=true');
   await replaceRecoveryGraph(page, graph);
   await page.reload();
+  await openScatterGraph(page);
 }
 
 // The group paints below nodes, so parts of its header can be covered; find a
@@ -127,15 +133,37 @@ test('group resizes over a node, carries it, and persists across reload', async 
   await expect(groups).toHaveCount(0);
   const nodeCount = await nodes.count();
   expect(nodeCount).toBeGreaterThan(5);
+  const canvas = await page.getByRole('region', { name: 'Node graph' }).boundingBox();
+  expect(canvas).not.toBeNull();
+
+  // Seed a reachable node at a known point. The dock is intentionally shorter
+  // than the former full-screen graph, so authored nodes may all begin outside
+  // the visible resize corridor.
+  await page.getByRole('button', { name: 'Add node', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Add Math node', exact: true }).click();
+  await page.mouse.click(canvas!.x + 680, canvas!.y + 190);
+  await expect(nodes).toHaveCount(nodeCount + 1);
+  const memberNode = nodes.filter({
+    has: page.getByRole('heading', { name: 'Math', exact: true }),
+  }).last();
+  const memberId = await memberNode.locator('[data-node-id]').getAttribute('data-node-id');
+  expect(memberId).not.toBeNull();
+  const memberBox = await memberNode.boundingBox();
+  expect(memberBox).not.toBeNull();
+  const target = {
+    cx: memberBox!.x + memberBox!.width / 2,
+    cy: memberBox!.y + memberBox!.height / 2,
+  };
 
   // A group is not a data-snapline-type=node, so the node count is unaffected.
   await page.getByRole('button', { name: 'Add node', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Add Group node', exact: true }).click();
-  const canvas = await page.getByRole('region', { name: 'Node graph' }).boundingBox();
-  expect(canvas).not.toBeNull();
-  await page.mouse.click(canvas!.x + Math.min(260, canvas!.width * 0.32), canvas!.y + 330);
+  await page.mouse.click(
+    canvas!.x + Math.min(260, canvas!.width * 0.32),
+    canvas!.y + Math.min(220, canvas!.height * 0.55),
+  );
   await expect(groups).toHaveCount(1);
-  await expect(nodes).toHaveCount(nodeCount);
+  await expect(nodes).toHaveCount(nodeCount + 1);
   await expect(groups.locator("[data-snapline-part='group-resize']")).toHaveCount(8);
 
   // The settings sidebar overlays the right edge of the canvas; shift the group
@@ -149,34 +177,7 @@ test('group resizes over a node, carries it, and persists across reload', async 
     await page.waitForTimeout(300);
   }
 
-  // Pick a node whose center a modest corner-grow can reach within the viewport.
   const box = (await groups.boundingBox())!;
-  const target = await page.evaluate(
-    ([left, top, right, bottom, maxX]) => {
-      let best: { nodeId: string; cx: number; cy: number; cost: number } | null = null;
-      for (const el of document.querySelectorAll("[data-snapline-type='node']")) {
-        const r = el.getBoundingClientRect();
-        const cx = r.x + r.width / 2;
-        const cy = r.y + r.height / 2;
-        if (cx < left! + 30 || cy < top! + 50) continue; // must sit right/below the box origin
-        if (cx <= right! + 10 && cy <= bottom! + 10) continue; // already inside the box (a member)
-        if (cx > maxX! - 15 || cy > 760) continue; // reachable with the clamped corner drag
-        const cost = cx + cy;
-        if (!best || cost < best.cost) {
-          best = {
-            nodeId: el.querySelector('[data-node-id]')?.getAttribute('data-node-id') ?? '',
-            cx,
-            cy,
-            cost,
-          };
-        }
-      }
-      return best;
-    },
-    [box.x, box.y, box.x + box.width, box.y + box.height, clearRight],
-  );
-  expect(target).not.toBeNull();
-  const memberNode = nodes.filter({ has: page.locator(`[data-node-id="${target!.nodeId}"]`) });
   await expect(memberNode).not.toHaveAttribute('data-group-member', 'true');
 
   // RESIZE: drag the BR corner (virtual hitbox — works even if a node overlaps
@@ -184,8 +185,8 @@ test('group resizes over a node, carries it, and persists across reload', async 
   // end is clamped clear of the sidebar; covering needs only right >= center.
   const corner = { x: box.x + box.width - 3, y: box.y + box.height - 3 };
   await dragFromTo(page, corner, {
-    x: Math.min(Math.max(corner.x, target!.cx + 40), clearRight - 5),
-    y: Math.min(Math.max(corner.y, target!.cy + 40), 790),
+    x: Math.min(Math.max(corner.x, target.cx + 40), clearRight - 5),
+    y: Math.min(Math.max(corner.y, target.cy + 40), 790),
   });
   const grown = (await groups.boundingBox())!;
   expect(grown.width * grown.height).toBeGreaterThan(box.width * box.height);
@@ -221,9 +222,10 @@ test('group resizes over a node, carries it, and persists across reload', async 
   // Persist: group position/size and the carried member survive a reload.
   await page.waitForTimeout(600);
   await page.reload();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await expect(groups).toHaveCount(1);
-  const reloadedMember = nodes.filter({ has: page.locator(`[data-node-id="${target!.nodeId}"]`) });
+  const reloadedMember = nodes.filter({ has: page.locator(`[data-node-id="${memberId}"]`) });
   const reloadedWorld = await inlineTranslation(reloadedMember);
   expect(Math.abs(reloadedWorld.x - afterWorld.x)).toBeLessThan(1);
   expect(Math.abs(reloadedWorld.y - afterWorld.y)).toBeLessThan(1);
@@ -295,6 +297,7 @@ test('group title editing commits, cancels, rejects blanks, and persists', async
     .toBe('Soft flowers');
 
   await page.reload();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await expect(await groupByLabel(page, 'Soft flowers')).toBeVisible();
 });
@@ -338,6 +341,7 @@ test('an outer group carries and persists a nested group subtree', async ({ page
 
   await page.waitForTimeout(600);
   await page.reload();
+  await openScatterGraph(page);
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   expect(await inlineTranslation(await groupByLabel(page, 'Outer Group'))).toEqual(afterOuter);
   expect(await inlineTranslation(await groupByLabel(page, 'Inner Group'))).toEqual(afterInner);
@@ -384,6 +388,7 @@ test('the restored Meadow Group 79 can be moved and resized', async ({ page }) =
   }));
   await page.waitForTimeout(600);
   await page.reload();
+  await openScatterGraph(page);
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const restored = await groupByLabel(page, 'Group 79');
   expect(await inlineTranslation(restored)).toEqual(resizedWorld);

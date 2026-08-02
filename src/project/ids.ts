@@ -48,6 +48,11 @@ export function createProjectId(): ProjectId {
   return runtimeId('project', uuid);
 }
 
+export function createSceneObjectId(): SceneObjectId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('object', uuid);
+}
+
 export const BUILTIN_SCENE_OBJECT_IDS = {
   editorCube: runtimeId('object', 'editor-cube'),
   rustingRelic: runtimeId('object', 'rusting-relic'),

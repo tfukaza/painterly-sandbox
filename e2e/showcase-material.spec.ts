@@ -1,6 +1,29 @@
 import { expect, test } from '@playwright/test';
 import sharp from 'sharp';
 
+const SHOWCASE_OBJECT_NAMES = [
+  'Specular sphere',
+  'Specular cube',
+  'Vertical specular cylinder',
+  'Horizontal specular cylinder',
+  'Specular train',
+] as const;
+
+async function showShowcaseObjects(page: import('@playwright/test').Page): Promise<void> {
+  for (const name of SHOWCASE_OBJECT_NAMES) {
+    const show = page.getByRole('button', { name: `Show ${name}` });
+    if (await show.isVisible()) await show.click();
+  }
+}
+
+async function openMaterialFromOutliner(
+  page: import('@playwright/test').Page,
+  objectName: string,
+): Promise<void> {
+  await page.getByRole('treeitem', { name: new RegExp(objectName, 'i') }).click();
+  await page.getByRole('button', { name: 'Edit material slot 1' }).click();
+}
+
 interface StrokeMeasurement {
   diameterPixels: number;
   strokePixels: number;
@@ -80,10 +103,8 @@ test('showcase objects open a shared material editor and persist assignments', a
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
   await expect(lab).toHaveAttribute('data-showcase-objects-visible', 'false');
-  await page.getByRole('button', { name: 'Object tools' }).click();
-  await page.getByRole('checkbox', { name: 'Material showcase' }).check();
+  await showShowcaseObjects(page);
   await expect(lab).toHaveAttribute('data-showcase-objects-visible', 'true');
-  await page.getByRole('button', { name: 'Close object tools' }).click();
   await expect(lab).toHaveAttribute(
     'data-specular-sphere-material',
     'painterly-specular',
@@ -143,6 +164,8 @@ test('showcase objects open a shared material editor and persist assignments', a
     'data-selected-showcase-object',
     'specular-sphere',
   );
+  await expect(lab).toHaveAttribute('data-asset-editor', 'closed');
+  await page.getByRole('button', { name: 'Edit material slot 1' }).click();
 
   const editor = page.getByRole('region', { name: /material editor/ });
   await expect(editor).toBeVisible();
@@ -252,31 +275,30 @@ test('showcase objects open a shared material editor and persist assignments', a
   await canvas.screenshot({
     path: testInfo.outputPath('showcase-final-kuwahara-with-bloom.png'),
   });
-  await canvas.click({
-    position: { x: bounds!.width * 0.536, y: bounds!.height * 0.464 },
-  });
+  await page.getByRole('treeitem', {
+    name: 'Vertical specular cylinder',
+    exact: true,
+  }).click();
   await expect(lab).toHaveAttribute(
     'data-selected-showcase-object',
     'specular-cylinder-vertical',
   );
-  await canvas.click({
-    position: { x: bounds!.width * 0.6, y: bounds!.height * 0.45 },
-  });
+  await page.getByRole('treeitem', {
+    name: 'Horizontal specular cylinder',
+    exact: true,
+  }).click();
   await expect(lab).toHaveAttribute(
     'data-selected-showcase-object',
     'specular-cylinder-horizontal',
   );
   await editor.screenshot({ path: testInfo.outputPath('showcase-material-editor.png') });
   await canvas.click({ position: { x: bounds!.width - 12, y: 12 } });
-  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
+  await expect(lab).toHaveAttribute('data-selected-showcase-object', '');
+  await expect(editor).toBeVisible();
+  await page.getByRole('button', { name: 'Close asset editor' }).click();
   const restoredBounds = await canvas.boundingBox();
   expect(restoredBounds).not.toBeNull();
-  await canvas.click({
-    position: {
-      x: restoredBounds!.width / 2,
-      y: restoredBounds!.height / 2 + 36,
-    },
-  });
+  await openMaterialFromOutliner(page, 'Specular sphere');
   await expect(editor).toBeVisible();
   await editor.getByRole('combobox', { name: 'Selected material object' })
     .selectOption('specular-sphere');
@@ -313,8 +335,8 @@ test('showcase objects open a shared material editor and persist assignments', a
   ]);
 
   await editor.getByRole('button', { name: 'Back to Meadow' }).click();
-  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
-  await expect(lab).toHaveAttribute('data-selected-showcase-object', '');
+  await expect(lab).toHaveAttribute('data-asset-editor', 'closed');
+  await expect(lab).toHaveAttribute('data-selected-showcase-object', 'specular-cube');
 
   await page.waitForTimeout(300);
   await page.reload();
@@ -341,15 +363,11 @@ test('screen-space border width survives camera zoom and device scaling', async 
     await page.reload();
     const lab = page.locator('.painterly-sandbox');
     await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Object tools' }).click();
-    await page.getByRole('checkbox', { name: 'Material showcase' }).check();
-    await page.getByRole('button', { name: 'Close object tools' }).click();
+    await showShowcaseObjects(page);
     const canvas = page.getByLabel('Rendered terrain preview');
     const bounds = await canvas.boundingBox();
     expect(bounds).not.toBeNull();
-    await canvas.click({
-      position: { x: bounds!.width / 2, y: bounds!.height / 2 + 36 },
-    });
+    await openMaterialFromOutliner(page, 'Specular sphere');
     const editor = page.getByRole('region', { name: /material editor/ });
     await editor.getByLabel('Border color').fill('#ff00ff');
     await editor
@@ -377,6 +395,7 @@ test('screen-space border width survives camera zoom and device scaling', async 
     await editor
       .getByRole('combobox', { name: 'Selected material object' })
       .selectOption('specular-cylinder-horizontal');
+    await page.waitForTimeout(300);
 
     const farScreenshot = await canvas.screenshot({
       path: testInfo.outputPath(`screen-border-${deviceScaleFactor}x-far.png`),

@@ -31,7 +31,15 @@ async function selectAndPlaceNode(
   await page.getByRole('menuitem', { name: menuItemName, exact: true }).click();
   const canvas = await page.getByRole('region', { name: 'Node graph' }).boundingBox();
   expect(canvas).not.toBeNull();
-  await page.mouse.click(canvas!.x + offsetX, canvas!.y + offsetY);
+  await page.mouse.click(
+    canvas!.x + Math.min(offsetX, canvas!.width - 24),
+    canvas!.y + Math.min(offsetY, canvas!.height - 24),
+  );
+}
+
+async function openScatterGraph(page: import('@playwright/test').Page): Promise<void> {
+  await page.getByRole('button', { name: 'Open scatter graph' }).click();
+  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
 }
 
 test('Painterly Sandbox experiment renders and exports independent node and environment configurations', async ({ context, page }, testInfo) => {
@@ -42,6 +50,7 @@ test('Painterly Sandbox experiment renders and exports independent node and envi
   });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await expect.poll(async () => Number(await lab.getAttribute('data-blade-instances'))).toBeGreaterThan(1_000);
@@ -132,6 +141,7 @@ test('Meadow exposes the segmented blade and current flower controls', async ({ 
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Meadow', exact: true }).click();
@@ -317,6 +327,7 @@ test('Illustration Meadow shades a flat four-vertex ground with a procedural nor
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   // Fresh sessions start in Illustration Meadow. Both preset buttons must
@@ -353,6 +364,7 @@ test('meadow soundscape controls remain available in the sidebar', async ({ cont
   test.setTimeout(60_000);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page
@@ -410,7 +422,7 @@ test('intro gates the scene behind loading, then offers only the painterly shade
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-app-mode', 'public');
   await expect(lab).toHaveAttribute('data-entry-phase', 'loading');
-  await expect(page.locator('.workspace')).toHaveAttribute('data-view-mode', 'preview');
+  await expect(page.getByRole('region', { name: 'Terrain preview' })).toBeVisible();
   await expect(page.getByRole('status', { name: 'Loading' })).toHaveText(/Loading\.{1,3}/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const overlay = page.getByRole('dialog', { name: 'Welcome to painterly shader' });
@@ -429,23 +441,27 @@ test('intro gates the scene behind loading, then offers only the painterly shade
   await page.keyboard.press('Escape');
   await expect(lab).toHaveAttribute('data-tour-active', 'false');
   await expect(lab).toHaveAttribute('data-entry-phase', 'editor');
-  await expect(page.locator('.workspace')).toHaveAttribute('data-view-mode', 'vertical');
-  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Outliner' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+  await expect(lab).toHaveAttribute('data-asset-editor', 'closed');
 });
 
-test('dev mode skips the public entry flow and opens the vertical editor', async ({ page }) => {
+test('dev mode skips the public entry flow and opens the persistent editor shell', async ({ page }) => {
   await page.goto('/?dev=true');
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-app-mode', 'dev');
   await expect(lab).toHaveAttribute('data-entry-phase', 'editor');
   await expect(page.getByRole('status', { name: 'Loading' })).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: 'Welcome to painterly shader' })).toHaveCount(0);
-  await expect(page.locator('.workspace')).toHaveAttribute('data-view-mode', 'vertical');
-  await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Outliner' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Terrain preview' })).toBeVisible();
+  await expect(lab).toHaveAttribute('data-asset-editor', 'closed');
 });
 
 test('configuration credits collect visual references and audio attribution', async ({ page }) => {
   await page.goto('/?dev=true');
+  await openScatterGraph(page);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   const sidebar = page.getByRole('complementary', { name: 'Configuration sidebar' });

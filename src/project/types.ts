@@ -9,8 +9,8 @@ import type {
   SceneObjectId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 1 as const;
-export const PROJECT_SCENE_VERSION = 1 as const;
+export const PROJECT_DOCUMENT_VERSION = 2 as const;
+export const PROJECT_SCENE_VERSION = 2 as const;
 export const PROJECT_TERRAIN_VERSION = 1 as const;
 export const PROJECT_MATERIALS_VERSION = 1 as const;
 export const PROJECT_SCATTER_VERSION = 1 as const;
@@ -49,11 +49,19 @@ export interface ProjectSceneObjectV1 {
   id: SceneObjectId;
   name: string;
   parentId: SceneObjectId | null;
+  /** Stable order among objects with the same parent. */
+  order: number;
   visible: boolean;
-  source: {
-    kind: 'builtin';
-    builtin: BuiltinSceneObjectKind;
-  };
+  source:
+    | {
+        kind: 'builtin';
+        builtin: BuiltinSceneObjectKind;
+      }
+    | { kind: 'group' };
+  /**
+   * Scene transforms are world-space. Hierarchy is an authoring relationship;
+   * reparenting therefore preserves the rendered pose without matrix baking.
+   */
   transform: ProjectTransformV1;
   materialSlots: ProjectMaterialSlotV1[];
 }
@@ -62,7 +70,7 @@ export interface ProjectSceneV1 {
   version: typeof PROJECT_SCENE_VERSION;
   rootObjectIds: SceneObjectId[];
   objects: Record<string, ProjectSceneObjectV1>;
-  transformTool: 'move' | 'scale';
+  transformTool: 'move' | 'rotate' | 'scale';
 }
 
 export interface ProjectTerrainV1 {

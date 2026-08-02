@@ -8,6 +8,7 @@ import {
 } from '../generator/showcase-material.js';
 import {
   WORLD_EDITOR_STATE_VERSION,
+  createDefaultWorldEditorState,
   normalizeWorldEditorState,
   type WorldEditorState,
 } from '../generator/world-editor.js';
@@ -24,7 +25,7 @@ import type {
   ProjectSceneV1,
 } from './types.js';
 
-const SHOWCASE_RUNTIME_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
+export const SHOWCASE_RUNTIME_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
   'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
   'specular-cube': BUILTIN_SCENE_OBJECT_IDS.specularCube,
   'specular-cylinder-vertical':
@@ -33,6 +34,15 @@ const SHOWCASE_RUNTIME_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
     BUILTIN_SCENE_OBJECT_IDS.specularCylinderHorizontal,
   'specular-train': BUILTIN_SCENE_OBJECT_IDS.specularTrain,
 };
+
+export function showcaseObjectIdForRuntimeId(
+  runtimeId: SceneObjectId,
+): ShowcaseObjectId | null {
+  return (
+    (Object.entries(SHOWCASE_RUNTIME_IDS) as [ShowcaseObjectId, SceneObjectId][])
+      .find(([, id]) => id === runtimeId)?.[0] ?? null
+  );
+}
 
 const SHOWCASE_MATERIAL_RUNTIME_IDS: Record<
   ShowcaseMaterialId,
@@ -45,39 +55,45 @@ const SHOWCASE_MATERIAL_RUNTIME_IDS: Record<
 function sceneObject(
   scene: ProjectSceneV1,
   id: SceneObjectId,
-): ProjectSceneObjectV1 {
-  const object = scene.objects[id];
-  if (!object) throw new Error(`Project scene object ${id} is missing.`);
-  return object;
+): ProjectSceneObjectV1 | null {
+  return scene.objects[id] ?? null;
 }
 
 export function selectWorldEditorState(
   project: ProjectDocument,
 ): WorldEditorState {
+  const fallback = createDefaultWorldEditorState();
   const cube = sceneObject(project.scene, BUILTIN_SCENE_OBJECT_IDS.editorCube);
-  const showcaseVisible = Object.values(SHOWCASE_RUNTIME_IDS).every(
-    (id) => sceneObject(project.scene, id).visible,
+  const showcaseVisible = Object.values(SHOWCASE_RUNTIME_IDS).some(
+    (id) => sceneObject(project.scene, id)?.visible ?? false,
   );
   const candidate: WorldEditorState = {
     version: WORLD_EDITOR_STATE_VERSION,
     cube: {
-      visible: cube.visible,
-      position: [...cube.transform.position],
-      size: [...cube.transform.scale],
-      tool: project.scene.transformTool,
+      visible: cube?.visible ?? false,
+      position: cube
+        ? [...cube.transform.position]
+        : [...fallback.cube.position],
+      size: cube
+        ? [...cube.transform.scale]
+        : [...fallback.cube.size],
+      tool:
+        project.scene.transformTool === 'scale'
+          ? 'scale'
+          : 'move',
     },
     rustedCarVisible: sceneObject(
       project.scene,
       BUILTIN_SCENE_OBJECT_IDS.rustingRelic,
-    ).visible,
+    )?.visible ?? false,
     stopSignVisible: sceneObject(
       project.scene,
       BUILTIN_SCENE_OBJECT_IDS.rustyStopSign,
-    ).visible,
+    )?.visible ?? false,
     interactionSphereVisible: sceneObject(
       project.scene,
       BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
-    ).visible,
+    )?.visible ?? false,
     showcaseObjectsVisible: showcaseVisible,
   };
   const normalized = normalizeWorldEditorState(candidate);
@@ -92,18 +108,25 @@ export function applyWorldEditorStateToScene(
   const normalized = normalizeWorldEditorState(state);
   if (!normalized) throw new Error('Cannot apply invalid world-editor state.');
   const cube = sceneObject(scene, BUILTIN_SCENE_OBJECT_IDS.editorCube);
-  cube.visible = normalized.cube.visible;
-  cube.transform.position = [...normalized.cube.position];
-  cube.transform.scale = [...normalized.cube.size];
+  if (cube) {
+    cube.visible = normalized.cube.visible;
+    cube.transform.position = [...normalized.cube.position];
+    cube.transform.scale = [...normalized.cube.size];
+  }
   scene.transformTool = normalized.cube.tool;
-  sceneObject(scene, BUILTIN_SCENE_OBJECT_IDS.rustingRelic).visible =
-    normalized.rustedCarVisible;
-  sceneObject(scene, BUILTIN_SCENE_OBJECT_IDS.rustyStopSign).visible =
-    normalized.stopSignVisible;
-  sceneObject(scene, BUILTIN_SCENE_OBJECT_IDS.interactionSphere).visible =
-    normalized.interactionSphereVisible;
-  for (const id of Object.values(SHOWCASE_RUNTIME_IDS))
-    sceneObject(scene, id).visible = normalized.showcaseObjectsVisible;
+  const relic = sceneObject(scene, BUILTIN_SCENE_OBJECT_IDS.rustingRelic);
+  if (relic) relic.visible = normalized.rustedCarVisible;
+  const stopSign = sceneObject(scene, BUILTIN_SCENE_OBJECT_IDS.rustyStopSign);
+  if (stopSign) stopSign.visible = normalized.stopSignVisible;
+  const interaction = sceneObject(
+    scene,
+    BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
+  );
+  if (interaction) interaction.visible = normalized.interactionSphereVisible;
+  for (const id of Object.values(SHOWCASE_RUNTIME_IDS)) {
+    const object = sceneObject(scene, id);
+    if (object) object.visible = normalized.showcaseObjectsVisible;
+  }
 }
 
 function legacyMaterialId(materialId: MaterialAssetId): ShowcaseMaterialId {
@@ -127,6 +150,7 @@ export function selectShowcaseMaterialState(
     SHOWCASE_RUNTIME_IDS,
   ) as [ShowcaseObjectId, SceneObjectId][]) {
     const object = sceneObject(project.scene, runtimeId);
+    if (!object) continue;
     assignments[objectId] = legacyMaterialId(
       object.materialSlots[0]?.materialId ??
         BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular,
@@ -185,6 +209,7 @@ export function applyShowcaseMaterialStateToSlice(
     SHOWCASE_RUNTIME_IDS,
   ) as [ShowcaseObjectId, SceneObjectId][]) {
     const object = sceneObject(slice.scene, runtimeId);
+    if (!object) continue;
     object.transform.position = [...normalized.positions[objectId]];
     object.materialSlots = [
       {

@@ -54,7 +54,7 @@ function addSectionVersion(
 // project exists in the wild.
 const migrateV0ToV1: ProjectMigration = (source) => {
   const candidate = structuredClone(source);
-  addSectionVersion(candidate, 'scene', PROJECT_SCENE_VERSION);
+  addSectionVersion(candidate, 'scene', 1);
   addSectionVersion(candidate, 'terrain', PROJECT_TERRAIN_VERSION);
   addSectionVersion(candidate, 'materials', PROJECT_MATERIALS_VERSION);
   addSectionVersion(candidate, 'scatter', PROJECT_SCATTER_VERSION);
@@ -64,8 +64,30 @@ const migrateV0ToV1: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV1ToV2: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scene = object(candidate.scene);
+  const objects = scene ? object(scene.objects) : null;
+  if (scene) scene.version = PROJECT_SCENE_VERSION;
+  if (objects) {
+    const siblingOrder = new Map<string, number>();
+    for (const value of Object.values(objects)) {
+      const sceneObject = object(value);
+      if (!sceneObject) continue;
+      const parentKey = typeof sceneObject.parentId === 'string'
+        ? sceneObject.parentId
+        : '__root__';
+      sceneObject.order = siblingOrder.get(parentKey) ?? 0;
+      siblingOrder.set(parentKey, (siblingOrder.get(parentKey) ?? 0) + 1);
+    }
+  }
+  candidate.formatVersion = 2;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
+  [1, migrateV1ToV2],
 ]);
 
 export function migrateProjectDocument(

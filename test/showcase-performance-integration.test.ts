@@ -20,7 +20,7 @@ describe('showcase performance integration', () => {
     );
     assert.match(
       sceneSource,
-      /mesh\.setEnabled\(showcaseVisible\)[\s\S]*?this\.applyShowcaseMaterials\(\)/,
+      /this\.showcaseMeshes\[objectId\]\.setEnabled\([\s\S]*?showcaseVisible && this\.showcaseObjectVisibility\[objectId\][\s\S]*?this\.applyShowcaseMaterials\(\)/,
     );
   });
 

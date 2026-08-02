@@ -30,7 +30,7 @@ import { CreateScreenshotAsync } from '@babylonjs/core/Misc/screenshotTools.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { BoundingInfo } from '@babylonjs/core/Culling/boundingInfo.js';
 import '@babylonjs/core/Culling/ray.js';
-import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
+import { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh.js';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh.js';
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder.js';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode.js';
@@ -200,6 +200,17 @@ import {
   type ShowcaseProbeCaptureRequest,
 } from './showcase-probe-scheduler.js';
 import { encodeShowcaseObjectId } from './showcase-object-id.js';
+import {
+  BUILTIN_SCENE_OBJECT_IDS,
+  type SceneObjectId,
+} from '../project/ids.js';
+import type {
+  BuiltinSceneObjectKind,
+  ProjectSceneObjectV1,
+  ProjectSceneV1,
+  ProjectTransformV1,
+  ProjectVector3,
+} from '../project/types.js';
 import {
   applyPainterlyBevelNormal,
   applyPainterlyParams,
@@ -4082,7 +4093,78 @@ export interface PainterlyShaderSceneOptions {
   initialShowcaseMaterialState?: ShowcaseMaterialState;
   onShowcaseMaterialChange?: (state: ShowcaseMaterialState) => void;
   onShowcaseSelectionChange?: (objectId: ShowcaseObjectId | null) => void;
+  onSceneObjectPick?: (
+    objectId: SceneObjectId | null,
+    modifiers: SceneSelectionModifiers,
+  ) => void;
+  initialProjectScene?: ProjectSceneV1;
+  onSceneObjectTransformsChange?: (
+    transforms: Readonly<Record<string, ProjectTransformV1>>,
+  ) => void;
+  onSceneObjectPlacement?: (
+    builtin: BuiltinSceneObjectKind,
+    position: ProjectVector3,
+  ) => void;
   showcaseEnabled?: boolean;
+}
+
+export interface SceneSelectionModifiers {
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}
+
+export type SceneViewportToolMode = 'select' | 'move' | 'rotate' | 'scale';
+
+interface SceneRuntimeHandle {
+  objectId: SceneObjectId;
+  sourceKey: string;
+  root: TransformNode;
+  pickMeshes: AbstractMesh[];
+  positionOffset: Vector3;
+  rotationOffset: Vector3;
+  scaleFactor: Vector3;
+  owned: boolean;
+}
+
+const BUILTIN_SOURCE_SCENE_IDS: Record<
+  BuiltinSceneObjectKind,
+  SceneObjectId
+> = {
+  'editor-cube': BUILTIN_SCENE_OBJECT_IDS.editorCube,
+  'rusting-relic': BUILTIN_SCENE_OBJECT_IDS.rustingRelic,
+  'rusty-stop-sign': BUILTIN_SCENE_OBJECT_IDS.rustyStopSign,
+  'interaction-sphere': BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
+  'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
+  'specular-cube': BUILTIN_SCENE_OBJECT_IDS.specularCube,
+  'specular-cylinder-vertical':
+    BUILTIN_SCENE_OBJECT_IDS.specularCylinderVertical,
+  'specular-cylinder-horizontal':
+    BUILTIN_SCENE_OBJECT_IDS.specularCylinderHorizontal,
+  'specular-train': BUILTIN_SCENE_OBJECT_IDS.specularTrain,
+};
+
+function sceneSourceKey(object: ProjectSceneObjectV1): string {
+  return object.source.kind === 'group'
+    ? 'group'
+    : `builtin:${object.source.builtin}`;
+}
+
+const SHOWCASE_SCENE_OBJECT_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
+  'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
+  'specular-cube': BUILTIN_SCENE_OBJECT_IDS.specularCube,
+  'specular-cylinder-vertical':
+    BUILTIN_SCENE_OBJECT_IDS.specularCylinderVertical,
+  'specular-cylinder-horizontal':
+    BUILTIN_SCENE_OBJECT_IDS.specularCylinderHorizontal,
+  'specular-train': BUILTIN_SCENE_OBJECT_IDS.specularTrain,
+};
+
+function showcaseObjectForSceneId(id: SceneObjectId): ShowcaseObjectId | null {
+  return (
+    (Object.entries(SHOWCASE_SCENE_OBJECT_IDS) as [ShowcaseObjectId, SceneObjectId][])
+      .find(([, runtimeId]) => runtimeId === id)?.[0] ?? null
+  );
 }
 
 export class PainterlyShaderScene {
@@ -4133,6 +4215,9 @@ export class PainterlyShaderScene {
   private showcaseOutlineMaterial: ReturnType<
     typeof createScreenSpaceOutlineMaterial
   > | null = null;
+  private showcaseTrainOutlineMaterial: ReturnType<
+    typeof createScreenSpaceOutlineMaterial
+  > | null = null;
   private showcaseOutlineMeshes: Record<ShowcaseObjectId, Mesh> | null = null;
   private showcaseSelectionHighlight: HighlightLayer | null = null;
   private environmentTexture: EquiRectangularCubeTexture;
@@ -4140,8 +4225,34 @@ export class PainterlyShaderScene {
   private skyboxMaterial: StandardMaterial;
   private skyboxId: MeadowSkyboxId;
   private selectedShowcaseObject: ShowcaseObjectId | null = null;
+  private selectedSceneObjectIds: SceneObjectId[] = [];
+  private sceneViewportToolMode: SceneViewportToolMode = 'select';
   private showcasePreviewMode: ShowcasePreviewMode = 'composite';
   private onShowcaseSelectionChange: (objectId: ShowcaseObjectId | null) => void;
+  private onSceneObjectPick: (
+    objectId: SceneObjectId | null,
+    modifiers: SceneSelectionModifiers,
+  ) => void;
+  private projectScene: ProjectSceneV1 | null = null;
+  private onSceneObjectTransformsChange: (
+    transforms: Readonly<Record<string, ProjectTransformV1>>,
+  ) => void;
+  private sceneRuntimeHandles = new Map<SceneObjectId, SceneRuntimeHandle>();
+  private sceneTransformDrag: {
+    activeId: SceneObjectId;
+    pivot: ProjectTransformV1;
+    transforms: Map<SceneObjectId, ProjectTransformV1>;
+  } | null = null;
+  private placementBuiltin: BuiltinSceneObjectKind | null = null;
+  private placementPreview: SceneRuntimeHandle | null = null;
+  private placementPosition: ProjectVector3 = [0, 0, 0];
+  private onSceneObjectPlacement: (
+    builtin: BuiltinSceneObjectKind,
+    position: ProjectVector3,
+  ) => void;
+  private showcaseObjectVisibility = Object.fromEntries(
+    SHOWCASE_OBJECT_IDS.map((id) => [id, true]),
+  ) as Record<ShowcaseObjectId, boolean>;
   private showcaseProbeScheduler: ShowcaseProbeScheduler<ShowcaseObjectId> | null =
     null;
   private showcaseProbeCaptureCallbacks = new Map<
@@ -4241,6 +4352,13 @@ export class PainterlyShaderScene {
     this.onWorldEditorChange = options.onWorldEditorChange ?? (() => {});
     this.onShowcaseMaterialChange = options.onShowcaseMaterialChange ?? (() => {});
     this.onShowcaseSelectionChange = options.onShowcaseSelectionChange ?? (() => {});
+    this.onSceneObjectPick = options.onSceneObjectPick ?? (() => {});
+    this.onSceneObjectTransformsChange =
+      options.onSceneObjectTransformsChange ?? (() => {});
+    this.onSceneObjectPlacement = options.onSceneObjectPlacement ?? (() => {});
+    this.projectScene = options.initialProjectScene
+      ? structuredClone(options.initialProjectScene)
+      : null;
     this.config = structuredClone(initialConfig);
     this.postProcessingSettings = structuredClone(initialConfig.postProcessing);
     this.worldEditorState =
@@ -4539,6 +4657,11 @@ export class PainterlyShaderScene {
     this.editorCube.edgesColor = new Color4(1, 0.78, 0.35, 0.9);
     this.editorCube.edgesWidth = 1.5;
     this.applyEditorCubeTransform();
+    this.registerCanonicalSceneObject(
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+      this.editorCube,
+      [this.editorCube],
+    );
 
     // Use a scene-owned utility layer. The shared Babylon default can belong
     // to another canvas when the blade-model preview creates its own engine,
@@ -4568,8 +4691,10 @@ export class PainterlyShaderScene {
     // Instantiate both gizmos up front so their drag observers survive tool
     // switches. Only the active one is left enabled below.
     this.editorCubeGizmos.positionGizmoEnabled = true;
+    this.editorCubeGizmos.rotationGizmoEnabled = true;
     this.editorCubeGizmos.scaleGizmoEnabled = true;
     const positionGizmo = this.editorCubeGizmos.gizmos.positionGizmo;
+    const rotationGizmo = this.editorCubeGizmos.gizmos.rotationGizmo;
     const scaleGizmo = this.editorCubeGizmos.gizmos.scaleGizmo;
     const makeHandleHoverObvious = (material: StandardMaterial): void => {
       // Babylon already swaps to this material when its utility-layer
@@ -4619,6 +4744,7 @@ export class PainterlyShaderScene {
       ])
         prepareHandleHover(axis);
       positionGizmo.onDragStartObservable.add(() => {
+        this.beginSceneTransformDrag();
         this.canvas.style.cursor = 'grabbing';
       });
       positionGizmo.onDragObservable.add(() =>
@@ -4627,6 +4753,25 @@ export class PainterlyShaderScene {
       positionGizmo.onDragEndObservable.add(() => {
         this.captureAttachedEditorTransform(true);
         this.canvas.style.cursor = positionGizmo.isHovered ? 'grab' : '';
+      });
+    }
+    if (rotationGizmo) {
+      for (const axis of [
+        rotationGizmo.xGizmo,
+        rotationGizmo.yGizmo,
+        rotationGizmo.zGizmo,
+      ])
+        prepareHandleHover(axis);
+      rotationGizmo.onDragStartObservable.add(() => {
+        this.beginSceneTransformDrag();
+        this.canvas.style.cursor = 'grabbing';
+      });
+      rotationGizmo.onDragObservable.add(() =>
+        this.captureAttachedEditorTransform(),
+      );
+      rotationGizmo.onDragEndObservable.add(() => {
+        this.captureAttachedEditorTransform(true);
+        this.canvas.style.cursor = rotationGizmo.isHovered ? 'grab' : '';
       });
     }
     if (scaleGizmo) {
@@ -4639,6 +4784,7 @@ export class PainterlyShaderScene {
       ])
         prepareHandleHover(axis);
       scaleGizmo.onDragStartObservable.add(() => {
+        this.beginSceneTransformDrag();
         this.canvas.style.cursor = 'grabbing';
       });
       scaleGizmo.onDragObservable.add(() =>
@@ -4650,7 +4796,11 @@ export class PainterlyShaderScene {
       });
     }
     this.editorCubeGizmos.utilityLayer.utilityLayerScene.onPointerObservable.add(() => {
-      if (positionGizmo?.isDragging || scaleGizmo?.isDragging) return;
+      if (
+        positionGizmo?.isDragging ||
+        rotationGizmo?.isDragging ||
+        scaleGizmo?.isDragging
+      ) return;
       this.canvas.style.cursor = this.editorCubeGizmos.isHovered ? 'grab' : '';
     });
     const forwardEditorGizmoPointer = (
@@ -4965,6 +5115,7 @@ export class PainterlyShaderScene {
       editorPointerOptions,
     );
     this.editorCubeGizmos.positionGizmoEnabled = this.worldEditorState.cube.tool === 'move';
+    this.editorCubeGizmos.rotationGizmoEnabled = false;
     this.editorCubeGizmos.scaleGizmoEnabled = this.worldEditorState.cube.tool === 'scale';
     this.editorCubeGizmos.onAttachedToMeshObservable.add((mesh) => {
       if (this.previewState.layerId !== null) return;
@@ -4991,6 +5142,12 @@ export class PainterlyShaderScene {
       .then((prop) => {
         this.rustedCar = prop;
         this.relicReady = true;
+        this.registerCanonicalSceneObject(
+          BUILTIN_SCENE_OBJECT_IDS.rustingRelic,
+          prop.root,
+          prop.meshes,
+        );
+        if (this.projectScene) this.setProjectScene(this.projectScene);
         this.applyEditorObjectVisibility();
         this.invalidateShowcaseProbes();
       })
@@ -5008,6 +5165,12 @@ export class PainterlyShaderScene {
       .then((prop) => {
         this.stopSign = prop;
         this.stopSignReady = true;
+        this.registerCanonicalSceneObject(
+          BUILTIN_SCENE_OBJECT_IDS.rustyStopSign,
+          prop.root,
+          prop.meshes,
+        );
+        if (this.projectScene) this.setProjectScene(this.projectScene);
         this.applyEditorObjectVisibility();
         this.invalidateShowcaseProbes();
       })
@@ -5026,6 +5189,11 @@ export class PainterlyShaderScene {
     this.interactionSphere.isPickable = true;
     this.interactionSphere.receiveShadows = true;
     this.shadowGenerator.addShadowCaster(this.interactionSphere);
+    this.registerCanonicalSceneObject(
+      BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
+      this.interactionSphere,
+      [this.interactionSphere],
+    );
 
     this.clearInteractionTrailData();
     this.interactionTrailTexture = new RawTexture(
@@ -5058,6 +5226,7 @@ export class PainterlyShaderScene {
     });
     if (options.showcaseEnabled !== false) this.createShowcaseObjects();
     this.applyEditorObjectVisibility();
+    if (this.projectScene) this.setProjectScene(this.projectScene);
     this.sceneInstrumentation = new SceneInstrumentation(this.scene);
     this.sceneInstrumentation.captureFrameTime = true;
     this.engineInstrumentation = new EngineInstrumentation(this.engine);
@@ -5127,6 +5296,14 @@ export class PainterlyShaderScene {
       'specular-train': train,
     };
     this.applyShowcaseTransforms();
+    for (const objectId of SHOWCASE_OBJECT_IDS) {
+      const mesh = this.showcaseMeshes[objectId];
+      this.registerCanonicalSceneObject(
+        SHOWCASE_SCENE_OBJECT_IDS[objectId],
+        mesh,
+        [mesh],
+      );
+    }
     for (const mesh of Object.values(this.showcaseMeshes)) {
       mesh.isPickable = true;
       mesh.receiveShadows = true;
@@ -5229,6 +5406,13 @@ export class PainterlyShaderScene {
       pointerOptions,
     );
     this.canvas.addEventListener(
+      'pointermove',
+      () => {
+        this.updatePlacementPreviewFromPointer();
+      },
+      pointerOptions,
+    );
+    this.canvas.addEventListener(
       'pointerup',
       (event) => {
         if (!pointerStart || pointerStart.pointerId !== event.pointerId) return;
@@ -5238,14 +5422,24 @@ export class PainterlyShaderScene {
         );
         pointerStart = null;
         if (moved > 5) return;
+        if (this.placementBuiltin) {
+          const position = this.updatePlacementPreviewFromPointer();
+          if (position) {
+            this.onSceneObjectPlacement(this.placementBuiltin, position);
+          }
+          return;
+        }
         const pickedMesh = this.scene.pick(
           this.scene.pointerX,
           this.scene.pointerY,
-          (mesh) => SHOWCASE_OBJECT_IDS.some((id) => this.showcaseMeshes?.[id] === mesh),
+          (mesh) => this.pickedSceneObjectId(mesh) !== null,
         )?.pickedMesh ?? null;
-        const objectId =
-          SHOWCASE_OBJECT_IDS.find((id) => this.showcaseMeshes?.[id] === pickedMesh) ?? null;
-        this.setSelectedShowcaseObject(objectId);
+        const runtimeId = this.pickedSceneObjectId(pickedMesh);
+        this.onSceneObjectPick(runtimeId, {
+          shiftKey: event.shiftKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+        });
       },
       pointerOptions,
     );
@@ -5274,7 +5468,10 @@ export class PainterlyShaderScene {
     outline.rotation.set(0, 0, 0);
     outline.rotationQuaternion = null;
     outline.scaling.setAll(1);
-    outline.material = this.showcaseOutlineMaterial;
+    outline.material =
+      objectId === 'specular-train' && this.showcaseTrainOutlineMaterial
+        ? this.showcaseTrainOutlineMaterial
+        : this.showcaseOutlineMaterial;
     outline.isPickable = false;
     outline.receiveShadows = false;
     outline.setEnabled(false);
@@ -5329,6 +5526,15 @@ export class PainterlyShaderScene {
         positions[index + 1] = (positions[index + 1]! - minimumY) * scale;
         positions[index + 2] = (positions[index + 2]! - centerZ) * scale;
       }
+      if (!geometry.indices || geometry.indices.length === 0) {
+        throw new Error('the GLB contains no triangle indices');
+      }
+      // This geometry is baked out of glTF's hierarchy into a fresh Babylon
+      // mesh, so regenerate its normals using the target scene's handedness
+      // and winding convention. This also removes a few inconsistent authored
+      // normals that the reflective shader makes especially noticeable.
+      geometry.normals = [];
+      VertexData.ComputeNormals(positions, geometry.indices, geometry.normals);
       geometry.applyToMesh(target, false);
     } finally {
       container.dispose();
@@ -5336,6 +5542,8 @@ export class PainterlyShaderScene {
 
     if (this.showcaseOutlineMeshes) {
       this.showcaseOutlineMeshes['specular-train'].dispose();
+      this.showcaseTrainOutlineMaterial =
+        createScreenSpaceOutlineMaterial(this.scene);
       this.showcaseOutlineMeshes['specular-train'] =
         this.createShowcaseOutlineMesh('specular-train', target);
     }
@@ -5434,6 +5642,13 @@ export class PainterlyShaderScene {
       painterly.params.borderColor,
       painterly.params.borderThicknessPixels,
     );
+    if (this.showcaseTrainOutlineMaterial) {
+      applyScreenSpaceOutlineParams(
+        this.showcaseTrainOutlineMaterial,
+        painterly.params.borderColor,
+        painterly.params.borderThicknessPixels,
+      );
+    }
     const needsFullSourceColor =
       finalFilterActive ||
       this.showcaseEffectsPipeline.currentDebugView === 'source-color' ||
@@ -5614,6 +5829,371 @@ export class PainterlyShaderScene {
     this.invalidateShowcaseProbes(moved);
   }
 
+  private registerCanonicalSceneObject(
+    objectId: SceneObjectId,
+    root: TransformNode,
+    pickMeshes: readonly AbstractMesh[],
+  ): void {
+    const object = this.projectScene?.objects[objectId];
+    const euler = root.rotationQuaternion?.toEulerAngles() ?? root.rotation;
+    const transform = object?.transform;
+    const positionOffset = transform
+      ? root.position.subtract(Vector3.FromArray(transform.position))
+      : Vector3.Zero();
+    const rotationOffset = transform
+      ? euler.subtract(Vector3.FromArray(transform.rotation))
+      : Vector3.Zero();
+    const scaleFactor = transform
+      ? new Vector3(
+          root.scaling.x / Math.max(0.0001, transform.scale[0]),
+          root.scaling.y / Math.max(0.0001, transform.scale[1]),
+          root.scaling.z / Math.max(0.0001, transform.scale[2]),
+        )
+      : Vector3.One();
+    for (const mesh of pickMeshes) mesh.isPickable = true;
+    this.sceneRuntimeHandles.set(objectId, {
+      objectId,
+      sourceKey: object ? sceneSourceKey(object) : `canonical:${objectId}`,
+      root,
+      pickMeshes: [...pickMeshes],
+      positionOffset,
+      rotationOffset,
+      scaleFactor,
+      owned: false,
+    });
+    if (
+      this.placementBuiltin &&
+      BUILTIN_SOURCE_SCENE_IDS[this.placementBuiltin] === objectId &&
+      !this.placementPreview
+    ) {
+      this.createPlacementPreview();
+    }
+  }
+
+  private createPlacementPreview(): void {
+    if (!this.placementBuiltin || this.placementPreview) return;
+    const template = this.sceneRuntimeHandles.get(
+      BUILTIN_SOURCE_SCENE_IDS[this.placementBuiltin],
+    );
+    if (!template) return;
+    const root = template.root.clone('project-placement-preview', null, false);
+    if (!root) return;
+    const pickMeshes = [
+      ...(root instanceof AbstractMesh ? [root] : []),
+      ...root.getChildMeshes(false),
+    ];
+    root.setEnabled(true);
+    for (const mesh of pickMeshes) {
+      mesh.setEnabled(true);
+      mesh.isPickable = false;
+    }
+    this.placementPreview = {
+      objectId: template.objectId,
+      sourceKey: template.sourceKey,
+      root,
+      pickMeshes,
+      positionOffset: template.positionOffset.clone(),
+      rotationOffset: template.rotationOffset.clone(),
+      scaleFactor: template.scaleFactor.clone(),
+      owned: true,
+    };
+    const source = this.projectScene?.objects[template.objectId];
+    this.applyRuntimeTransform(this.placementPreview, {
+      position: [...this.placementPosition],
+      rotation: source ? [...source.transform.rotation] : [0, 0, 0],
+      scale: source ? [...source.transform.scale] : [1, 1, 1],
+    });
+  }
+
+  setPlacementMode(builtin: BuiltinSceneObjectKind | null): void {
+    this.placementPreview?.root.dispose(false);
+    this.placementPreview = null;
+    this.placementBuiltin = builtin;
+    this.placementPosition = [
+      this.camera.target.x,
+      0,
+      this.camera.target.z,
+    ];
+    if (builtin) this.createPlacementPreview();
+  }
+
+  private updatePlacementPreviewFromPointer(): ProjectVector3 | null {
+    if (!this.placementBuiltin) return null;
+    const point = this.scene.pick(
+      this.scene.pointerX,
+      this.scene.pointerY,
+      (mesh) => mesh === this.terrain,
+    )?.pickedPoint;
+    if (!point) return null;
+    this.placementPosition = [point.x, point.y, point.z];
+    this.createPlacementPreview();
+    if (this.placementPreview) {
+      const transform = this.readRuntimeTransform(this.placementPreview);
+      transform.position = [...this.placementPosition];
+      this.applyRuntimeTransform(this.placementPreview, transform);
+    }
+    return [...this.placementPosition];
+  }
+
+  private createSceneRuntimeHandle(
+    object: ProjectSceneObjectV1,
+  ): SceneRuntimeHandle | null {
+    if (object.source.kind === 'group') {
+      return {
+        objectId: object.id,
+        sourceKey: sceneSourceKey(object),
+        root: new TransformNode(`project-${object.id}`, this.scene),
+        pickMeshes: [],
+        positionOffset: Vector3.Zero(),
+        rotationOffset: Vector3.Zero(),
+        scaleFactor: Vector3.One(),
+        owned: true,
+      };
+    }
+    const templateId = BUILTIN_SOURCE_SCENE_IDS[object.source.builtin];
+    const template = this.sceneRuntimeHandles.get(templateId);
+    if (!template) return null;
+    const root = template.root.clone(`project-${object.id}`, null, false);
+    if (!root) return null;
+    const pickMeshes = [
+      ...(root instanceof AbstractMesh ? [root] : []),
+      ...root.getChildMeshes(false),
+    ];
+    root.setEnabled(true);
+    for (const mesh of pickMeshes) {
+      mesh.setEnabled(true);
+      mesh.isPickable = true;
+      mesh.receiveShadows = true;
+      this.shadowGenerator.addShadowCaster(mesh);
+    }
+    return {
+      objectId: object.id,
+      sourceKey: sceneSourceKey(object),
+      root,
+      pickMeshes,
+      positionOffset: template.positionOffset.clone(),
+      rotationOffset: template.rotationOffset.clone(),
+      scaleFactor: template.scaleFactor.clone(),
+      owned: true,
+    };
+  }
+
+  private sceneObjectVisible(object: ProjectSceneObjectV1): boolean {
+    if (!object.visible || this.previewState.layerId !== null) return false;
+    let parentId = object.parentId;
+    while (parentId) {
+      const parent = this.projectScene?.objects[parentId];
+      if (!parent || !parent.visible) return false;
+      parentId = parent.parentId;
+    }
+    return true;
+  }
+
+  private applyRuntimeTransform(
+    handle: SceneRuntimeHandle,
+    transform: ProjectTransformV1,
+  ): void {
+    handle.root.position.set(
+      transform.position[0] + handle.positionOffset.x,
+      transform.position[1] + handle.positionOffset.y,
+      transform.position[2] + handle.positionOffset.z,
+    );
+    handle.root.rotationQuaternion = null;
+    handle.root.rotation.set(
+      transform.rotation[0] + handle.rotationOffset.x,
+      transform.rotation[1] + handle.rotationOffset.y,
+      transform.rotation[2] + handle.rotationOffset.z,
+    );
+    handle.root.scaling.set(
+      transform.scale[0] * handle.scaleFactor.x,
+      transform.scale[1] * handle.scaleFactor.y,
+      transform.scale[2] * handle.scaleFactor.z,
+    );
+    handle.root.computeWorldMatrix(true);
+  }
+
+  private readRuntimeTransform(
+    handle: SceneRuntimeHandle,
+  ): ProjectTransformV1 {
+    const euler = handle.root.rotationQuaternion?.toEulerAngles() ?? handle.root.rotation;
+    return {
+      position: [
+        handle.root.position.x - handle.positionOffset.x,
+        handle.root.position.y - handle.positionOffset.y,
+        handle.root.position.z - handle.positionOffset.z,
+      ],
+      rotation: [
+        euler.x - handle.rotationOffset.x,
+        euler.y - handle.rotationOffset.y,
+        euler.z - handle.rotationOffset.z,
+      ],
+      scale: [
+        handle.root.scaling.x / Math.max(0.0001, handle.scaleFactor.x),
+        handle.root.scaling.y / Math.max(0.0001, handle.scaleFactor.y),
+        handle.root.scaling.z / Math.max(0.0001, handle.scaleFactor.z),
+      ],
+    };
+  }
+
+  setProjectScene(scene: ProjectSceneV1): void {
+    this.projectScene = structuredClone(scene);
+    for (const [id, handle] of this.sceneRuntimeHandles) {
+      const object = this.projectScene.objects[id];
+      if (!handle.owned && !object) handle.root.setEnabled(false);
+      if (handle.owned && (!object || handle.sourceKey !== sceneSourceKey(object))) {
+        this.showcaseSelectionHighlight?.removeAllMeshes();
+        handle.root.dispose(false);
+        this.sceneRuntimeHandles.delete(id);
+      }
+    }
+    for (const object of Object.values(this.projectScene.objects)) {
+      let handle = this.sceneRuntimeHandles.get(object.id);
+      if (!handle) {
+        handle = this.createSceneRuntimeHandle(object) ?? undefined;
+        if (handle) this.sceneRuntimeHandles.set(object.id, handle);
+      }
+      if (!handle) continue;
+      this.applyRuntimeTransform(handle, object.transform);
+      handle.root.setEnabled(this.sceneObjectVisible(object));
+    }
+    this.setSceneObjectSelection(
+      this.selectedSceneObjectIds,
+      this.sceneViewportToolMode,
+    );
+  }
+
+  private pickedSceneObjectId(mesh: AbstractMesh | null): SceneObjectId | null {
+    if (!mesh) return null;
+    for (const [id, handle] of this.sceneRuntimeHandles) {
+      if (!handle.root.isEnabled()) continue;
+      if (
+        handle.root === mesh ||
+        handle.pickMeshes.includes(mesh) ||
+        mesh.isDescendantOf(handle.root)
+      ) return id;
+    }
+    return null;
+  }
+
+  private sceneDescendants(id: SceneObjectId): SceneObjectId[] {
+    if (!this.projectScene) return [];
+    const descendants: SceneObjectId[] = [];
+    const visit = (parentId: SceneObjectId): void => {
+      for (const object of Object.values(this.projectScene!.objects)) {
+        if (object.parentId !== parentId) continue;
+        descendants.push(object.id);
+        visit(object.id);
+      }
+    };
+    visit(id);
+    return descendants;
+  }
+
+  private transformDragIds(activeId: SceneObjectId): SceneObjectId[] {
+    if (!this.projectScene) return [activeId];
+    const selected = new Set(this.selectedSceneObjectIds);
+    selected.add(activeId);
+    const roots = [...selected].filter((id) => {
+      let parentId = this.projectScene!.objects[id]?.parentId ?? null;
+      while (parentId) {
+        if (selected.has(parentId)) return false;
+        parentId = this.projectScene!.objects[parentId]?.parentId ?? null;
+      }
+      return true;
+    });
+    return [...new Set(roots.flatMap((id) => [id, ...this.sceneDescendants(id)]))];
+  }
+
+  private attachedSceneObjectId(): SceneObjectId | null {
+    const attached = this.editorCubeGizmos.attachedNode;
+    if (!attached) return null;
+    for (const [id, handle] of this.sceneRuntimeHandles) {
+      if (handle.root === attached) return id;
+    }
+    return null;
+  }
+
+  private beginSceneTransformDrag(): void {
+    const activeId = this.attachedSceneObjectId();
+    if (!activeId || !this.projectScene) return;
+    const object = this.projectScene.objects[activeId];
+    if (!object) return;
+    const transforms = new Map<SceneObjectId, ProjectTransformV1>();
+    for (const id of this.transformDragIds(activeId)) {
+      const transform = this.projectScene.objects[id]?.transform;
+      if (transform) transforms.set(id, structuredClone(transform));
+    }
+    this.sceneTransformDrag = {
+      activeId,
+      pivot: structuredClone(object.transform),
+      transforms,
+    };
+  }
+
+  private previewSceneTransformDrag(): void {
+    const drag = this.sceneTransformDrag;
+    if (!drag) return;
+    const activeHandle = this.sceneRuntimeHandles.get(drag.activeId);
+    if (!activeHandle) return;
+    const active = this.readRuntimeTransform(activeHandle);
+    const deltaPosition = active.position.map(
+      (value, axis) => value - drag.pivot.position[axis]!,
+    );
+    const deltaRotation = active.rotation.map(
+      (value, axis) => value - drag.pivot.rotation[axis]!,
+    );
+    const scaleRatio = active.scale.map(
+      (value, axis) => value / Math.max(0.0001, drag.pivot.scale[axis]!),
+    );
+    const rotationMatrix = Matrix.RotationYawPitchRoll(
+      deltaRotation[1]!,
+      deltaRotation[0]!,
+      deltaRotation[2]!,
+    );
+    for (const [id, initial] of drag.transforms) {
+      const next = structuredClone(initial);
+      if (this.sceneViewportToolMode === 'move') {
+        next.position = next.position.map(
+          (value, axis) => value + deltaPosition[axis]!,
+        ) as ProjectTransformV1['position'];
+      } else if (this.sceneViewportToolMode === 'rotate') {
+        next.rotation = next.rotation.map(
+          (value, axis) => value + deltaRotation[axis]!,
+        ) as ProjectTransformV1['rotation'];
+        const relative = Vector3.FromArray(initial.position).subtract(
+          Vector3.FromArray(drag.pivot.position),
+        );
+        const rotated = Vector3.TransformCoordinates(relative, rotationMatrix).add(
+          Vector3.FromArray(drag.pivot.position),
+        );
+        next.position = [rotated.x, rotated.y, rotated.z];
+      } else if (this.sceneViewportToolMode === 'scale') {
+        next.scale = next.scale.map(
+          (value, axis) => Math.max(0.01, value * scaleRatio[axis]!),
+        ) as ProjectTransformV1['scale'];
+        next.position = next.position.map(
+          (value, axis) =>
+            drag.pivot.position[axis]! +
+            (value - drag.pivot.position[axis]!) * scaleRatio[axis]!,
+        ) as ProjectTransformV1['position'];
+      }
+      const handle = this.sceneRuntimeHandles.get(id);
+      if (handle) this.applyRuntimeTransform(handle, next);
+    }
+  }
+
+  private endSceneTransformDrag(): void {
+    if (!this.sceneTransformDrag) return;
+    this.previewSceneTransformDrag();
+    const transforms: Record<string, ProjectTransformV1> = {};
+    for (const id of this.sceneTransformDrag.transforms.keys()) {
+      const handle = this.sceneRuntimeHandles.get(id);
+      if (handle) transforms[id] = this.readRuntimeTransform(handle);
+    }
+    this.sceneTransformDrag = null;
+    this.onSceneObjectTransformsChange(transforms);
+  }
+
   private captureShowcasePosition(
     objectId: ShowcaseObjectId,
     invalidateProbe = false,
@@ -5649,25 +6229,70 @@ export class PainterlyShaderScene {
   }
 
   setSelectedShowcaseObject(objectId: ShowcaseObjectId | null): void {
-    const selected =
-      objectId && this.showcaseMeshes?.[objectId]?.isEnabled() ? objectId : null;
-    if (selected === this.selectedShowcaseObject) return;
-    this.selectedShowcaseObject = selected;
+    const runtimeId = objectId ? SHOWCASE_SCENE_OBJECT_IDS[objectId] : null;
+    this.setSceneObjectSelection(runtimeId ? [runtimeId] : [], 'move');
+    this.onShowcaseSelectionChange(this.selectedShowcaseObject);
+  }
+
+  setSceneObjectSelection(
+    objectIds: readonly SceneObjectId[],
+    toolMode: SceneViewportToolMode = this.sceneViewportToolMode,
+  ): void {
+    this.selectedSceneObjectIds = [...new Set(objectIds)];
+    this.sceneViewportToolMode = toolMode;
+    const activeId = this.selectedSceneObjectIds.at(-1) ?? null;
+    const selectedShowcaseObjects = this.selectedSceneObjectIds
+      .map(showcaseObjectForSceneId)
+      .filter((id): id is ShowcaseObjectId => id !== null)
+      .filter((id) => this.showcaseMeshes?.[id]?.isEnabled());
+    const activeShowcaseObject = activeId
+      ? showcaseObjectForSceneId(activeId)
+      : null;
+    this.selectedShowcaseObject =
+      activeShowcaseObject && selectedShowcaseObjects.includes(activeShowcaseObject)
+        ? activeShowcaseObject
+        : null;
+    this.editorCubeSelected =
+      activeId === BUILTIN_SCENE_OBJECT_IDS.editorCube &&
+      this.worldEditorState.cube.visible;
     this.showcaseSelectionHighlight?.removeAllMeshes();
-    if (selected && this.showcaseMeshes) {
-      this.showcaseSelectionHighlight?.addMesh(
-        this.showcaseMeshes[selected],
-        Color3.FromHexString('#e8ff9a'),
-      );
-      this.editorCubeSelected = false;
-      this.editorCubeGizmos.positionGizmoEnabled = true;
-      this.editorCubeGizmos.scaleGizmoEnabled = false;
-      this.editorCubeGizmos.attachToMesh(this.showcaseMeshes[selected]);
-    } else if (this.attachedShowcaseObject()) {
-      this.editorCubeGizmos.attachToMesh(null);
+    for (const selectedId of this.selectedSceneObjectIds) {
+      const handle = this.sceneRuntimeHandles.get(selectedId);
+      if (!handle?.root.isEnabled()) continue;
+      for (const mesh of handle.pickMeshes) {
+        if (!(mesh instanceof Mesh)) continue;
+        this.showcaseSelectionHighlight?.addMesh(
+          mesh,
+          Color3.FromHexString('#e8ff9a'),
+        );
+      }
     }
+    const activeHandle = activeId
+      ? this.sceneRuntimeHandles.get(activeId)
+      : null;
+    this.editorCubeGizmos.positionGizmoEnabled = toolMode === 'move';
+    this.editorCubeGizmos.rotationGizmoEnabled = toolMode === 'rotate';
+    this.editorCubeGizmos.scaleGizmoEnabled = toolMode === 'scale';
+    this.editorCubeGizmos.attachToNode(
+      activeHandle?.root.isEnabled() && toolMode !== 'select'
+        ? activeHandle.root
+        : null,
+    );
     this.applyShowcaseMaterials();
-    this.onShowcaseSelectionChange(selected);
+  }
+
+  setShowcaseObjectVisibility(
+    visibility: Readonly<Record<ShowcaseObjectId, boolean>>,
+  ): void {
+    this.showcaseObjectVisibility = {
+      ...this.showcaseObjectVisibility,
+      ...visibility,
+    };
+    this.applyEditorObjectVisibility();
+    this.setSceneObjectSelection(
+      this.selectedSceneObjectIds,
+      this.sceneViewportToolMode,
+    );
   }
 
   private advanceInteractionSphere(deltaSeconds: number): void {
@@ -5839,6 +6464,11 @@ export class PainterlyShaderScene {
   }
 
   private captureAttachedEditorTransform(invalidateShowcaseProbe = false): void {
+    if (this.sceneTransformDrag) {
+      if (invalidateShowcaseProbe) this.endSceneTransformDrag();
+      else this.previewSceneTransformDrag();
+      return;
+    }
     const objectId = this.attachedShowcaseObject();
     if (objectId)
       this.captureShowcasePosition(objectId, invalidateShowcaseProbe);
@@ -5874,6 +6504,7 @@ export class PainterlyShaderScene {
       available &&
       this.worldEditorState.showcaseObjectsVisible &&
       this.selectedShowcaseObject &&
+      this.sceneViewportToolMode === 'move' &&
       this.showcaseMeshes?.[this.selectedShowcaseObject]
     ) {
       this.editorCubeGizmos.positionGizmoEnabled = true;
@@ -5881,11 +6512,15 @@ export class PainterlyShaderScene {
       this.editorCubeGizmos.attachToMesh(
         this.showcaseMeshes[this.selectedShowcaseObject],
       );
-    } else if (cubeVisible && this.editorCubeSelected) {
+    } else if (
+      cubeVisible &&
+      this.editorCubeSelected &&
+      this.sceneViewportToolMode !== 'select'
+    ) {
       this.editorCubeGizmos.positionGizmoEnabled =
-        this.worldEditorState.cube.tool === 'move';
+        this.sceneViewportToolMode === 'move';
       this.editorCubeGizmos.scaleGizmoEnabled =
-        this.worldEditorState.cube.tool === 'scale';
+        this.sceneViewportToolMode === 'scale';
       this.editorCubeGizmos.attachToMesh(this.editorCube);
     } else {
       this.editorCubeGizmos.attachToMesh(null);
@@ -5894,9 +6529,13 @@ export class PainterlyShaderScene {
     if (this.showcaseMeshes) {
       const showcaseVisible =
         available && this.worldEditorState.showcaseObjectsVisible;
-      for (const mesh of Object.values(this.showcaseMeshes))
-        mesh.setEnabled(showcaseVisible);
-      if (showcaseVisible) this.ensureShowcaseTrainLoaded();
+      for (const objectId of SHOWCASE_OBJECT_IDS)
+        this.showcaseMeshes[objectId].setEnabled(
+          showcaseVisible && this.showcaseObjectVisibility[objectId],
+        );
+      if (showcaseVisible) {
+        this.ensureShowcaseTrainLoaded();
+      }
       if (!showcaseVisible) this.setSelectedShowcaseObject(null);
       this.applyShowcaseMaterials();
     }

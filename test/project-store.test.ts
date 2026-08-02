@@ -14,7 +14,11 @@ import {
   selectWorldEditorState,
 } from '../src/project/compatibility.js';
 import { createDefaultProject } from '../src/project/default-project.js';
-import { runtimeId } from '../src/project/ids.js';
+import {
+  BUILTIN_SCENE_OBJECT_IDS,
+  runtimeId,
+} from '../src/project/ids.js';
+import { deleteSceneObjects } from '../src/project/scene-operations.js';
 import {
   PROJECT_RECOVERY_ENVELOPE_VERSION,
   PROJECT_RECOVERY_STORAGE_KEY,
@@ -219,6 +223,21 @@ describe('project compatibility adapters', () => {
     replaceShowcaseCompatibilitySlice(project, slice);
     assert.deepEqual(selectShowcaseMaterialState(project), showcase);
     assert.equal(selectWorldEditorState(project).showcaseObjectsVisible, true);
+  });
+
+  it('degrades safely when canonical objects are deleted by the scene editor', () => {
+    const project = createDefaultProject({ id: PROJECT_ID });
+    deleteSceneObjects(project.scene, [
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+      BUILTIN_SCENE_OBJECT_IDS.specularSphere,
+    ]);
+
+    assert.equal(selectWorldEditorState(project).cube.visible, false);
+    assert.equal(
+      selectShowcaseMaterialState(project).assignments['specular-sphere'],
+      'painterly-specular',
+    );
+    applyWorldEditorStateToScene(project.scene, createDefaultWorldEditorState());
   });
 });
 

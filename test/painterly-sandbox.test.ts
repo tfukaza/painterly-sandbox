@@ -529,12 +529,16 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.doesNotMatch(terrainPlugin, /painterlyGroundEmission/);
   });
 
-  it('splits the workspace between the viewport and current node canvas', () => {
+  it('keeps the viewport inside a persistent four-region editor shell', () => {
     const app = fs.readFileSync('src/ui/App.svelte', 'utf8');
     const nodeCanvas = fs.readFileSync('src/ui/NodeCanvasPane.svelte', 'utf8');
-    assert.match(app, /data-view-mode={viewMode}/);
+    assert.doesNotMatch(app, /data-view-mode={viewMode}/);
+    assert.match(app, /<OutlinerPane/);
     assert.match(app, /<ViewportPane/);
+    assert.match(app, /<InspectorPane/);
+    assert.match(app, /class="asset-editor-dock"/);
     assert.match(app, /<NodeCanvasPane/);
+    assert.match(app, /assetEditor\.target\.kind === 'material'/);
     assert.match(nodeCanvas, /<GlobalSettingsSidebar/);
     assert.match(nodeCanvas, /<OutputNode/);
     assert.match(nodeCanvas, /<LayerNode/);
@@ -549,7 +553,7 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.match(viewMode, /get\('dev'\) === 'true'/);
     assert.match(viewMode, /appMode === 'public'\) return 'preview'/);
     assert.match(app, /initialAppMode\(window\.location\.search\)/);
-    assert.match(app, /initialViewMode\(window\.location\.search, appMode\)/);
+    assert.doesNotMatch(app, /initialViewMode\(/);
     assert.match(app, /introVisible = appMode === 'public'/);
     assert.match(app, /<IntroOverlay/);
     assert.match(overlay, /background: #101110/);

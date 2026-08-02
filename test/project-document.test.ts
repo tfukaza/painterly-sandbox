@@ -36,7 +36,7 @@ describe('project document foundation', () => {
     assert.equal(project.formatVersion, PROJECT_DOCUMENT_VERSION);
     assert.equal(project.id, TEST_PROJECT_ID);
     assert.equal(project.name, 'Phase 1A Test');
-    assert.equal(project.scene.version, 1);
+    assert.equal(project.scene.version, 2);
     assert.equal(project.terrain.version, 1);
     assert.equal(project.materials.version, 1);
     assert.equal(project.scatter.version, 1);
@@ -47,6 +47,7 @@ describe('project document foundation', () => {
       createDefaultGraph().version,
     );
     assert.ok(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]);
+    assert.ok(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.specularTrain]);
     assert.ok(
       project.materials.assets[
         BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular
@@ -162,7 +163,7 @@ describe('project document foundation', () => {
     assert.equal(validateProjectDocument(empty.project).ok, true);
   });
 
-  it('migrates the unversioned-section v0 draft sequentially to v1', () => {
+  it('migrates the unversioned-section v0 draft sequentially to v2', () => {
     const current = createDefaultProject({ id: TEST_PROJECT_ID });
     const draft = structuredClone(current) as unknown as Record<string, unknown>;
     draft.formatVersion = 0;
@@ -182,6 +183,23 @@ describe('project document foundation', () => {
     assert.equal(result.ok, true);
     if (result.ok) {
       assert.equal(result.migratedFrom, 0);
+      assert.deepEqual(result.project, current);
+    }
+  });
+
+  it('migrates v1 scenes with deterministic sibling order', () => {
+    const current = createDefaultProject({ id: TEST_PROJECT_ID });
+    const legacy = structuredClone(current) as unknown as Record<string, unknown>;
+    legacy.formatVersion = 1;
+    const scene = legacy.scene as Record<string, unknown>;
+    scene.version = 1;
+    const objects = scene.objects as Record<string, Record<string, unknown>>;
+    for (const object of Object.values(objects)) delete object.order;
+
+    const result = migrateProjectDocument(legacy);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.migratedFrom, 1);
       assert.deepEqual(result.project, current);
     }
   });

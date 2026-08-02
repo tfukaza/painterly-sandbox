@@ -92,6 +92,7 @@ function sceneObject(
     id,
     name,
     parentId: null,
+    order: 0,
     visible,
     source: { kind: 'builtin', builtin },
     transform,
@@ -107,6 +108,7 @@ function createScene(
   const interactionRadius = environment.interaction.sphereRadius;
   const objects: Record<string, ProjectSceneObjectV1> = {};
   const add = (object: ProjectSceneObjectV1): void => {
+    object.order = Object.keys(objects).length;
     objects[object.id] = object;
   };
 

@@ -8,15 +8,8 @@ import type {
   PainterlyShaderStutterSoak,
   TerrainPreviewState,
 } from '../generator/scene.js';
-import type {
-  EditorCubeTool,
-  WorldEditorState,
-} from '../generator/world-editor.js';
-import type { ViewMode } from './view-mode.js';
+type ToolPanel = 'camera' | 'preview' | 'debug';
 
-type ToolPanel = 'camera' | 'preview' | 'objects' | 'debug';
-
-export let viewMode: ViewMode;
 export let diagnostics: PainterlyShaderDiagnostics;
 export let debugView: TerrainDebugView;
 export let showcaseEffectsDebugView: ShowcaseEffectsDebugView | null;
@@ -24,8 +17,6 @@ export let showcaseEffectsDebugViews: readonly ShowcaseEffectsDebugView[] = [];
 export let showShowcaseEffectsDebug = false;
 export let previewState: TerrainPreviewState;
 export let previewLayers: Array<{ id: string; label: string; kind: string }> = [];
-export let worldEditorState: WorldEditorState;
-export let cubeSelected = false;
 export let autoFlyby = false;
 export let captureLabel = 'Capture PNG';
 export let profileStatus: 'idle' | 'running' | 'complete' | 'failed' = 'idle';
@@ -33,7 +24,6 @@ export let profileResult: PainterlyShaderProfileSuite | null = null;
 export let soakStatus: 'idle' | 'running' | 'complete' | 'failed' = 'idle';
 export let soakResult: PainterlyShaderStutterSoak | null = null;
 export let soakCopyLabel = 'Copy soak JSON';
-export let onCycleViewMode: () => void;
 export let onStartTour: () => void;
 export let onCameraPreset: (preset: CameraPreset) => void;
 export let onToggleFlyby: () => void;
@@ -43,16 +33,6 @@ export let onShowcaseEffectsDebugView: (event: Event) => void;
 export let onPreviewLayer: (event: Event) => void;
 export let onPreviewMotion: (kind: 'wind' | 'viewFacing', enabled: boolean) => void;
 export let onPreviewNormalDebug: (mode: TerrainPreviewState['normalDebugMode']) => void;
-export let onCubeTool: (tool: EditorCubeTool) => void;
-export let onCubeVisibility: (visible: boolean) => void;
-export let onRustedCarVisibility: (visible: boolean) => void;
-export let onStopSignVisibility: (visible: boolean) => void;
-export let onInteractionSphereVisibility: (visible: boolean) => void;
-export let onShowcaseObjectsVisibility: (visible: boolean) => void;
-export let onCubeVector: (kind: 'position' | 'size', axis: number, value: number) => void;
-export let onGroundCube: () => void;
-export let onResetCube: () => void;
-export let onDeselectCube: () => void;
 export let onRunProfiler: () => void;
 export let onToggleSoak: () => void;
 export let onCopySoak: () => void;
@@ -66,24 +46,9 @@ function togglePanel(panel: ToolPanel): void {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
-  const target = event.target;
-  const editing =
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLSelectElement ||
-    target instanceof HTMLTextAreaElement;
   if (event.key === 'Escape') {
     activePanel = null;
-    onDeselectCube();
-    return;
   }
-  if (editing || previewState.layerId !== null) return;
-  if (event.key.toLowerCase() === 'w') onCubeTool('move');
-  if (event.key.toLowerCase() === 'r') onCubeTool('scale');
-}
-
-function changeCubeVector(kind: 'position' | 'size', axis: number, event: Event): void {
-  const value = Number((event.currentTarget as HTMLInputElement).value);
-  if (Number.isFinite(value)) onCubeVector(kind, axis, value);
 }
 
 function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
@@ -121,24 +86,6 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
   <nav class="viewport-tool-rail" aria-label="Viewport tools">
     <button
       class="tool-icon"
-      aria-label="Cycle view mode"
-      title={viewMode === 'vertical'
-        ? 'Stack preview and graph'
-        : viewMode === 'horizontal'
-          ? 'Show graph preview only'
-          : 'Place preview and graph side by side'}
-      on:click={onCycleViewMode}
-    >
-      {#if viewMode === 'vertical'}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="1" /><rect x="13" y="4" width="8" height="16" rx="1" /></svg>
-      {:else if viewMode === 'horizontal'}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="8" rx="1" /><rect x="3" y="13" width="18" height="8" rx="1" /></svg>
-      {:else}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1" /></svg>
-      {/if}
-    </button>
-    <button
-      class="tool-icon"
       data-start-tour
       aria-label="Start Illustration Meadow tour"
       title="Tour: How we painted a meadow"
@@ -168,17 +115,6 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
       on:click={() => togglePanel('preview')}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></svg>
-    </button>
-    <button
-      class:active={activePanel === 'objects'}
-      class="tool-icon"
-      aria-label="Object tools"
-      aria-expanded={activePanel === 'objects'}
-      aria-controls="viewport-objects-panel"
-      title="World objects"
-      on:click={() => togglePanel('objects')}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.8 8 4.5v9.4l-8 4.5-8-4.5V7.3zM4 7.3l8 4.6 8-4.6M12 11.9v9.3" /></svg>
     </button>
     <button
       class:active={activePanel === 'debug'}
@@ -281,125 +217,6 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
             {/if}
           {/if}
         {/if}
-      </div>
-    </aside>
-  {:else if activePanel === 'objects'}
-    <aside id="viewport-objects-panel" class="viewport-tool-panel" aria-label="Object tools panel">
-      <header>
-        <div><strong>Objects</strong><small>Placement and visibility</small></div>
-        <button aria-label="Close object tools" on:click={() => (activePanel = null)}>×</button>
-      </header>
-      <div class="tool-panel-content">
-        {#if previewState.layerId}
-          <p class="tool-note">Return to Full Meadow to edit world objects.</p>
-        {/if}
-        <section>
-          <h3>Visibility</h3>
-          <label class="tool-check">
-            <input
-              type="checkbox"
-              checked={worldEditorState.cube.visible}
-              disabled={previewState.layerId !== null || soakStatus === 'running'}
-              on:change={(event) => onCubeVisibility((event.currentTarget as HTMLInputElement).checked)}
-            />
-            Editor cube
-          </label>
-          <label class="tool-check">
-            <input
-              type="checkbox"
-              checked={worldEditorState.rustedCarVisible}
-              disabled={previewState.layerId !== null || soakStatus === 'running'}
-              on:change={(event) => onRustedCarVisibility((event.currentTarget as HTMLInputElement).checked)}
-            />
-            Rusted car
-          </label>
-          <label class="tool-check">
-            <input
-              type="checkbox"
-              checked={worldEditorState.stopSignVisible}
-              disabled={previewState.layerId !== null || soakStatus === 'running'}
-              on:change={(event) => onStopSignVisibility((event.currentTarget as HTMLInputElement).checked)}
-            />
-            Stop sign
-          </label>
-          <label class="tool-check">
-            <input
-              type="checkbox"
-              checked={worldEditorState.showcaseObjectsVisible}
-              disabled={previewState.layerId !== null || soakStatus === 'running'}
-              on:change={(event) => onShowcaseObjectsVisibility((event.currentTarget as HTMLInputElement).checked)}
-            />
-            Material showcase
-          </label>
-          <label class="tool-check">
-            <input
-              type="checkbox"
-              checked={worldEditorState.interactionSphereVisible}
-              disabled={previewState.layerId !== null || soakStatus === 'running'}
-              on:change={(event) => onInteractionSphereVisibility((event.currentTarget as HTMLInputElement).checked)}
-            />
-            Interaction sphere
-          </label>
-        </section>
-        <section>
-          <h3>Cube transform</h3>
-          <div class="object-tool-modes" aria-label="Cube transform tool">
-            <button
-              class:active={cubeSelected && worldEditorState.cube.tool === 'move'}
-              aria-pressed={cubeSelected && worldEditorState.cube.tool === 'move'}
-              disabled={!worldEditorState.cube.visible || previewState.layerId !== null || soakStatus === 'running'}
-              on:click={() => onCubeTool('move')}
-            >Move <kbd>W</kbd></button>
-            <button
-              class:active={cubeSelected && worldEditorState.cube.tool === 'scale'}
-              aria-pressed={cubeSelected && worldEditorState.cube.tool === 'scale'}
-              disabled={!worldEditorState.cube.visible || previewState.layerId !== null || soakStatus === 'running'}
-              on:click={() => onCubeTool('scale')}
-            >Scale <kbd>R</kbd></button>
-          </div>
-          <div class="object-vector">
-            <span>Position</span>
-            {#each ['X', 'Y', 'Z'] as axis, index}
-              <label>{axis}
-                <input
-                  aria-label={`Cube position ${axis}`}
-                  type="number"
-                  step="0.1"
-                  value={worldEditorState.cube.position[index]}
-                  disabled={!worldEditorState.cube.visible || previewState.layerId !== null || soakStatus === 'running'}
-                  on:change={(event) => changeCubeVector('position', index, event)}
-                />
-              </label>
-            {/each}
-          </div>
-          <div class="object-vector">
-            <span>Size</span>
-            {#each ['X', 'Y', 'Z'] as axis, index}
-              <label>{axis}
-                <input
-                  aria-label={`Cube size ${axis}`}
-                  type="number"
-                  min="0.25"
-                  max="128"
-                  step="0.1"
-                  value={worldEditorState.cube.size[index]}
-                  disabled={!worldEditorState.cube.visible || previewState.layerId !== null || soakStatus === 'running'}
-                  on:change={(event) => changeCubeVector('size', index, event)}
-                />
-              </label>
-            {/each}
-          </div>
-        </section>
-        <section class="tool-action-stack">
-          <button
-            disabled={!worldEditorState.cube.visible || previewState.layerId !== null || soakStatus === 'running'}
-            on:click={onGroundCube}
-          >Place on ground</button>
-          <button
-            disabled={previewState.layerId !== null || soakStatus === 'running'}
-            on:click={onResetCube}
-          >Reset cube</button>
-        </section>
       </div>
     </aside>
   {:else if activePanel === 'debug'}
