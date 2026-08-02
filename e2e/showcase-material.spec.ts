@@ -372,6 +372,11 @@ test('screen-space border width survives camera zoom and device scaling', async 
         .getByRole('combobox', { name: 'Applied material' })
         .selectOption('matte-pbr');
     }
+    // Preserve the original diagnostic framing: the imported train's denser
+    // highlight mask is unrelated to the sphere outline being measured.
+    await editor
+      .getByRole('combobox', { name: 'Selected material object' })
+      .selectOption('specular-cylinder-horizontal');
 
     const farScreenshot = await canvas.screenshot({
       path: testInfo.outputPath(`screen-border-${deviceScaleFactor}x-far.png`),
