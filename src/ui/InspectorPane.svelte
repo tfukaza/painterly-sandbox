@@ -33,6 +33,11 @@ export let onOpenMaterial: (
   objectId: SceneObjectId,
   materialId: MaterialAssetId,
 ) => void;
+export let onAssignMaterial: (
+  objectId: SceneObjectId,
+  slot: number,
+  materialId: MaterialAssetId | null,
+) => void;
 
 function sceneIds(ids: readonly WorkspaceSelectionId[]): SceneObjectId[] {
   return ids.filter((id): id is SceneObjectId => id.startsWith('object:'));
@@ -165,12 +170,30 @@ $: sourceLabel = activeObject?.source.kind === 'group'
             <div class="material-slot">
               <div>
                 <span>Slot {materialSlot.slot + 1}</span>
-                <strong>{project.materials.assets[materialSlot.materialId]?.definition.name ?? materialSlot.materialId}</strong>
+                <strong>{materialSlot.name}</strong>
               </div>
-              <button
-                aria-label={`Edit material slot ${materialSlot.slot + 1}`}
-                on:click={() => onOpenMaterial(activeObject.id, materialSlot.materialId)}
-              >Edit</button>
+              <select
+                aria-label={`Material for slot ${materialSlot.slot + 1}`}
+                value={materialSlot.materialId ?? ''}
+                on:change={(event) => onAssignMaterial(
+                  activeObject.id,
+                  materialSlot.slot,
+                  event.currentTarget.value
+                    ? event.currentTarget.value as MaterialAssetId
+                    : null,
+                )}
+              >
+                <option value="">Original material</option>
+                {#each Object.values(project.materials.assets) as material (material.id)}
+                  <option value={material.id}>{material.name}</option>
+                {/each}
+              </select>
+              {#if materialSlot.materialId}
+                <button
+                  aria-label={`Edit material slot ${materialSlot.slot + 1}`}
+                  on:click={() => onOpenMaterial(activeObject.id, materialSlot.materialId!)}
+                >Edit</button>
+              {/if}
             </div>
           {/each}
         </section>

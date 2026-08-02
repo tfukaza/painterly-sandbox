@@ -24,6 +24,7 @@ import type {
   ProjectSceneObjectV1,
   ProjectSceneV1,
 } from './types.js';
+import { compileMaterialGraph, createMaterialGraph } from '../materials/graph.js';
 
 export const SHOWCASE_RUNTIME_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
   'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
@@ -140,10 +141,12 @@ export function selectShowcaseMaterialState(
 ): ShowcaseMaterialState {
   const fallback = createDefaultShowcaseMaterialState();
   const painterly =
-    project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular]
-      ?.definition;
-  const matte =
-    project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]?.definition;
+    project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular];
+  const matte = project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr];
+  const painterlyDefinition = painterly
+    ? compileMaterialGraph(painterly.name, painterly.graph).definition
+    : null;
+  const matteDefinition = matte ? compileMaterialGraph(matte.name, matte.graph).definition : null;
   const assignments = structuredClone(fallback.assignments);
   const positions = structuredClone(fallback.positions);
   for (const [objectId, runtimeId] of Object.entries(
@@ -163,12 +166,12 @@ export function selectShowcaseMaterialState(
     positions,
     materials: {
       'painterly-specular':
-        painterly?.kind === 'painterly-reflection'
-          ? structuredClone(painterly)
+        painterlyDefinition?.kind === 'painterly-reflection'
+          ? structuredClone(painterlyDefinition)
           : fallback.materials['painterly-specular'],
       'matte-pbr':
-        matte?.kind === 'pbr'
-          ? structuredClone(matte)
+        matteDefinition?.kind === 'pbr'
+          ? structuredClone(matteDefinition)
           : fallback.materials['matte-pbr'],
     },
   });
@@ -200,11 +203,14 @@ export function applyShowcaseMaterialStateToSlice(
   const normalized = normalizeShowcaseMaterialState(state);
   slice.materials.assets[
     BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular
-  ]!.definition = structuredClone(
-    normalized.materials['painterly-specular'],
-  );
-  slice.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]!.definition =
-    structuredClone(normalized.materials['matte-pbr']);
+  ]!.name = normalized.materials['painterly-specular'].name;
+  slice.materials.assets[
+    BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular
+  ]!.graph = createMaterialGraph(normalized.materials['painterly-specular']);
+  slice.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]!.name =
+    normalized.materials['matte-pbr'].name;
+  slice.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]!.graph =
+    createMaterialGraph(normalized.materials['matte-pbr']);
   for (const [objectId, runtimeId] of Object.entries(
     SHOWCASE_RUNTIME_IDS,
   ) as [ShowcaseObjectId, SceneObjectId][]) {
@@ -214,6 +220,7 @@ export function applyShowcaseMaterialStateToSlice(
     object.materialSlots = [
       {
         slot: 0,
+        name: 'Surface',
         materialId:
           SHOWCASE_MATERIAL_RUNTIME_IDS[normalized.assignments[objectId]],
       },

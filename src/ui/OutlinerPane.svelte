@@ -1,11 +1,12 @@
 <script lang="ts">
-import type { ModelAssetId, SceneObjectId } from '../project/ids.js';
+import type { MaterialAssetId, ModelAssetId, SceneObjectId } from '../project/ids.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
   type BuiltinSceneObjectKind,
   type ProjectSceneObjectV1,
   type ProjectSceneV1,
   type ProjectModelsV1,
+  type ProjectMaterialsV1,
 } from '../project/types.js';
 import { childObjectIds } from '../project/scene-operations.js';
 import {
@@ -22,6 +23,7 @@ interface OutlinerRow {
 
 export let scene: ProjectSceneV1;
 export let models: ProjectModelsV1;
+export let materials: ProjectMaterialsV1;
 export let projectName: string;
 export let projectFileStatus: 'ready' | 'modified' | 'saving' | 'saved' | 'opening' | 'opened' | 'error';
 export let projectFileMessage: string;
@@ -37,6 +39,9 @@ export let onReparent: (parentId: SceneObjectId | null) => void;
 export let onAdd: (builtin: BuiltinSceneObjectKind) => void;
 export let onImportModel: (file: File) => void | Promise<void>;
 export let onAddModel: (assetId: ModelAssetId) => void;
+export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
+export let onOpenMaterial: (assetId: MaterialAssetId) => void;
+export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
 export let onSaveProject: () => void;
 export let onOpenProject: (file: File) => void | Promise<void>;
 
@@ -100,6 +105,9 @@ $: activeObject = activeId?.startsWith('object:')
   : undefined;
 $: canUngroup = activeObject?.source.kind === 'group';
 $: modelAssets = Object.values(models.assets).sort((left, right) =>
+  left.name.localeCompare(right.name),
+);
+$: materialAssets = Object.values(materials.assets).sort((left, right) =>
   left.name.localeCompare(right.name),
 );
 </script>
@@ -190,6 +198,27 @@ $: modelAssets = Object.values(models.assets).sort((left, right) =>
         {/each}
       </div>
     {/if}
+  </section>
+
+  <section class="model-library material-library" aria-label="Material asset library">
+    <header>
+      <div><span>Assets</span><h3>Materials</h3></div>
+      <div class="material-create-actions">
+        <button aria-label="Create PBR material" on:click={() => onCreateMaterial('pbr')}>＋ PBR</button>
+        <button aria-label="Create painterly material" on:click={() => onCreateMaterial('painterly-reflection')}>＋ Paint</button>
+      </div>
+    </header>
+    <div class="model-asset-list" role="list">
+      {#each materialAssets as asset (asset.id)}
+        <div class="model-asset-row" role="listitem" data-material-asset-id={asset.id}>
+          <div><strong>{asset.name}</strong><span>{asset.graph.nodes.length} nodes</span></div>
+          <nav>
+            <button aria-label={`Open material ${asset.name}`} on:click={() => onOpenMaterial(asset.id)}>Open</button>
+            <button aria-label={`Duplicate material ${asset.name}`} on:click={() => onDuplicateMaterial(asset.id)}>⧉</button>
+          </nav>
+        </div>
+      {/each}
+    </div>
   </section>
 
   <div

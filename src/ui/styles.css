@@ -290,7 +290,8 @@ button.primary {
   font-size: 10px;
 }
 .model-import-button,
-.model-asset-row button {
+.model-asset-row button,
+.material-create-actions button {
   min-height: 25px;
   padding: 3px 7px;
   color: #dce4d4;
@@ -302,9 +303,23 @@ button.primary {
   cursor: pointer;
 }
 .model-import-button:hover,
-.model-asset-row button:hover {
+.model-asset-row button:hover,
+.material-create-actions button:hover {
   border-color: #78925c;
   background: #34412d;
+}
+.material-create-actions,
+.model-asset-row nav {
+  display: flex;
+  gap: 3px;
+}
+.material-create-actions button {
+  min-height: 24px;
+  padding: 3px 5px;
+  font-size: 7px;
+}
+.material-library {
+  max-height: 25%;
 }
 .visually-hidden {
   position: absolute !important;
@@ -566,6 +581,12 @@ button.outliner-row:hover,
 .material-slot button {
   padding: 5px 8px;
   font-size: 9px;
+}
+.material-slot select {
+  min-width: 0;
+  max-width: 125px;
+  padding: 5px 4px;
+  font-size: 8px;
 }
 .asset-editor-dock {
   display: grid;

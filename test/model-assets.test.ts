@@ -25,7 +25,7 @@ function glbHeader(length = 12): Uint8Array {
 describe('project model assets', () => {
   it('validates GLB headers and round-trips copied bytes through base64', () => {
     const bytes = glbHeader();
-    assert.deepEqual(inspectGlb(bytes), { version: 2, declaredLength: 12 });
+    assert.deepEqual(inspectGlb(bytes), { version: 2, declaredLength: 12, materialSlots: [] });
     const asset = createModelAssetFromBytes('Props/Old Oak.GLB', bytes, {
       idFactory: () => runtimeId('model', 'old-oak'),
     });

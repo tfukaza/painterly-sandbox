@@ -14,6 +14,7 @@ import { createDefaultEnvironment } from '../ui/environment/presets.js';
 import type { MeadowEnvironmentConfig } from '../ui/environment/types.js';
 import { createDefaultGraph } from '../ui/graph/default-graph.js';
 import type { MeadowGraphDoc } from '../ui/graph/types.js';
+import { createMaterialGraph } from '../materials/graph.js';
 import {
   BUILTIN_MATERIAL_ASSET_IDS,
   BUILTIN_SCENE_OBJECT_IDS,
@@ -174,7 +175,7 @@ function createScene(
           rotation: [...SHOWCASE_ROTATIONS[objectId]],
           scale: [1, 1, 1],
         },
-        [{ slot: 0, materialId }],
+        [{ slot: 0, name: 'Surface', materialId }],
       ),
     );
   }
@@ -236,17 +237,23 @@ export function createProjectFromCurrentState(
       assets: {
         [painterlyId]: {
           id: painterlyId,
-          definition: structuredClone(
+          name: state.showcaseMaterials.materials['painterly-specular'].name,
+          graph: createMaterialGraph(
             state.showcaseMaterials.materials['painterly-specular'],
           ),
         },
         [matteId]: {
           id: matteId,
-          definition: structuredClone(
+          name: state.showcaseMaterials.materials['matte-pbr'].name,
+          graph: createMaterialGraph(
             state.showcaseMaterials.materials['matte-pbr'],
           ),
         },
       },
+    },
+    textures: {
+      version: 1,
+      assets: {},
     },
     scatter: {
       version: PROJECT_SCATTER_VERSION,

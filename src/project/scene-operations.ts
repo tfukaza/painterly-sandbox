@@ -346,6 +346,7 @@ export function createModelSceneObject(
   name: string,
   position: ProjectVector3,
   idFactory: () => SceneObjectId = createSceneObjectId,
+  materialSlots: Array<{ slot: number; name: string }> = [],
 ): SceneOperationResult {
   const id = idFactory();
   scene.objects[id] = {
@@ -360,7 +361,7 @@ export function createModelSceneObject(
       rotation: [0, 0, 0],
       scale: [1, 1, 1],
     },
-    materialSlots: [],
+    materialSlots: materialSlots.map((slot) => ({ ...slot, materialId: null })),
   };
   scene.rootObjectIds.push(id);
   return { changed: true, selectedIds: [id] };

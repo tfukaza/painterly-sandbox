@@ -1,0 +1,187 @@
+<script lang="ts">
+import { Camera, Engine } from '@snap-engine/asset-base-svelte';
+import { ControlledGraph, Select } from '@snap-engine/snapline-svelte';
+import { getSelectedNodes, type LineChangeRequest } from '@snap-engine/snapline';
+import type { Engine as CoreEngine } from '@snap-engine/core';
+import type { MaterialAssetId } from '../../project/ids.js';
+import { project, mutateProjectSlice } from '../../project/store.js';
+import { projectChange } from '../../project/change.js';
+import { createTextureAssetFromFile } from '../../project/texture-assets.js';
+import {
+  addMaterialNode,
+  applyMaterialLineChange,
+  duplicateMaterialAsset,
+  deleteMaterialAsset,
+  removeMaterialNode,
+  renameMaterialAsset,
+} from '../../materials/store.js';
+import type { MaterialNodeKind } from '../../materials/graph.js';
+import MaterialNode from './MaterialNode.svelte';
+
+let { assetId, onOpenMaterial, onDeleted }: {
+  assetId: MaterialAssetId;
+  onOpenMaterial: (id: MaterialAssetId) => void;
+  onDeleted: () => void;
+} = $props();
+
+let snapEngine: CoreEngine | null = $state(null);
+let cameraCtl: { getCameraCenterPosition(): { x: number; y: number } } | null = $state(null);
+let addMenuOpen = $state(false);
+let textureStatus = $state('Import texture');
+
+const asset = $derived($project.materials.assets[assetId]);
+const lines = $derived((asset?.graph.edges ?? []).map((edge) => ({
+  id: edge.id,
+  fromConnectorId: `${edge.from.nodeId}:${edge.from.port}`,
+  toConnectorId: `${edge.to.nodeId}:${edge.to.port}`,
+})));
+
+const palette: Array<{ kind: Exclude<MaterialNodeKind, 'surface-output'>; label: string }> = [
+  { kind: 'color', label: 'Color' },
+  { kind: 'scalar', label: 'Value' },
+  { kind: 'texture-sample', label: 'Image Texture' },
+  { kind: 'uv-coordinates', label: 'UV Coordinates' },
+  { kind: 'uv-transform', label: 'UV Transform' },
+  { kind: 'mix-color', label: 'Mix Color' },
+];
+
+function addNode(kind: Exclude<MaterialNodeKind, 'surface-output'>): void {
+  const center = cameraCtl?.getCameraCenterPosition() ?? { x: 260, y: 180 };
+  addMaterialNode(assetId, kind, { x: center.x - 125, y: center.y - 80 });
+  addMenuOpen = false;
+}
+
+function deleteSelected(): void {
+  if (!snapEngine) return;
+  for (const selected of getSelectedNodes(snapEngine)) {
+    const id = selected.metadata.nodeId;
+    if (typeof id === 'string') removeMaterialNode(assetId, id);
+  }
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') addMenuOpen = false;
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+  if ((event.target as Element | null)?.closest('input, textarea, select, button, [contenteditable="true"]')) return;
+  event.preventDefault();
+  deleteSelected();
+}
+
+async function importTexture(event: Event): Promise<void> {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  textureStatus = 'Importing…';
+  try {
+    const texture = await createTextureAssetFromFile(file, {
+      existingNames: Object.values($project.textures.assets).map((asset) => asset.name),
+    });
+    mutateProjectSlice({
+      label: 'Import texture',
+      change: projectChange('textures'),
+      select: (document) => document.textures,
+      replace: (document, textures) => { document.textures = textures; },
+      mutate: (textures) => { textures.assets[texture.id] = texture; },
+    });
+    textureStatus = `Imported ${texture.name}`;
+  } catch (error) {
+    textureStatus = error instanceof Error ? error.message : String(error);
+  }
+  window.setTimeout(() => (textureStatus = 'Import texture'), 1800);
+}
+
+function duplicate(): void {
+  const id = duplicateMaterialAsset(assetId);
+  if (id) onOpenMaterial(id);
+}
+
+function removeAsset(): void {
+  if (deleteMaterialAsset(assetId)) onDeleted();
+}
+</script>
+
+<svelte:window onkeydown={handleKeydown} onpointerdown={() => (addMenuOpen = false)} />
+
+{#if asset}
+  <section class="node-canvas material-graph" aria-label={`${asset.name} material graph`}>
+    <Engine id="material-node-canvas" bind:engine={snapEngine}>
+      <Camera
+        id="material-node-camera"
+        bind:cameraControl={cameraCtl}
+        wheelPan={true}
+        wheelPanSensitivity={0.75}
+        wheelZoomModifier="ctrlOrMeta"
+        panButton="middle"
+        edgePan={{ enabled: true, edgeDistance: 48, maxSpeed: 600 }}
+        cameraConfig={{ zoomBounds: { min: 0.2, max: 2.5 } }}
+      >
+        <div class="node-layer">
+          <div id="material-background" class="node-layer-background"></div>
+          <ControlledGraph {lines} onLineChangeRequest={(request: LineChangeRequest) => applyMaterialLineChange(assetId, request)} />
+          <Select callbacks={{
+            canStart: ({ originalEvent }: { originalEvent: PointerEvent }) =>
+              (originalEvent.target as Element | null)?.id === 'material-background',
+            resolveSelectionMode: ({ originalEvent }: { originalEvent: PointerEvent }) =>
+              originalEvent.shiftKey ? 'add' : 'replace',
+          }} />
+          {#each asset.graph.nodes as node (node.id)}
+            <MaterialNode {node} {assetId} textures={$project.textures} />
+          {/each}
+        </div>
+      </Camera>
+    </Engine>
+
+    <div class="material-graph-toolbar" role="toolbar" aria-label="Material graph tools" onpointerdown={(event) => event.stopPropagation()}>
+      <label class="material-name">Material name
+        <input aria-label="Material name" value={asset.name}
+          onchange={(event) => renameMaterialAsset(assetId, event.currentTarget.value)} />
+      </label>
+      <button onclick={() => (addMenuOpen = !addMenuOpen)} aria-haspopup="menu" aria-expanded={addMenuOpen}>＋ Add node</button>
+      <button onclick={duplicate}>Duplicate</button>
+      <button disabled={Object.keys($project.materials.assets).length <= 1} onclick={removeAsset}>Delete</button>
+      <label class="texture-import">{textureStatus}
+        <input class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Import material texture" onchange={importTexture} />
+      </label>
+      {#if addMenuOpen}
+        <div class="add-node-popover" role="menu">
+          {#each palette as item (item.kind)}
+            <button role="menuitem" onclick={() => addNode(item.kind)}>{item.label}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    <aside class="texture-library" aria-label="Texture library">
+      <span>Texture library</span>
+      {#if Object.keys($project.textures.assets).length === 0}
+        <p>Import PNG, JPEG, or WebP images, then choose them in an Image Texture node.</p>
+      {:else}
+        {#each Object.values($project.textures.assets) as texture (texture.id)}
+          <div><strong>{texture.name}</strong><small>{texture.width}×{texture.height}</small></div>
+        {/each}
+      {/if}
+    </aside>
+  </section>
+{:else}
+  <div class="empty-panel-state"><strong>Material unavailable</strong><p>This material asset was deleted.</p></div>
+{/if}
+
+<style>
+  .material-graph { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #10130f; }
+  .material-graph :global(#material-node-canvas) { position: absolute; inset: 0; }
+  .node-layer { position: absolute; inset: 0; pointer-events: none; }
+  .node-layer :global(.node) { pointer-events: auto; }
+  .node-layer :global(#select-container) { z-index: 3; background: rgb(143 181 115 / 16%) !important; border: 1px solid rgb(143 181 115 / 70%); }
+  .node-layer-background { position: absolute; inset: -4000px; pointer-events: auto; background: radial-gradient(circle at 1px 1px, #222920 1px, transparent 0) 0 0 / 24px 24px, #10130f; }
+  .material-graph-toolbar { position: absolute; z-index: 1100; top: 10px; left: 12px; display: flex; align-items: end; gap: 5px; }
+  .material-graph-toolbar button, .texture-import { min-height: 30px; padding: 6px 9px; border: 1px solid #53624b; border-radius: 5px; color: #dce3d2; background: rgb(28 34 26 / 96%); font: inherit; font-size: 10px; cursor: pointer; }
+  .material-name { display: grid; gap: 2px; color: #8fa083; font-size: 8px; text-transform: uppercase; }
+  .material-name input { width: 170px; min-height: 30px; }
+  .add-node-popover { position: absolute; top: 45px; left: 178px; display: grid; width: 180px; gap: 3px; padding: 8px; border: 1px solid #45523f; border-radius: 8px; background: rgb(20 24 19 / 98%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
+  .add-node-popover button { min-height: 26px; border-color: transparent; background: transparent; text-align: left; }
+  .texture-library { position: absolute; z-index: 1000; top: 10px; right: 12px; width: 190px; max-height: calc(100% - 20px); padding: 9px; overflow: auto; border: 1px solid #3c4737; border-radius: 7px; color: #dce3d2; background: rgb(23 27 22 / 94%); box-shadow: 0 4px 14px rgb(0 0 0 / 45%); }
+  .texture-library > span { color: #8fa083; font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+  .texture-library p { color: #819078; font-size: 9px; line-height: 1.35; }
+  .texture-library div { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 6px 0; border-top: 1px solid #30392c; font-size: 9px; }
+  .texture-library small { color: #819078; }
+</style>

@@ -25,7 +25,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Frustum } from '@babylonjs/core/Maths/math.frustum.js';
-import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { Matrix, Quaternion, Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { CreateScreenshotAsync } from '@babylonjs/core/Misc/screenshotTools.js';
 import type { AssetContainer } from '@babylonjs/core/assetContainer.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
@@ -203,6 +203,7 @@ import {
 import { encodeShowcaseObjectId } from './showcase-object-id.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
+  type MaterialAssetId,
   type ModelAssetId,
   type SceneObjectId,
 } from '../project/ids.js';
@@ -210,12 +211,16 @@ import { modelAssetBytes } from '../project/model-assets.js';
 import type {
   BuiltinSceneObjectKind,
   ProjectModelsV1,
+  ProjectMaterialsV1,
   ProjectPlaceableSceneSourceV1,
   ProjectSceneObjectV1,
   ProjectSceneV1,
   ProjectTransformV1,
+  ProjectTexturesV1,
   ProjectVector3,
 } from '../project/types.js';
+import { compileMaterialGraph } from '../materials/graph.js';
+import { textureAssetDataUrl } from '../project/texture-assets.js';
 import {
   applyPainterlyBevelNormal,
   applyPainterlyParams,
@@ -4114,6 +4119,8 @@ export interface PainterlyShaderSceneOptions {
   ) => void;
   initialProjectScene?: ProjectSceneV1;
   initialProjectModels?: ProjectModelsV1;
+  initialProjectMaterials?: ProjectMaterialsV1;
+  initialProjectTextures?: ProjectTexturesV1;
   onSceneObjectTransformsChange?: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
   ) => void;
@@ -4277,6 +4284,10 @@ export class PainterlyShaderScene {
   ) => void;
   private projectScene: ProjectSceneV1 | null = null;
   private projectModels: ProjectModelsV1 | null = null;
+  private projectMaterials: ProjectMaterialsV1 | null = null;
+  private projectTextures: ProjectTexturesV1 | null = null;
+  private projectMaterialCache = new Map<MaterialAssetId, Material>();
+  private authoredMeshMaterials = new WeakMap<AbstractMesh, Material | null>();
   private onSceneObjectTransformsChange: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
   ) => void;
@@ -4409,6 +4420,12 @@ export class PainterlyShaderScene {
       : null;
     this.projectModels = options.initialProjectModels
       ? structuredClone(options.initialProjectModels)
+      : null;
+    this.projectMaterials = options.initialProjectMaterials
+      ? structuredClone(options.initialProjectMaterials)
+      : null;
+    this.projectTextures = options.initialProjectTextures
+      ? structuredClone(options.initialProjectTextures)
       : null;
     this.config = structuredClone(initialConfig);
     this.postProcessingSettings = structuredClone(initialConfig.postProcessing);
@@ -6071,6 +6088,92 @@ export class PainterlyShaderScene {
       this.ensureImportedModelTemplate(this.placementSource.assetId);
   }
 
+  private disposeProjectMaterialCache(): void {
+    for (const material of this.projectMaterialCache.values())
+      material.dispose(false, true);
+    this.projectMaterialCache.clear();
+  }
+
+  private createProjectMaterial(materialId: MaterialAssetId): Material | null {
+    const cached = this.projectMaterialCache.get(materialId);
+    if (cached) return cached;
+    const asset = this.projectMaterials?.assets[materialId];
+    if (!asset) return null;
+    const compiled = compileMaterialGraph(asset.name, asset.graph);
+    const textureAsset = compiled.baseColorTextureId
+      ? this.projectTextures?.assets[compiled.baseColorTextureId]
+      : null;
+    const texture = textureAsset
+      ? new Texture(textureAssetDataUrl(textureAsset), this.scene, false, false)
+      : null;
+    if (texture) {
+      texture.coordinatesIndex = compiled.uv.channel;
+      texture.uScale = compiled.uv.scale[0];
+      texture.vScale = compiled.uv.scale[1];
+      texture.uOffset = compiled.uv.offset[0];
+      texture.vOffset = compiled.uv.offset[1];
+      texture.wAng = compiled.uv.rotation;
+    }
+    let material: Material;
+    if (compiled.definition.kind === 'pbr') {
+      const pbr = new PBRMaterial(`project-material:${materialId}`, this.scene);
+      pbr.name = asset.name;
+      pbr.albedoColor = Color3.FromHexString(compiled.definition.params.baseColor);
+      pbr.albedoTexture = texture;
+      pbr.metallic = compiled.definition.params.metallic;
+      pbr.roughness = compiled.definition.params.roughness;
+      material = pbr;
+    } else {
+      const painterly = createPainterlyReflectionMaterial(
+        this.scene,
+        this.environmentTexture,
+        { baseColorTexture: texture, frameUniforms: this.frameUniforms },
+      );
+      painterly.name = asset.name;
+      applyPainterlyParams(painterly, compiled.definition.params);
+      painterly.setVector2('uUvScale', Vector2.FromArray(compiled.uv.scale));
+      painterly.setVector2('uUvOffset', Vector2.FromArray(compiled.uv.offset));
+      painterly.setFloat('uUvRotation', compiled.uv.rotation);
+      material = painterly;
+    }
+    this.projectMaterialCache.set(materialId, material);
+    return material;
+  }
+
+  private applyProjectMaterialAssignments(): void {
+    if (!this.projectScene) return;
+    for (const object of Object.values(this.projectScene.objects)) {
+      if (object.source.kind !== 'model') continue;
+      const handle = this.sceneRuntimeHandles.get(object.id);
+      const asset = this.projectModels?.assets[object.source.assetId];
+      if (!handle || !asset) continue;
+      const fallbackSlots = new Map<string, number>();
+      for (const mesh of handle.pickMeshes) {
+        if (!this.authoredMeshMaterials.has(mesh))
+          this.authoredMeshMaterials.set(mesh, mesh.material);
+        const authored = this.authoredMeshMaterials.get(mesh) ?? null;
+        const authoredName = authored?.name?.trim() ?? '';
+        let slot = asset.materialSlots.find((candidate) => candidate.name === authoredName)?.slot;
+        if (slot === undefined) {
+          const key = authoredName || `mesh:${mesh.name}`;
+          if (!fallbackSlots.has(key)) fallbackSlots.set(key, fallbackSlots.size);
+          slot = fallbackSlots.get(key)!;
+        }
+        const assignment = object.materialSlots.find((candidate) => candidate.slot === slot);
+        mesh.material = assignment?.materialId
+          ? this.createProjectMaterial(assignment.materialId)
+          : authored;
+      }
+    }
+  }
+
+  setProjectMaterials(materials: ProjectMaterialsV1, textures: ProjectTexturesV1): void {
+    this.projectMaterials = structuredClone(materials);
+    this.projectTextures = structuredClone(textures);
+    this.disposeProjectMaterialCache();
+    this.applyProjectMaterialAssignments();
+  }
+
   private registerCanonicalSceneObject(
     objectId: SceneObjectId,
     root: TransformNode,
@@ -6318,6 +6421,7 @@ export class PainterlyShaderScene {
       this.applyRuntimeTransform(handle, object.transform);
       handle.root.setEnabled(this.sceneObjectVisible(object));
     }
+    this.applyProjectMaterialAssignments();
     this.setSceneObjectSelection(
       this.selectedSceneObjectIds,
       this.sceneViewportToolMode,
@@ -8535,6 +8639,7 @@ export class PainterlyShaderScene {
     for (const assetId of [...this.importedModelTemplates.keys()])
       this.disposeImportedModelTemplate(assetId);
     this.importedModelLoads.clear();
+    this.disposeProjectMaterialCache();
     this.colorGradePostProcess.dispose(this.camera);
     this.postProcessingPipeline.dispose();
     this.showcaseSelectionHighlight?.dispose();

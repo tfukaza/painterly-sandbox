@@ -8,9 +8,15 @@ import {
 } from './model-assets.js';
 import {
   PROJECT_MODELS_VERSION,
+  PROJECT_TEXTURES_VERSION,
   type ProjectDocument,
   type ProjectModelAssetV1,
+  type ProjectTextureAssetV1,
 } from './types.js';
+import {
+  MAX_IMPORTED_TEXTURE_BYTES,
+  validateStoredTextureAsset,
+} from './texture-assets.js';
 import { validateProjectDocument } from './validate.js';
 
 export const PROJECT_BUNDLE_VERSION = 1 as const;
@@ -32,6 +38,7 @@ interface ProjectBundleAssetV1 {
   fileName: string;
   format: 'glb';
   byteLength: number;
+  materialSlots?: ProjectModelAssetV1['materialSlots'];
   entry: {
     path: string;
     offset: number;
@@ -43,11 +50,26 @@ interface ProjectBundleAssetV1 {
 interface ProjectBundleManifestV1 {
   format: typeof PROJECT_BUNDLE_FORMAT;
   bundleVersion: typeof PROJECT_BUNDLE_VERSION;
-  project: Omit<ProjectDocument, 'models'>;
+  project: Omit<ProjectDocument, 'models' | 'textures'>;
   models: {
-    version: typeof PROJECT_MODELS_VERSION;
+    version: number;
     assets: ProjectBundleAssetV1[];
   };
+  textures?: {
+    version: typeof PROJECT_TEXTURES_VERSION;
+    assets: ProjectBundleTextureAssetV1[];
+  };
+}
+
+interface ProjectBundleTextureAssetV1 {
+  id: ProjectTextureAssetV1['id'];
+  name: string;
+  fileName: string;
+  mimeType: ProjectTextureAssetV1['mimeType'];
+  byteLength: number;
+  width: number;
+  height: number;
+  entry: ProjectBundleAssetV1['entry'];
 }
 
 export interface DecodedProjectBundle {
@@ -100,6 +122,13 @@ function manifestAssetPath(id: ProjectModelAssetV1['id']): string {
   return `models/${encodeURIComponent(id)}.glb`;
 }
 
+function manifestTexturePath(asset: ProjectTextureAssetV1): string {
+  const extension = asset.mimeType === 'image/png'
+    ? 'png'
+    : asset.mimeType === 'image/webp' ? 'webp' : 'jpg';
+  return `textures/${encodeURIComponent(asset.id)}.${extension}`;
+}
+
 export function encodeProjectBundle(project: ProjectDocument): Uint8Array {
   const validation = validateProjectDocument(project);
   if (!validation.ok) {
@@ -111,7 +140,10 @@ export function encodeProjectBundle(project: ProjectDocument): Uint8Array {
   const assets = Object.values(validated.models.assets).sort((left, right) =>
     left.id.localeCompare(right.id),
   );
-  const payloadLength = assets.reduce((total, asset) => {
+  const textureAssets = Object.values(validated.textures.assets).sort((left, right) =>
+    left.id.localeCompare(right.id),
+  );
+  const payloadLength = [...assets, ...textureAssets].reduce((total, asset) => {
     const next = total + asset.byteLength;
     if (!Number.isSafeInteger(next) || next > MAX_PROJECT_BUNDLE_BYTES) {
       throw new Error('Project model payload exceeds the 512 MB bundle limit.');
@@ -120,6 +152,7 @@ export function encodeProjectBundle(project: ProjectDocument): Uint8Array {
   }, 0);
   const payloadParts: Uint8Array[] = [];
   const manifestAssets: ProjectBundleAssetV1[] = [];
+  const manifestTextures: ProjectBundleTextureAssetV1[] = [];
   let payloadOffset = 0;
   for (const asset of assets) {
     const bytes = base64ToBytes(asset.contentBase64);
@@ -131,6 +164,7 @@ export function encodeProjectBundle(project: ProjectDocument): Uint8Array {
       fileName: asset.fileName,
       format: asset.format,
       byteLength: asset.byteLength,
+      materialSlots: structuredClone(asset.materialSlots),
       entry: {
         path: manifestAssetPath(asset.id),
         offset: payloadOffset,
@@ -140,16 +174,41 @@ export function encodeProjectBundle(project: ProjectDocument): Uint8Array {
     });
     payloadOffset += bytes.byteLength;
   }
+  for (const asset of textureAssets) {
+    validateStoredTextureAsset(asset);
+    const bytes = base64ToBytes(asset.contentBase64);
+    payloadParts.push(bytes);
+    manifestTextures.push({
+      id: asset.id,
+      name: asset.name,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+      byteLength: asset.byteLength,
+      width: asset.width,
+      height: asset.height,
+      entry: {
+        path: manifestTexturePath(asset),
+        offset: payloadOffset,
+        byteLength: bytes.byteLength,
+        checksum: crc32(bytes),
+      },
+    });
+    payloadOffset += bytes.byteLength;
+  }
 
   const cloned = structuredClone(validated);
-  const { models: _models, ...projectWithoutModels } = cloned;
+  const { models: _models, textures: _textures, ...projectWithoutAssets } = cloned;
   const manifest: ProjectBundleManifestV1 = {
     format: PROJECT_BUNDLE_FORMAT,
     bundleVersion: PROJECT_BUNDLE_VERSION,
-    project: projectWithoutModels,
+    project: projectWithoutAssets,
     models: {
       version: PROJECT_MODELS_VERSION,
       assets: manifestAssets,
+    },
+    textures: {
+      version: PROJECT_TEXTURES_VERSION,
+      assets: manifestTextures,
     },
   };
   const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
@@ -202,11 +261,15 @@ function parseManifest(bytes: Uint8Array): ProjectBundleManifestV1 {
     throw new Error('Project manifest is missing its project document.');
   }
   const models = record(manifest.models);
-  if (!models || models.version !== PROJECT_MODELS_VERSION) {
+  if (!models || (models.version !== 1 && models.version !== PROJECT_MODELS_VERSION)) {
     throw new Error('Project manifest has an unsupported model library.');
   }
   if (!Array.isArray(models.assets)) {
     throw new Error('Project manifest model assets must be an array.');
+  }
+  const textures = manifest.textures === undefined ? null : record(manifest.textures);
+  if (textures && (textures.version !== PROJECT_TEXTURES_VERSION || !Array.isArray(textures.assets))) {
+    throw new Error('Project manifest has an unsupported texture library.');
   }
   return candidate as ProjectBundleManifestV1;
 }
@@ -328,7 +391,52 @@ export function decodeProjectBundle(source: Uint8Array): DecodedProjectBundle {
       format: asset.format,
       byteLength,
       contentBase64: bytesToBase64(bytes),
+      materialSlots: Array.isArray(asset.materialSlots)
+        ? structuredClone(asset.materialSlots) as ProjectModelAssetV1['materialSlots']
+        : inspectGlb(bytes).materialSlots,
     };
+    expectedOffset += byteLength;
+  }
+  const textureRecords: ProjectDocument['textures']['assets'] = {};
+  const textureEntries = (manifest.textures?.assets ?? [])
+    .map((value, index) => {
+      const asset = record(value);
+      const entry = asset ? record(asset.entry) : null;
+      if (!asset || !entry) throw new Error(`Project bundle texture entry ${index} is invalid.`);
+      return { asset: value, entry, offset: assertSafeSize(entry.offset, `texture entry ${index} offset`) };
+    })
+    .sort((left, right) => left.offset - right.offset);
+  for (const { asset, entry, offset } of textureEntries) {
+    if (!isRuntimeId(asset.id, 'texture') || ids.has(asset.id))
+      throw new Error(`Project bundle texture id ${String(asset.id)} is invalid or duplicated.`);
+    ids.add(asset.id);
+    const path = entry.path;
+    const typedAsset = asset as unknown as ProjectBundleTextureAssetV1;
+    if (typeof path !== 'string' || path !== manifestTexturePath({
+      ...typedAsset,
+      contentBase64: '',
+    }) || paths.has(path)) throw new Error(`Project bundle texture ${asset.id} has an invalid entry path.`);
+    paths.add(path);
+    const byteLength = assertSafeSize(entry.byteLength, `${path} length`);
+    const checksum = assertSafeSize(entry.checksum, `${path} checksum`);
+    if (offset !== expectedOffset || byteLength !== assertSafeSize(asset.byteLength, `${path} declared length`) ||
+      byteLength > MAX_IMPORTED_TEXTURE_BYTES || offset + byteLength > payload.byteLength) {
+      throw new Error(`${path} has an invalid byte range.`);
+    }
+    const bytes = payload.subarray(offset, offset + byteLength);
+    if (crc32(bytes) !== checksum) throw new Error(`${path} checksum does not match.`);
+    const recordAsset: ProjectTextureAssetV1 = {
+      id: typedAsset.id,
+      name: typedAsset.name,
+      fileName: typedAsset.fileName,
+      mimeType: typedAsset.mimeType,
+      byteLength,
+      width: typedAsset.width,
+      height: typedAsset.height,
+      contentBase64: bytesToBase64(bytes),
+    };
+    validateStoredTextureAsset(recordAsset);
+    textureRecords[recordAsset.id] = recordAsset;
     expectedOffset += byteLength;
   }
   if (expectedOffset !== payload.byteLength) {
@@ -342,6 +450,12 @@ export function decodeProjectBundle(source: Uint8Array): DecodedProjectBundle {
     version: manifest.models.version,
     assets: modelRecords,
   };
+  if (manifest.textures) {
+    project.textures = {
+      version: manifest.textures.version,
+      assets: textureRecords,
+    };
+  }
   const migration = migrateProjectDocument(project);
   if (!migration.ok) {
     const details = migration.issues?.length

@@ -2,6 +2,8 @@ import { validateEnvironmentConfig } from '../ui/environment/persist.js';
 import { validateGraph } from '../ui/graph/persist.js';
 import { isRuntimeId } from './ids.js';
 import { validateStoredModelAsset } from './model-assets.js';
+import { compileMaterialGraph, materialGraphOutput } from '../materials/graph.js';
+import { validateStoredTextureAsset } from './texture-assets.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
   PROJECT_CAMERAS_VERSION,
@@ -12,6 +14,7 @@ import {
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
+  PROJECT_TEXTURES_VERSION,
   type ProjectDocument,
   type ProjectSceneObjectV1,
   type ProjectVector3,
@@ -53,40 +56,48 @@ function finiteJsonValue(value: unknown): boolean {
   return object !== null && Object.values(object).every(finiteJsonValue);
 }
 
-function validateMaterialDefinition(
+function validateMaterialGraph(
   value: unknown,
   path: string,
   issues: string[],
 ): void {
-  const definition = record(value);
-  if (!definition) {
+  const graph = record(value);
+  if (!graph) {
     issues.push(`${path} must be an object.`);
     return;
   }
-  if (
-    definition.kind !== 'painterly-reflection' &&
-    definition.kind !== 'pbr'
-  ) {
-    issues.push(`${path}.kind is unsupported.`);
+  if (graph.version !== 1 || !Number.isInteger(graph.nextId) || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+    issues.push(`${path} has an unsupported structure.`);
     return;
   }
-  if (typeof definition.name !== 'string' || !definition.name.trim()) {
-    issues.push(`${path}.name must be a non-empty string.`);
-  }
-  const params = record(definition.params);
-  if (!params || !finiteJsonValue(params)) {
-    issues.push(`${path}.params must contain finite JSON values.`);
-    return;
-  }
-  if (definition.kind === 'pbr') {
-    if (typeof params.baseColor !== 'string')
-      issues.push(`${path}.params.baseColor must be a string.`);
-    for (const key of ['metallic', 'roughness', 'bevel']) {
-      if (!finiteNumber(params[key]))
-        issues.push(`${path}.params.${key} must be finite.`);
+  const ids = new Set<string>();
+  for (const [index, value] of graph.nodes.entries()) {
+    const node = record(value);
+    const position = node ? record(node.position) : null;
+    if (!node || typeof node.id !== 'string' || !node.id || ids.has(node.id) ||
+      typeof node.kind !== 'string' || !position || !finiteNumber(position.x) || !finiteNumber(position.y) ||
+      !finiteJsonValue(node)) {
+      issues.push(`${path}.nodes.${index} is invalid.`);
+      continue;
     }
-  } else if (!finiteNumber(params.bevel)) {
-    issues.push(`${path}.params.bevel must be finite.`);
+    ids.add(node.id);
+  }
+  for (const [index, value] of graph.edges.entries()) {
+    const edge = record(value);
+    const from = edge ? record(edge.from) : null;
+    const to = edge ? record(edge.to) : null;
+    if (!edge || typeof edge.id !== 'string' || !from || !to ||
+      !ids.has(String(from.nodeId)) || !ids.has(String(to.nodeId)) ||
+      typeof from.port !== 'string' || typeof to.port !== 'string') {
+      issues.push(`${path}.edges.${index} is invalid.`);
+    }
+  }
+  try {
+    const typed = value as ProjectDocument['materials']['assets'][string]['graph'];
+    if (!materialGraphOutput(typed)) issues.push(`${path} must contain a surface output node.`);
+    else compileMaterialGraph('Material', typed);
+  } catch (error) {
+    issues.push(`${path} cannot compile: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -153,7 +164,8 @@ function validateSceneObject(
         !slot ||
         !Number.isInteger(slot.slot) ||
         (slot.slot as number) < 0 ||
-        !isRuntimeId(slot.materialId, 'material')
+        typeof slot.name !== 'string' || !slot.name.trim() ||
+        (slot.materialId !== null && !isRuntimeId(slot.materialId, 'material'))
       ) {
         issues.push(`${path}.materialSlots.${index} is invalid.`);
         continue;
@@ -161,7 +173,7 @@ function validateSceneObject(
       if (slots.has(slot.slot as number))
         issues.push(`${path} has duplicate material slot ${String(slot.slot)}.`);
       slots.add(slot.slot as number);
-      if (!materialIds.has(slot.materialId))
+      if (slot.materialId !== null && !materialIds.has(slot.materialId))
         issues.push(`${path} references missing material ${slot.materialId}.`);
     }
   }
@@ -174,6 +186,7 @@ function validateVersions(document: Record<string, unknown>, issues: string[]): 
     ['terrain', PROJECT_TERRAIN_VERSION],
     ['models', PROJECT_MODELS_VERSION],
     ['materials', PROJECT_MATERIALS_VERSION],
+    ['textures', PROJECT_TEXTURES_VERSION],
     ['scatter', PROJECT_SCATTER_VERSION],
     ['environment', PROJECT_ENVIRONMENT_VERSION],
     ['cameras', PROJECT_CAMERAS_VERSION],
@@ -214,7 +227,9 @@ export function validateProjectDocument(
       }
       if (asset.id !== key) issues.push(`${path}.id must match its record key.`);
       materialIds.add(asset.id);
-      validateMaterialDefinition(asset.definition, `${path}.definition`, issues);
+      if (typeof asset.name !== 'string' || !asset.name.trim())
+        issues.push(`${path}.name must be a non-empty string.`);
+      validateMaterialGraph(asset.graph, `${path}.graph`, issues);
     }
   }
 
@@ -253,6 +268,48 @@ export function validateProjectDocument(
         } catch (error) {
           issues.push(
             `${path}.contentBase64 is invalid: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      if (!Array.isArray(asset.materialSlots) || asset.materialSlots.some((value) => {
+        const slot = record(value);
+        return !slot || !Number.isInteger(slot.slot) || (slot.slot as number) < 0 ||
+          typeof slot.name !== 'string' || !slot.name.trim();
+      })) issues.push(`${path}.materialSlots is invalid.`);
+    }
+  }
+
+  const textures = record(document.textures);
+  const textureAssets = textures ? record(textures.assets) : null;
+  const textureIds = new Set<string>();
+  if (!textureAssets) issues.push('textures.assets must be an object.');
+  else for (const [key, value] of Object.entries(textureAssets)) {
+    const asset = record(value);
+    const path = `textures.assets.${key}`;
+    if (!asset || !isRuntimeId(asset.id, 'texture')) {
+      issues.push(`${path}.id is invalid.`);
+      continue;
+    }
+    textureIds.add(asset.id);
+    if (asset.id !== key) issues.push(`${path}.id must match its record key.`);
+    if (typeof asset.name !== 'string' || !asset.name.trim()) issues.push(`${path}.name must be a non-empty string.`);
+    try { validateStoredTextureAsset(asset as unknown as ProjectDocument['textures']['assets'][string]); }
+    catch (error) { issues.push(`${path} is invalid: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+  if (materialAssets) {
+    for (const [key, value] of Object.entries(materialAssets)) {
+      const asset = record(value);
+      const graph = asset ? record(asset.graph) : null;
+      if (!graph || !Array.isArray(graph.nodes)) continue;
+      for (const [index, value] of graph.nodes.entries()) {
+        const node = record(value);
+        if (
+          node?.kind === 'texture-sample' &&
+          node.textureId !== null &&
+          !textureIds.has(String(node.textureId))
+        ) {
+          issues.push(
+            `materials.assets.${key}.graph.nodes.${index} references a missing texture.`,
           );
         }
       }

@@ -9,6 +9,7 @@ export const MAX_IMPORTED_MODEL_BYTES = 64 * 1024 * 1024;
 export interface GlbInspection {
   version: number;
   declaredLength: number;
+  materialSlots: Array<{ slot: number; name: string }>;
 }
 
 function uint32(bytes: Uint8Array, offset: number): number {
@@ -41,7 +42,27 @@ export function inspectGlb(
       `GLB header declares ${declaredLength} bytes, but the file contains ${actualByteLength}.`,
     );
   }
-  return { version, declaredLength };
+  let materialSlots: Array<{ slot: number; name: string }> = [];
+  if (bytes.byteLength >= 20) {
+    const chunkLength = uint32(bytes, 12);
+    const chunkType = uint32(bytes, 16);
+    if (chunkType === 0x4e4f534a && chunkLength <= bytes.byteLength - 20) {
+      try {
+        const json = JSON.parse(
+          new TextDecoder().decode(bytes.subarray(20, 20 + chunkLength)).replace(/\0+$/g, '').trim(),
+        ) as { materials?: Array<{ name?: unknown }> };
+        materialSlots = (json.materials ?? []).map((material, slot) => ({
+          slot,
+          name: typeof material?.name === 'string' && material.name.trim()
+            ? material.name.trim()
+            : `Material ${slot + 1}`,
+        }));
+      } catch {
+        // Header validation remains useful even if optional JSON metadata is malformed.
+      }
+    }
+  }
+  return { version, declaredLength, materialSlots };
 }
 
 function decodedBase64Length(value: string): number | null {
@@ -123,7 +144,7 @@ export function createModelAssetFromBytes(
       `GLB files must be ${MAX_IMPORTED_MODEL_BYTES / (1024 * 1024)} MB or smaller.`,
     );
   }
-  inspectGlb(bytes);
+  const inspection = inspectGlb(bytes);
   const id = (options.idFactory ?? createModelAssetId)();
   return {
     id,
@@ -135,6 +156,7 @@ export function createModelAssetFromBytes(
     format: 'glb',
     byteLength: bytes.byteLength,
     contentBase64: bytesToBase64(bytes),
+    materialSlots: inspection.materialSlots,
   };
 }
 

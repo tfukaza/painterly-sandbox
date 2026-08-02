@@ -7,8 +7,11 @@ import {
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
+  PROJECT_TEXTURES_VERSION,
   type ProjectDocument,
 } from './types.js';
+import { createMaterialGraph } from '../materials/graph.js';
+import type { ShowcaseMaterialDefinition } from '../generator/showcase-material.js';
 import { validateProjectDocument } from './validate.js';
 
 export type ProjectMigrationErrorCode =
@@ -104,10 +107,62 @@ const migrateV2ToV3: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV3ToV4: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const materials = object(candidate.materials);
+  const assets = materials ? object(materials.assets) : null;
+  if (materials) materials.version = PROJECT_MATERIALS_VERSION;
+  if (assets) {
+    for (const value of Object.values(assets)) {
+      const asset = object(value);
+      const definition = asset ? object(asset.definition) : null;
+      if (!asset || !definition) continue;
+      asset.name = typeof definition.name === 'string' ? definition.name : 'Material';
+      asset.graph = createMaterialGraph(definition as unknown as ShowcaseMaterialDefinition);
+      delete asset.definition;
+    }
+  }
+  const models = object(candidate.models);
+  const modelAssets = models ? object(models.assets) : null;
+  if (models) models.version = PROJECT_MODELS_VERSION;
+  if (modelAssets) {
+    for (const value of Object.values(modelAssets)) {
+      const asset = object(value);
+      if (asset && !Array.isArray(asset.materialSlots)) asset.materialSlots = [];
+    }
+  }
+  const scene = object(candidate.scene);
+  const sceneObjects = scene ? object(scene.objects) : null;
+  if (scene) scene.version = PROJECT_SCENE_VERSION;
+  if (sceneObjects) {
+    for (const value of Object.values(sceneObjects)) {
+      const sceneObject = object(value);
+      if (!sceneObject || !Array.isArray(sceneObject.materialSlots)) continue;
+      sceneObject.materialSlots = sceneObject.materialSlots.map((value, index) => {
+        const slot = object(value);
+        if (!slot) return value;
+        return {
+          ...slot,
+          name: typeof slot.name === 'string' && slot.name.trim()
+            ? slot.name
+            : `Material ${index + 1}`,
+        };
+      });
+    }
+  }
+  candidate.textures = {
+    version: PROJECT_TEXTURES_VERSION,
+    assets: {},
+  };
+  candidate.formatVersion = 4;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
   [2, migrateV2ToV3],
+  [3, migrateV3ToV4],
 ]);
 
 export function migrateProjectDocument(

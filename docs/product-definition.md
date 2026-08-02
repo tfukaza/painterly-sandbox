@@ -49,8 +49,8 @@ declined rather than deferred.
 - The scene is the document. The scatter graph is one asset inside it, not the
   document itself. `ProjectDocument` is now the persisted authority; the
   scatter graph is one versioned asset section inside it. Portable saves use a
-  versioned `.painterly` container whose manifest and binary model entries are
-  checksummed independently.
+  versioned `.painterly` container whose manifest, binary model entries, and
+  texture entries are checksummed independently.
 - Direct manipulation owns scene authoring — outliner, viewport, gizmos,
   inspector. Object placement is never expressed as a node graph.
 - Node graphs own two jobs and no others: material authoring and procedural
@@ -73,7 +73,7 @@ declined rather than deferred.
 
 | System | Today | Target |
 | --- | --- | --- |
-| **Materials** | Two materials fixed in a type union; `ShowcaseMaterialState.materials` is a two-key struct (`showcase-material.ts:98`). A 54-slider panel, disjoint from the node graph. Assignable only to four built-in primitives. | A named library with create, duplicate, rename, delete. Each material authored as a node graph. Assignable per object and per material slot, including the slots of an imported multi-material mesh. Texture and UV inputs are first-class. |
+| **Materials** | A named, runtime-ID material library with create, duplicate, rename, and delete. PBR and painterly surfaces are authored in the shared SnapEngine-style node canvas; typed color, scalar, image texture, UV channel, UV transform, and color-mix nodes compile into Babylon materials. GLB material names become per-instance slots in the Inspector. PNG/JPEG/WebP bytes are embedded in portable bundles. | Extend the graph compiler with normal/ORM channels, reusable subgraphs, and renderer-wide painterly post effects for arbitrary imported meshes. |
 | **Terrain** | One 256×256 m plane at `subdivisions: 1` — four vertices. All relief is a normal map; `config.ts:856` states geometry always remains flat. Exactly four surface slots, tuple-typed (`config.ts:843`). | A chunked, sculptable heightfield with LOD. Brush-based sculpting and splat-map surface painting across an unbounded layer count. Water bodies. A hole mask so placed meshes can open caves through it. |
 | **Objects** | A runtime-id scene supports naming, visibility, hierarchy, grouping, multi-select, duplicate/delete, and move/rotate/scale gizmos. Authors can import a self-contained GLB into the project model library and place grounded instances from it. External-file `.gltf`, snapping, and terrain-normal conforming remain. | Import glTF/GLB from disk. Place, transform, duplicate, delete, name, group. Multi-select. Snapping and ground conforming. |
 | **Scatter** | The existing node graph. Meadow-specific vocabulary throughout, but the architecture is sound. | The same graph, re-scoped as one asset type among several rather than the app document. Scatters across sculpted terrain instead of a flat square field. |
@@ -89,8 +89,8 @@ here because each is larger than it looks.
 | `SHOWCASE_OBJECT_IDS` as a compile-time union | Scene authoring and picking now use arbitrary stable runtime ids, including imported models. The showcase-only reflection scheduler and GPU auxiliary object-ID encoding remain fixed unions, so imported objects do not yet participate in per-object painterly reflection effects. |
 | Flat ground | There is no heightfield to sculpt — the ground is four vertices. The four-slot surface tuple is baked into the terrain material's shader contract, so widening it is a shader-pipeline change, not a config change. |
 | Reflection probes | One 512³ probe per showcase object, created eagerly, with a scheduler tuned for four (`scene.ts:5146`). Fifty imported props is a different problem and needs a shared or lazily-refreshed environment capture. |
-| Project container scale | Save/Open now use a versioned `.painterly` container: a validated JSON manifest plus contiguous, checksummed binary GLB entries. The live document and local recovery cache still inline model bytes as base64; future heightfields and textures need streaming entries and optional compression rather than larger JSON snapshots. |
-| Painterly effects for arbitrary objects | Undo, ordered-set selection, and generic scene runtime handles are implemented. Imported meshes still render with their authored materials and are not registered in the showcase-only auxiliary MRT/reflection-probe path. |
+| Project container scale | Save/Open use a versioned `.painterly` container: a validated JSON manifest plus contiguous, checksummed binary GLB and texture entries. The live document and local recovery cache still inline binary bytes as base64; heightfields need streaming entries and optional compression rather than larger recovery snapshots. |
+| Painterly effects for arbitrary objects | Imported slots can now compile and render painterly graphs against the shared environment capture. The selective auxiliary MRT/final-Kuwahara path remains showcase-only, so arbitrary meshes do not yet receive those screen-space painterly effects. |
 
 ## What already generalizes
 

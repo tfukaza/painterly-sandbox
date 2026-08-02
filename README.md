@@ -35,8 +35,13 @@ the vertical editor directly, which is what `npm run dev` does. An explicit
 `view=horizontal|preview|vertical` query overrides the dev layout.
 
 Use **Save** in the Outliner to download a portable `.painterly` project and
-**Open** to restore one. The bundle keeps the project manifest and imported GLB
-bytes together; localStorage remains a recovery cache for the open project.
+**Open** to restore one. The bundle keeps the project manifest, imported GLBs,
+and material textures together; localStorage remains a recovery cache for the
+open project.
+
+Materials live in a named asset library in the Outliner. Open one to author its
+PBR or painterly surface in the node canvas, including image textures and UV
+transforms, then assign it to an object slot in the Inspector.
 
 ### Known failures
 

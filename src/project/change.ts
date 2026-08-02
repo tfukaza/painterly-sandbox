@@ -6,6 +6,7 @@ export type ProjectChangeDomain =
   | 'scene'
   | 'models'
   | 'materials'
+  | 'textures'
   | 'cameras'
   | 'terrain';
 
@@ -33,7 +34,7 @@ export function projectChange(
 
 export function wholeProjectChange(): ProjectChange {
   return projectChange(
-    ['scatter', 'environment', 'scene', 'models', 'materials', 'cameras', 'terrain'],
+    ['scatter', 'environment', 'scene', 'models', 'materials', 'textures', 'cameras', 'terrain'],
     'rebuild',
   );
 }

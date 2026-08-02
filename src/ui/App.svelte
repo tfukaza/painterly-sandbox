@@ -29,7 +29,7 @@ import {
 } from './graph/store.js';
 import ViewportPane from './ViewportPane.svelte';
 import NodeCanvasPane from './NodeCanvasPane.svelte';
-import MaterialEditorPane from './MaterialEditorPane.svelte';
+import MaterialGraphPane from './materials/MaterialGraphPane.svelte';
 import OutlinerPane from './OutlinerPane.svelte';
 import InspectorPane from './InspectorPane.svelte';
 import {
@@ -66,6 +66,10 @@ import {
   showcaseObjectIdForRuntimeId,
   SHOWCASE_RUNTIME_IDS,
 } from '../project/compatibility.js';
+import {
+  createMaterialAsset,
+  duplicateMaterialAsset,
+} from '../materials/store.js';
 import {
   projectChange,
   projectChangeTouches,
@@ -241,14 +245,6 @@ $: placementLabel = placingSource?.kind === 'builtin'
   : placingSource?.kind === 'model'
     ? $project.models.assets[placingSource.assetId]?.name ?? 'imported model'
     : '';
-$: materialEditorObject =
-  $workspaceStore.assetEditor.target?.kind === 'material'
-    ? $workspaceStore.assetEditor.target.sourceObjectId
-      ? showcaseObjectIdForRuntimeId(
-          $workspaceStore.assetEditor.target.sourceObjectId,
-        )
-      : null
-    : null;
 $: if (renderer && !tourActive) {
   synchronizeProjectRenderer(() =>
     renderer?.setSceneObjectSelection(
@@ -407,6 +403,8 @@ onMount(() => {
           },
           initialProjectScene: currentProject().scene,
           initialProjectModels: currentProject().models,
+          initialProjectMaterials: currentProject().materials,
+          initialProjectTextures: currentProject().textures,
           onSceneObjectTransformsChange: (transforms) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
             mutateScene(
@@ -432,6 +430,10 @@ onMount(() => {
       synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
       synchronizeProjectRenderer(() => {
         renderer?.setProjectModels(currentProject().models);
+        renderer?.setProjectMaterials(
+          currentProject().materials,
+          currentProject().textures,
+        );
         renderer?.setProjectScene(currentProject().scene);
         renderer?.setPlacementMode(placingSource);
         renderer?.setShowcaseObjectVisibility(
@@ -521,6 +523,15 @@ onMount(() => {
           renderer?.setShowcaseMaterialState(showcaseMaterialState),
         );
       }
+    }
+    if (
+      (projectChangeTouches(change, 'materials') ||
+        projectChangeTouches(change, 'textures')) &&
+      !tourActive && renderer
+    ) {
+      synchronizeProjectRenderer(() =>
+        renderer?.setProjectMaterials(project.materials, project.textures),
+      );
     }
   });
   const unsubscribeProjectStatus = projectStatus.subscribe((status) => {
@@ -910,28 +921,6 @@ function commitShowcaseMaterialState(
   });
 }
 
-function applyShowcaseMaterialState(next: ShowcaseMaterialState): void {
-  commitShowcaseMaterialState(next, {
-    label: 'Edit showcase material',
-    coalesceKey: 'materials:showcase-editor',
-  });
-}
-
-function selectShowcaseObject(objectId: ShowcaseObjectId): void {
-  workspaceStore.select(SHOWCASE_RUNTIME_IDS[objectId]);
-}
-
-function previewShowcaseMaterial(mode: ShowcasePreviewMode): void {
-  showcasePreviewMode = mode;
-  renderer?.setShowcasePreviewMode(mode);
-}
-
-function deselectShowcaseObject(): void {
-  showcasePreviewMode = 'composite';
-  renderer?.setShowcasePreviewMode('composite');
-  workspaceStore.closeAssetEditor();
-}
-
 function chooseTransformTool(tool: 'move' | 'rotate' | 'scale'): void {
   workspaceStore.setToolMode(tool);
   mutateProjectSlice(
@@ -1135,6 +1124,8 @@ function addPlacedSceneObject(
       asset.id,
       asset.name,
       position,
+      undefined,
+      asset.materialSlots,
     ).selectedIds;
   });
   if (nextSelection.length) workspaceStore.selectMany(nextSelection);
@@ -1267,11 +1258,43 @@ function openMaterialEditor(
   });
 }
 
+function assignObjectMaterial(
+  objectId: SceneObjectId,
+  slotIndex: number,
+  materialId: MaterialAssetId | null,
+): void {
+  mutateProjectSlice({
+    label: 'Assign material slot',
+    change: projectChange(['scene', 'materials']),
+    select: (project) => project.scene,
+    replace: (project, scene) => { project.scene = scene; },
+    mutate: (scene) => {
+      const object = scene.objects[objectId];
+      const slot = object?.materialSlots.find((candidate) => candidate.slot === slotIndex);
+      if (slot) slot.materialId = materialId;
+    },
+  });
+}
+
 function openScatterEditor(): void {
   workspaceStore.openAssetEditor({
     kind: 'scatter',
     assetId: currentProject().scatter.activeAssetId,
   });
+}
+
+function createNewMaterial(kind: 'pbr' | 'painterly-reflection'): void {
+  const id = createMaterialAsset(kind);
+  workspaceStore.openAssetEditor({ kind: 'material', assetId: id, sourceObjectId: null });
+}
+
+function openMaterialAsset(materialId: MaterialAssetId): void {
+  workspaceStore.openAssetEditor({ kind: 'material', assetId: materialId, sourceObjectId: null });
+}
+
+function duplicateMaterial(materialId: MaterialAssetId): void {
+  const id = duplicateMaterialAsset(materialId);
+  if (id) openMaterialAsset(id);
 }
 
 function toggleAssetEditor(): void {
@@ -1419,6 +1442,7 @@ async function copyEnvironment(): Promise<void> {
         {projectFileMessage}
         scene={$project.scene}
         models={$project.models}
+        materials={$project.materials}
         selectedIds={$workspaceStore.selectedIds}
         onSelect={selectWorkspaceItem}
         onVisibility={(id, visible) => setSceneObjectVisibility([id], visible)}
@@ -1431,6 +1455,9 @@ async function copyEnvironment(): Promise<void> {
         onAdd={beginPlacement}
         onImportModel={importModel}
         onAddModel={beginModelPlacement}
+        onCreateMaterial={createNewMaterial}
+        onOpenMaterial={openMaterialAsset}
+        onDuplicateMaterial={duplicateMaterial}
         onSaveProject={saveProjectFile}
         onOpenProject={openProjectFile}
       />
@@ -1485,6 +1512,7 @@ async function copyEnvironment(): Promise<void> {
         onTransform={setSceneObjectTransform}
         onTool={chooseTransformTool}
         onOpenMaterial={openMaterialEditor}
+        onAssignMaterial={assignObjectMaterial}
       />
 
       <section
@@ -1518,14 +1546,10 @@ async function copyEnvironment(): Promise<void> {
         {#if !$workspaceStore.assetEditor.collapsed && $workspaceStore.assetEditor.target}
           <div class="asset-editor-content">
             {#if $workspaceStore.assetEditor.target.kind === 'material'}
-              <MaterialEditorPane
-                state={showcaseMaterialState}
-                selectedObject={selectedShowcaseObject ?? materialEditorObject ?? 'specular-sphere'}
-                previewMode={showcasePreviewMode}
-                onChange={applyShowcaseMaterialState}
-                onSelectObject={selectShowcaseObject}
-                onPreviewMode={previewShowcaseMaterial}
-                onBack={deselectShowcaseObject}
+              <MaterialGraphPane
+                assetId={$workspaceStore.assetEditor.target.assetId}
+                onOpenMaterial={openMaterialAsset}
+                onDeleted={() => workspaceStore.closeAssetEditor()}
               />
             {:else}
               <NodeCanvasPane

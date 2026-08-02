@@ -39,8 +39,9 @@ describe('project document foundation', () => {
     assert.equal(project.name, 'Phase 1A Test');
     assert.equal(project.scene.version, PROJECT_SCENE_VERSION);
     assert.equal(project.terrain.version, 1);
-    assert.equal(project.models.version, 1);
-    assert.equal(project.materials.version, 1);
+    assert.equal(project.models.version, 2);
+    assert.equal(project.materials.version, 2);
+    assert.equal(project.textures.version, 1);
     assert.equal(project.scatter.version, 1);
     assert.equal(project.environment.version, 1);
     assert.equal(project.cameras.version, 1);
@@ -124,7 +125,7 @@ describe('project document foundation', () => {
     );
     assert.equal(
       project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]
-        ?.definition.name,
+        ?.name,
       'Soft clay',
     );
     assert.equal(validateProjectDocument(project).ok, true);

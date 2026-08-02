@@ -9,16 +9,22 @@ import TypedLine from './TypedLine.svelte';
 let {
   nodeId,
   kind,
+  label,
   x = 0,
   y = 0,
   deletable = true,
+  onMove = moveNodes,
+  onDelete = removeNode,
   children,
 }: {
   nodeId: string;
-  kind: Exclude<NodeKind, 'group'>;
+  kind: Exclude<NodeKind, 'group'> | string;
+  label?: string;
   x?: number;
   y?: number;
   deletable?: boolean;
+  onMove?: (moves: Array<{ id: string; x: number; y: number }>) => void;
+  onDelete?: (id: string) => void;
   children: Snippet;
 } = $props();
 
@@ -40,7 +46,7 @@ onDestroy(() => {
 });
 
 function persistPosition(event: GeometryChangeEvent): void {
-  moveNodes(
+  onMove(
     event.nodes.flatMap(({ node, x, y }) => {
       const id = node.metadata.nodeId;
       return typeof id === 'string' ? [{ id, x, y }] : [];
@@ -72,9 +78,9 @@ const nodeCallbacks = {
     class="graph-node-header"
     data-node-id={nodeId}
   >
-    <h3>{NODE_KIND_LABELS[kind]}</h3>
+    <h3>{label ?? NODE_KIND_LABELS[kind as NodeKind] ?? kind}</h3>
     {#if deletable}
-      <button class="delete-node" aria-label={`Delete ${NODE_KIND_LABELS[kind]}`} onclick={() => removeNode(nodeId)}>✕</button>
+      <button class="delete-node" aria-label={`Delete ${label ?? kind}`} onclick={() => onDelete(nodeId)}>✕</button>
     {/if}
   </header>
   <div class="graph-node-body">

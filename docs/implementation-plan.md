@@ -1,0 +1,18 @@
+# Implementation phases
+
+This is the canonical delivery sequence for the scenery-authoring product. A
+phase is complete only when its data model, editor workflow, renderer path,
+portable persistence, migration, and verification agree.
+
+| Phase | Deliverable | Status |
+| --- | --- | --- |
+| 1. Project foundation | Unified versioned `ProjectDocument`, forward migrations, recovery cache, command-based undo/redo, legacy localStorage import, and portable `.painterly` bundles. | Complete |
+| 2. Editor shell | Persistent Outliner, Viewport, Inspector, collapsible Asset Editor, and one ordered selection set. | Complete |
+| 3. Object authoring | Runtime object IDs, GLB import, transforms, duplicate/delete, grouping, multi-select, grounding, and imported material slots. | Complete |
+| 4. Material system | Named material library, typed material node graphs, texture/UV inputs, and per-slot assignment to imported meshes. | Complete |
+| 5. Terrain | Chunked heightfield, sculpting, surface layers, splat painting, LOD, holes, and water. | In progress |
+| 6. Scatter | Named scatter assets and vegetation placement over the sculpted terrain. | Pending |
+| 7. Output | Named cameras, configurable still rendering, camera keyframes, and video export. | Pending |
+
+Phase numbering does not change when prerequisite work is discovered. A late
+object-import fix remains Phase 3 work; portable-container work remains Phase 1.

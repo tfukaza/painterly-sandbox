@@ -2,7 +2,7 @@ import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial.js';
 import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture.js';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
 import {
   SHOWCASE_BEVEL_NORMAL_GLSL,
@@ -101,6 +101,9 @@ ${SHOWCASE_BEVEL_NORMAL_GLSL}
 uniform vec3 uBaseColor;
 uniform sampler2D uBaseColorTex;
 uniform float uBaseColorTextureEnabled;
+uniform vec2 uUvScale;
+uniform vec2 uUvOffset;
+uniform float uUvRotation;
 uniform float uF0;
 uniform float uFresnelExp;
 uniform float uFresnelEnabled;    // 0 = no Fresnel: flat, view-independent blend
@@ -341,7 +344,11 @@ vec3 surfaceBaseColor() {
   if (uBaseColorTextureEnabled < 0.5) {
     return uBaseColor;
   }
-  return texture(uBaseColorTex, vUv).rgb;
+  float c = cos(uUvRotation);
+  float s = sin(uUvRotation);
+  vec2 centered = (vUv - vec2(0.5)) * uUvScale;
+  vec2 mappedUv = mat2(c, -s, s, c) * centered + vec2(0.5) + uUvOffset;
+  return texture(uBaseColorTex, mappedUv).rgb;
 }
 
 vec3 diffuseComposite(vec3 n, vec3 baseColor) {
@@ -1129,6 +1136,9 @@ export function createPainterlyReflectionMaterial(
         'uBevelHalfExtents',
         'uBaseColor',
         'uBaseColorTextureEnabled',
+        'uUvScale',
+        'uUvOffset',
+        'uUvRotation',
         'uBorderColor',
         'uBorderBleedPixels',
         'uCssToRenderScale',
@@ -1174,6 +1184,9 @@ export function createPainterlyReflectionMaterial(
   );
   material.setTexture('uReflectionTex', reflectionTexture);
   setPainterlyBaseColorTexture(material, options.baseColorTexture ?? null);
+  material.setVector2('uUvScale', new Vector2(1, 1));
+  material.setVector2('uUvOffset', Vector2.Zero());
+  material.setFloat('uUvRotation', 0);
   material.setFloat(
     'uObjectId',
     Math.max(0, Math.min(1, options.objectId ?? 0)),

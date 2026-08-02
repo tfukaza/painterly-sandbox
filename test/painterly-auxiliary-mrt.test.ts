@@ -176,9 +176,10 @@ describe('painterly auxiliary MRT contract', () => {
   it('shares one optional UV base-color path between beauty and auxiliary variants', () => {
     assert.match(materialSource, /attribute vec2 uv;/);
     assert.match(materialSource, /uniform sampler2D uBaseColorTex;/);
+    assert.match(materialSource, /uniform vec2 uUvScale;/);
     assert.match(
       materialSource,
-      /vec3 surfaceBaseColor\(\)\s*{[\s\S]*?uBaseColorTextureEnabled < 0\.5[\s\S]*?return uBaseColor;[\s\S]*?texture\(uBaseColorTex,\s*vUv\)\.rgb/,
+      /vec3 surfaceBaseColor\(\)\s*{[\s\S]*?uBaseColorTextureEnabled < 0\.5[\s\S]*?return uBaseColor;[\s\S]*?mappedUv[\s\S]*?texture\(uBaseColorTex,\s*mappedUv\)\.rgb/,
     );
     assert.match(
       materialSource,

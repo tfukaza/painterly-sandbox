@@ -1,4 +1,4 @@
-import type { ShowcaseMaterialDefinition } from '../generator/showcase-material.js';
+import type { MaterialGraphDoc } from '../materials/graph.js';
 import type { MeadowEnvironmentConfig } from '../ui/environment/types.js';
 import type { MeadowGraphDoc } from '../ui/graph/types.js';
 import type {
@@ -8,13 +8,15 @@ import type {
   ProjectId,
   ScatterAssetId,
   SceneObjectId,
+  TextureAssetId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 3 as const;
-export const PROJECT_SCENE_VERSION = 3 as const;
+export const PROJECT_DOCUMENT_VERSION = 4 as const;
+export const PROJECT_SCENE_VERSION = 4 as const;
 export const PROJECT_TERRAIN_VERSION = 1 as const;
-export const PROJECT_MODELS_VERSION = 1 as const;
-export const PROJECT_MATERIALS_VERSION = 1 as const;
+export const PROJECT_MODELS_VERSION = 2 as const;
+export const PROJECT_MATERIALS_VERSION = 2 as const;
+export const PROJECT_TEXTURES_VERSION = 1 as const;
 export const PROJECT_SCATTER_VERSION = 1 as const;
 export const PROJECT_ENVIRONMENT_VERSION = 1 as const;
 export const PROJECT_CAMERAS_VERSION = 1 as const;
@@ -44,7 +46,9 @@ export type BuiltinSceneObjectKind =
 
 export interface ProjectMaterialSlotV1 {
   slot: number;
-  materialId: MaterialAssetId;
+  name: string;
+  /** null keeps the material authored in the imported GLB. */
+  materialId: MaterialAssetId | null;
 }
 
 export type ProjectPlaceableSceneSourceV1 =
@@ -99,6 +103,7 @@ export interface ProjectModelAssetV1 {
   byteLength: number;
   /** Inline only in live state and recovery; .painterly files lift this into a binary entry. */
   contentBase64: string;
+  materialSlots: Array<{ slot: number; name: string }>;
 }
 
 export interface ProjectModelsV1 {
@@ -108,7 +113,24 @@ export interface ProjectModelsV1 {
 
 export interface ProjectMaterialAssetV1 {
   id: MaterialAssetId;
-  definition: ShowcaseMaterialDefinition;
+  name: string;
+  graph: MaterialGraphDoc;
+}
+
+export interface ProjectTextureAssetV1 {
+  id: TextureAssetId;
+  name: string;
+  fileName: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  byteLength: number;
+  width: number;
+  height: number;
+  contentBase64: string;
+}
+
+export interface ProjectTexturesV1 {
+  version: typeof PROJECT_TEXTURES_VERSION;
+  assets: Record<string, ProjectTextureAssetV1>;
 }
 
 export interface ProjectMaterialsV1 {
@@ -156,6 +178,7 @@ export interface ProjectDocumentV1 {
   terrain: ProjectTerrainV1;
   models: ProjectModelsV1;
   materials: ProjectMaterialsV1;
+  textures: ProjectTexturesV1;
   scatter: ProjectScatterV1;
   environment: ProjectEnvironmentV1;
   cameras: ProjectCamerasV1;
