@@ -34,26 +34,26 @@ The ordinary route opens the public loading and tour flow. `?dev=true` opens
 the vertical editor directly, which is what `npm run dev` does. An explicit
 `view=horizontal|preview|vertical` query overrides the dev layout.
 
-Use **Save** in the Outliner to download a portable `.painterly` project and
-**Open** to restore one. The bundle keeps the project manifest, imported GLBs,
+Use **Export project** in the Project menu to download a portable `.painterly`
+project and **Open project** to restore one. The bundle keeps the project manifest, imported GLBs,
 and material textures together; localStorage remains a recovery cache for the
 open project.
 
 A fresh project contains the authored terrain and the lightweight editor cube;
 it does not preload scenery models. Reusable example GLBs live in
 `source-assets/import-library/models/`, outside the client build. Choose
-**Import GLB** in the Outliner's Models library to copy one into the current
-project, then place it from that library. A model appears in the scene only
+**Import model** in the Project Assets browser to copy one into the current
+project, then place it from that browser. A model appears in the scene only
 after this explicit import-and-place workflow.
 
-Materials live in a named asset library in the Outliner. Open one to author its
-PBR or painterly surface in the node canvas, including image textures and UV
-transforms, then assign it to an object slot in the Inspector.
+Materials live in the Project Assets browser. Create IBR Diffuse, IBR Specular,
+IBR Glossy, or IBR Glass, then open the material graph to connect image textures
+and UV transforms before assigning it to an object slot in the Inspector.
 
 Select **Terrain** in the Outliner to sculpt, smooth, flatten, paint surface
 layers, cut or fill holes, tune chunk LOD, and place water bodies. Surface
 layers can reuse imported texture assets and their own UV scale. Scatter graphs
-are named assets in the Outliner; the active scatter places its ground cover,
+are named assets in Project Assets; the active scatter places its ground cover,
 blades, foliage, and shrubs on the sculpted heightfield. Dense scatter remains
 stable while sculpting; use **Reproject scatter to terrain** in the Terrain
 inspector after a terrain pass to rebuild placement against the latest shape.
@@ -61,16 +61,6 @@ inspector after a terrain pass to rebuild placement against the latest shape.
 Open **Camera tools** in the viewport to create named cameras, save the current
 view, add timed keyframes, configure still dimensions/format, capture a still,
 or export the active keyframe track as WebM video.
-
-### Known failures
-
-9 of the 31 Playwright tests fail, all in `e2e/node-canvas.spec.ts` — the
-default graph renders 35 nodes where the spec expects 29, and node headings
-such as "Foliage" do not render at all. **These predate this repository**: the
-same tests fail identically in the `exist-lab` monorepo this was extracted
-from, with the same counts on the same lines. They point at drift between the
-specs and the pinned SnapEngineJS submodule, not at the extraction. The other
-22 tests, the full unit suite, typecheck and build are all green.
 
 ## Layout
 

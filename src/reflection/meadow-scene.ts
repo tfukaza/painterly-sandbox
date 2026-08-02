@@ -35,12 +35,12 @@ export async function createMeadowTestScene(canvas: HTMLCanvasElement): Promise<
   const graph = await loadPresetGraph('illustration-meadow');
   if (!graph) throw new Error('Failed to load the illustration-meadow graph preset');
   const { compiled, issues } = compileGraph(graph, environment);
-  for (const issue of issues) console.warn('[painterly-reflection-test] graph compile issue:', issue);
+  for (const issue of issues) console.warn('[ibr-reflection-lab] graph compile issue:', issue);
 
   const painterlyScene = new PainterlyShaderScene(
     canvas,
     compiled,
-    (message) => console.error('[painterly-reflection-test]', message),
+    (message) => console.error('[ibr-reflection-lab]', message),
   );
 
   // Same sampling the scene uses internally for grounded objects.

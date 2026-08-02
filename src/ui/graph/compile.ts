@@ -467,7 +467,6 @@ export function compileGraph(doc: MeadowGraphDoc, environment: MeadowEnvironment
       groundColorExpr,
       shadeRampStops,
       shadeNoiseExpr,
-      groundShading: output?.params.groundShading ?? 'pbr',
       illustration: {
         ...defaultIllustrationGroundSettings(),
         ...(output?.params.illustrationShadeColor !== undefined
@@ -500,8 +499,6 @@ export function compileGraph(doc: MeadowGraphDoc, environment: MeadowEnvironment
       },
       groundNormal,
       blend: globals.blend,
-      detail: globals.detail,
-      pbr: globals.pbr,
       cover: globals.cover,
       wind: structuredClone(environment.wind),
       interaction: structuredClone(environment.interaction),

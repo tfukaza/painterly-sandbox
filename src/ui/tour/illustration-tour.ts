@@ -161,7 +161,6 @@ export async function createIllustrationTour(): Promise<IllustrationTourDefiniti
   const field = enabledLayers(finalConfig);
   field.groundColorExpr = { kind: 'constant', color: '#7fba26' };
   field.groundNormal = null;
-  field.groundShading = 'pbr';
   field.shadeRampStops = null;
   field.shadeNoiseExpr = null;
   field.illustration = { ...field.illustration, jagStrength: 0 };
@@ -173,7 +172,6 @@ export async function createIllustrationTour(): Promise<IllustrationTourDefiniti
   color.groundColorExpr = structuredClone(finalConfig.groundColorExpr);
 
   const ink = structuredClone(color);
-  ink.groundShading = 'illustration';
   ink.illustration = { ...structuredClone(finalConfig.illustration), jagStrength: 0 };
   ink.shadeRampStops = structuredClone(finalConfig.shadeRampStops);
 

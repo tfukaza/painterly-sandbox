@@ -23,14 +23,12 @@ describe('terrain world editor state', () => {
     assert.equal(state.showcaseObjectsVisible, false);
   });
 
-  it('migrates showcase visibility to hidden for previously saved states', () => {
+  it('rejects incomplete current-schema state instead of filling defaults', () => {
     const oldState = createDefaultWorldEditorState() as Partial<
       ReturnType<typeof createDefaultWorldEditorState>
     >;
     delete oldState.showcaseObjectsVisible;
-    const normalized = normalizeWorldEditorState(oldState);
-    assert.ok(normalized);
-    assert.equal(normalized.showcaseObjectsVisible, false);
+    assert.equal(normalizeWorldEditorState(oldState), null);
   });
 
   it('rejects stale or malformed local state', () => {

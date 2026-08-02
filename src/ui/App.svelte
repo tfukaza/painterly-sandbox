@@ -1540,7 +1540,7 @@ function removeScatter(id: ScatterAssetId): void {
   if (deleteScatterAsset(id) && wasOpen) openScatterEditor();
 }
 
-function createNewMaterial(kind: 'pbr' | 'painterly-reflection'): void {
+function createNewMaterial(kind: import('../materials/ibr/types.js').IbrSurfaceKind): void {
   const id = createMaterialAsset(kind);
   workspaceStore.openAssetEditor({ kind: 'material', assetId: id, sourceObjectId: null });
 }

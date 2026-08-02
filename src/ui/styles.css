@@ -576,6 +576,34 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   margin: var(--ui-space-1) 3px;
   background: var(--ui-border-subtle);
 }
+.asset-material-menu {
+  width: 260px;
+}
+.asset-material-menu button {
+  min-height: 54px;
+  grid-template-columns: var(--ui-icon-md) minmax(0, 1fr);
+  align-items: start;
+  padding-block: var(--ui-space-2);
+}
+.asset-material-menu button > span,
+.asset-material-menu button strong,
+.asset-material-menu button small {
+  display: block;
+  min-width: 0;
+}
+.asset-material-menu button strong {
+  color: var(--ui-text-primary);
+  font-size: var(--ui-font-md);
+}
+.asset-material-menu button small {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--ui-text-dim);
+  font-size: var(--ui-font-xs);
+  line-height: var(--ui-line-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .model-library {
   max-height: 32%;
   overflow: auto;

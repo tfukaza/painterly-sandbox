@@ -474,42 +474,19 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.ok(cone.normals[3] !== 0 || cone.normals[5] !== 0);
   });
 
-  it('keeps segmented view-facing deformation and interaction in the shader', () => {
-    const plugin = fs.readFileSync('src/generator/blade-lighting-plugin.ts', 'utf8');
+  it('keeps segmented terrain-only deformation and wind in the IBR Grass shader', () => {
+    const grassMaterial = fs.readFileSync('src/terrain/materials/ibr-grass-material.ts', 'utf8');
     const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
     const viewportTools = fs.readFileSync('src/ui/ViewportToolRail.svelte', 'utf8');
-    assert.match(plugin, /bladeSegmentAngle = bladeBend\.x \* bladeSegmentAngleWeights/);
-    assert.match(plugin, /bladeBentCenter \+= vec2\(cos\(bladeSegmentAngle\), sin\(bladeSegmentAngle\)\)/);
-    assert.doesNotMatch(plugin, /bladeBend \* bladeCurveWeight/);
-    assert.match(plugin, /float bladeWidthOffset = positionUpdated\.x/);
-    assert.match(plugin, /positionUpdated\.z -= bladeFacingSin \* bladeWidthOffset/);
-    assert.match(plugin, /bladeRigidWeight = max/);
-    assert.doesNotMatch(plugin, /bladeLegacyTipWeight/);
-    assert.match(plugin, /texture2D\(bladeInteractionTrail, bladeInteractionTrailUv\)/);
-    assert.match(plugin, /bladeTransformInstanceNormal/);
-    assert.doesNotMatch(plugin, /bladeCompensateInstanceNormal/);
-    assert.doesNotMatch(plugin, /normalUpdated\.xz = vec2/);
-    assert.match(plugin, /vBladeSpecW = bladeTransformInstanceNormal\(bladeBentSpecNormal\)/);
+    assert.match(grassMaterial, /export class IbrGrassMaterial extends ShaderMaterial/);
+    assert.match(grassMaterial, /float segmentAngle = bladeBend\.x \* bladeSegmentAngleWeights/);
+    assert.match(grassMaterial, /bentCenter \+= vec2\(cos\(segmentAngle\), sin\(segmentAngle\)\)/);
+    assert.match(grassMaterial, /ilWindNoise\(point\)/);
+    assert.match(grassMaterial, /ilRotateAroundAxis/);
+    assert.match(grassMaterial, /texture2D\(groundTexture, uv\)\.rgb/);
+    assert.match(grassMaterial, /texture2D\(terrainNormalTexture, uv\)/);
     assert.match(scene, /view-facing moves ribbon width but does/);
     assert.match(scene, /not rotate lighting normals/);
-    assert.match(plugin, /smithVisibility_GGXCorrelated\(bladeSpecNdotL\(info\.L\),bladeSpecNdotV\(\),alphaG\)/);
-    assert.doesNotMatch(plugin, /bladeGlintGate/);
-    assert.match(plugin, /uniform float bladeDiffuseEnabled/);
-    assert.match(plugin, /uniform float bladeSpecularEnabled/);
-    assert.match(plugin, /uniform float bladeTranslucencyEnabled/);
-    assert.match(plugin, /uniform float bladeTranslucencyStrength/);
-    assert.match(plugin, /uniform float bladeDarkSideAmbientBoost/);
-    assert.match(plugin, /uniform float bladeAmbientIntensity/);
-    assert.match(plugin, /uniform vec3 bladeAmbientColor/);
-    assert.match(plugin, /uniform vec3 bladeSunLightDirection/);
-    assert.match(plugin, /float backTransmission = max\(-facing, 0\.0\)/);
-    assert.match(plugin, /float grazingWrap = 0\.5 \* \(1\.0 - abs\(facing\)\)/);
-    assert.match(plugin, /finalSpecularScaled \*= bladeSpecularEnabled/);
-    assert.match(plugin, /finalDiffuse \*= max\(/);
-    assert.match(plugin, /float bladeDarkSideWeight = 1\.0 - bladeSunFacing/);
-    assert.match(plugin, /surfaceAlbedo\s+\* bladeAmbientColor\s+\* bladeAmbientIntensity/s);
-    assert.match(plugin, /attribute vec2 bladeBend/);
-    assert.match(plugin, /bladeWindProfile \* bladeBend\.y/);
     assert.match(scene, /seeded\(blade\.seed \^ 0x71d5e7 \^ layerSalt\)/);
     assert.match(scene, /thinInstanceSetBuffer\('bladeBend', bendAndWind/);
     assert.match(scene, /setVerticesData\('bladeRowIndex'/);
@@ -550,10 +527,10 @@ describe('independent Painterly Sandbox experiment', () => {
 
   it('uses only the node-authored ground expression without ground image or emission paths', () => {
     const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
-    const terrainPlugin = fs.readFileSync('src/generator/terrain-plugin.ts', 'utf8');
     assert.equal(fs.existsSync('src/generator/assets/terrain'), false);
+    assert.equal(fs.existsSync('src/generator/terrain-plugin.ts'), false);
     assert.doesNotMatch(scene, /assets\/terrain|textureById|groundBounce/);
-    assert.doesNotMatch(terrainPlugin, /painterlyGroundEmission/);
+    assert.match(scene, /new IllustrationGroundMaterial/);
   });
 
   it('keeps the viewport inside a persistent four-region editor shell', () => {

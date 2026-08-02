@@ -24,7 +24,6 @@ export const TERRAIN_STAGE_KEYS = [
   'fbm',
   'warp',
   'surfaceBlend',
-  'detailPbr',
   'groundCover',
   'bladeCover',
   'flowerCover',
@@ -32,9 +31,6 @@ export const TERRAIN_STAGE_KEYS = [
   'shrubCover',
 ] as const;
 export type TerrainStageKey = (typeof TERRAIN_STAGE_KEYS)[number];
-
-export const GROUND_SHADING_MODES = ['pbr', 'illustration'] as const;
-export type GroundShadingMode = (typeof GROUND_SHADING_MODES)[number];
 
 /**
  * Authorable illustration-shading controls. Colors are WYSIWYG sRGB (the
@@ -77,21 +73,9 @@ export function defaultIllustrationGroundSettings(): IllustrationGroundSettings 
 
 export const TERRAIN_DEBUG_VIEWS = [
   'final',
-  'unlit',
-  'fbm',
-  'warpedUv',
-  'weight0',
-  'weight1',
-  'weight2',
-  'weight3',
-  'detail',
-  'normal',
-  'roughness',
-  'ao',
   'bladeGrowth',
   'bladeTilt',
-  // Illustration-only: grayscale shade factor (black = darkest). Appended so
-  // the PBR plugin's positional debug indices stay stable.
+  // Grayscale illustration shade factor (black = darkest).
   'shadeFactor',
 ] as const;
 export type TerrainDebugView = (typeof TERRAIN_DEBUG_VIEWS)[number];
@@ -132,19 +116,6 @@ export interface WarpSettings {
 export interface SurfaceBlendSettings {
   macroTint: number;
   edgeBreakup: number;
-}
-
-export interface DetailSettings {
-  tiling: number;
-  diffuse: number;
-  bump: number;
-  roughness: number;
-}
-
-export interface PbrSettings {
-  baseRoughness: number;
-  ao: number;
-  metallic: number;
 }
 
 export interface GroundCoverSettings {
@@ -208,11 +179,9 @@ export interface PostProcessingSettings {
   bloomThreshold: number;
 }
 
-export function estimateTextureSamples(config: { stages: Record<TerrainStageKey, boolean> }): number {
+export function estimateTextureSamples(_config: { stages: Record<TerrainStageKey, boolean> }): number {
   // Ground albedo plus the generated tangent-space normal map.
-  let samples = 2;
-  if (config.stages.detailPbr) samples += 3;
-  return samples;
+  return 2;
 }
 
 export function shaderVariantKey(
@@ -446,21 +415,12 @@ export function defaultFoliagePlacementParams(style: 'heads' | 'rosettes'): Foli
   };
 }
 
-export const BLADE_SHADING_MODES = ['inherit', 'pbr', 'illustration'] as const;
-export type BladeShadingMode = (typeof BLADE_SHADING_MODES)[number];
-
 /**
  * Inline params of the Blade Material node (appearance fallbacks + uniforms).
  * Tint spatial shape has no inline fallback — the tint port is either wired
  * to a visible texture node or neutral; only the amplitude knobs live here.
  */
 export interface BladeMaterialParams {
-  /**
-   * Which shading pipeline this layer's blades use: 'inherit' follows the
-   * scene's ground shading; 'pbr' keeps the physical light response even in
-   * an illustration scene (contour PLACEMENT still follows the scene mode).
-   */
-  shadingMode: BladeShadingMode;
   rootColor: string;
   tipColor: string;
   glintColor: string;
@@ -481,7 +441,7 @@ export interface BladeMaterialParams {
    * highlightFadeStart to highlightFadeEnd (fractions of blade height) at up
    * to highlightBlend strength, masked to the lit side. The lower blade stays
    * painted as the ground beneath it, so roots melt away without alpha
-   * blending. 0 disables; the PBR path ignores all three.
+   * blending. 0 disables.
    */
   highlightBlend: number;
   highlightFadeStart: number;
@@ -490,7 +450,6 @@ export interface BladeMaterialParams {
 
 export function defaultBladeMaterialParams(): BladeMaterialParams {
   return {
-    shadingMode: 'inherit',
     rootColor: '#47832f',
     tipColor: '#a2df58',
     glintColor: '#fffca3',
@@ -846,8 +805,6 @@ export interface CompiledMeadow {
   warp: WarpSettings;
   /** Null leaves the ordinary surface-slot material active. */
   groundColorExpr: ColorExpr | null;
-  /** 'illustration' swaps the terrain to the painted-band material. */
-  groundShading: GroundShadingMode;
   illustration: IllustrationGroundSettings;
   /** Authored shade tint ramp stops; null falls back to the flat shade color. */
   shadeRampStops: ColorStop[] | null;
@@ -856,8 +813,6 @@ export interface CompiledMeadow {
   /** Null produces a neutral flat normal map. Geometry always remains flat. */
   groundNormal: CompiledGroundNormal | null;
   blend: SurfaceBlendSettings;
-  detail: DetailSettings;
-  pbr: PbrSettings;
   cover: GroundCoverSettings;
   wind: WindSettings;
   interaction: InteractionSettings;

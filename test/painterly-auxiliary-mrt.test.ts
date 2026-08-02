@@ -134,15 +134,16 @@ describe('painterly auxiliary MRT contract', () => {
     assert.match(bloomMain, /shadePainterlyBloomSource\(\)/);
     assert.match(
       bloomMain,
-      /showcaseWriteBloomSource\(\s*selectiveBloomEmission,\s*1\.0,\s*vViewDepth,\s*uObjectId\s*\)/,
+      /showcaseWriteBloomSource\(\s*selectiveBloomEmission,[\s\S]*?vViewDepth,\s*uObjectId\s*\)/,
     );
   });
 
-  it('derives positive view depth from worldView rather than clip-space depth', () => {
-    assert.match(materialSource, /uniform mat4 worldView;/);
+  it('derives positive view depth after applying each ordinary or thin-instance world transform', () => {
+    assert.match(materialSource, /#include<instancesVertex>/);
+    assert.match(materialSource, /vec4 worldPos\s*=\s*finalWorld\s*\*\s*vec4\(position,\s*1\.0\)/);
     assert.match(
       materialSource,
-      /vViewDepth\s*=\s*abs\(\(worldView\s*\*\s*vec4\(position,\s*1\.0\)\)\.z\)/,
+      /vViewDepth\s*=\s*abs\(\(view\s*\*\s*worldPos\)\.z\)/,
     );
     assert.doesNotMatch(materialSource, /vSceneDepth|uDepthValues/);
   });

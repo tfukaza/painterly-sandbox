@@ -72,10 +72,8 @@ test('Illustration Meadow tour is an isolated, cumulative fifteen-chapter story 
   const finished = byId('breathe');
   assert.equal(field.groundNormal, null);
   assert.deepEqual(field.groundColorExpr, { kind: 'constant', color: '#7fba26' });
-  assert.equal(field.groundShading, 'pbr');
   assert.ok(silhouette.groundNormal);
   assert.deepEqual(color.groundColorExpr, finished.groundColorExpr);
-  assert.equal(ink.groundShading, 'illustration');
   assert.equal(ink.illustration.jagStrength, 0);
   assert.equal(ink.shadeNoiseExpr, null);
   assert.deepEqual(edge.shadeNoiseExpr, finished.shadeNoiseExpr);

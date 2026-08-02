@@ -7,7 +7,6 @@ import {
   finishStorageMigration,
   readStoredValue,
 } from './storage-migration.js';
-
 export {
   EDITOR_CUBE_MAX_SIZE,
   EDITOR_CUBE_MIN_SIZE,
@@ -36,12 +35,11 @@ export function loadStoredWorldEditorState(): WorldEditorState | null {
     sourceKey = stored.sourceKey;
     const state = normalizeWorldEditorState(JSON.parse(stored.raw));
     if (!state) localStorage.removeItem(stored.sourceKey);
-    else
-      finishStorageMigration(
-        stored,
-        WORLD_EDITOR_STORAGE_KEY,
-        LEGACY_WORLD_EDITOR_STORAGE_KEY,
-      );
+    else finishStorageMigration(
+      stored,
+      WORLD_EDITOR_STORAGE_KEY,
+      LEGACY_WORLD_EDITOR_STORAGE_KEY,
+    );
     return state;
   } catch {
     localStorage.removeItem(sourceKey);
@@ -71,8 +69,5 @@ export function clearStoredWorldEditorState(): void {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  clearStoredValues(
-    WORLD_EDITOR_STORAGE_KEY,
-    LEGACY_WORLD_EDITOR_STORAGE_KEY,
-  );
+  clearStoredValues(WORLD_EDITOR_STORAGE_KEY, LEGACY_WORLD_EDITOR_STORAGE_KEY);
 }

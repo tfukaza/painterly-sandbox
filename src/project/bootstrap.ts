@@ -85,7 +85,7 @@ export function bootstrapProject(
     try {
       fallback = importLegacyProjectFromStorage(storage);
     } catch {
-      // The recovery payload remains the authority even if fallback reads fail.
+      // Recovery remains authoritative even when legacy fallback reads fail.
     }
     return {
       project: fallback?.project ?? createDefaultProject(),

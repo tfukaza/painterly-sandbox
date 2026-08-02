@@ -14,7 +14,7 @@ import {
 } from './painterly-material.js';
 import { ProxyRig } from './proxies.js';
 
-const canvas = document.getElementById('painterly-reflection-test-canvas');
+const canvas = document.getElementById('ibr-reflection-lab-canvas');
 if (!(canvas instanceof HTMLCanvasElement)) {
   throw new Error('Painterly reflection test canvas is missing');
 }
@@ -51,8 +51,8 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
     ({ sphere, cube } = createTestObjects(scene, groundY));
     meadow.addShadowCaster(sphere);
     meadow.addShadowCaster(cube);
-    sphereProbe = createProbeFor('painterly-reflection-test-probe', scene, sphere);
-    cubeProbe = createProbeFor('painterly-reflection-test-cube-probe', scene, cube);
+    sphereProbe = createProbeFor('ibr-reflection-lab-probe', scene, sphere);
+    cubeProbe = createProbeFor('ibr-reflection-lab-cube-probe', scene, cube);
   }
 
   // Moving proxy objects. NOT captured by the render-once probes (a frozen
@@ -63,11 +63,16 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
     proxyRig.update(getDeltaSeconds());
   });
 
-  // The bare scene boots with the stock PBR + probe material on the sphere;
-  // keep it as a ground-truth baseline. Default is the painterly shader.
-  const pbrBaseline = bareTest ? bareTest.sphere.material : null;
-  const spherePainterly = createPainterlyReflectionMaterial(scene, sphereProbe.cubeTexture);
-  const cubePainterly = createPainterlyReflectionMaterial(scene, cubeProbe.cubeTexture);
+  const spherePainterly = createPainterlyReflectionMaterial(
+    scene,
+    sphereProbe.cubeTexture,
+    { surface: 'ibr-glossy' },
+  );
+  const cubePainterly = createPainterlyReflectionMaterial(
+    scene,
+    cubeProbe.cubeTexture,
+    { surface: 'ibr-glossy' },
+  );
   const params = { ...DEFAULT_PAINTERLY_PARAMS };
   const sync = () => {
     applyPainterlyParams(spherePainterly, params);
@@ -104,15 +109,6 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
   };
 
   const gui = new GUI({ title: `Painterly Sandbox · Reflection Test (${sceneMode})` });
-
-  if (bareTest && pbrBaseline) {
-    // A/B against Babylon's ground truth — bare mode only.
-    const lab = bareTest;
-    const materialSwitch = { material: 'painterly' as 'painterly' | 'pbr-baseline' };
-    gui.add(materialSwitch, 'material', ['painterly', 'pbr-baseline']).onChange((value: string) => {
-      lab.setSphereMaterial(value === 'painterly' ? spherePainterly : pbrBaseline);
-    });
-  }
 
   const paintFolder = gui.addFolder('Paint');
   paintFolder.addColor(params, 'baseColor').onChange(sync);
@@ -189,7 +185,7 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = 'painterly-reflection-test-config.json';
+      anchor.download = 'ibr-reflection-lab-config.json';
       anchor.click();
       URL.revokeObjectURL(url);
     },
@@ -213,7 +209,7 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
           sync();
           for (const controller of gui.controllersRecursive()) controller.updateDisplay();
         } catch (error) {
-          console.error('[painterly-reflection-test] failed to load config:', error);
+          console.error('[ibr-reflection-lab] failed to load config:', error);
         }
       };
       input.click();
@@ -226,7 +222,7 @@ async function boot(targetCanvas: HTMLCanvasElement): Promise<void> {
       copyConfig: () => {
         const json = serializeConfig();
         navigator.clipboard.writeText(json).then(
-          () => console.info('[painterly-reflection-test] config copied to clipboard'),
+          () => console.info('[ibr-reflection-lab] config copied to clipboard'),
           () => console.log(json),
         );
       },

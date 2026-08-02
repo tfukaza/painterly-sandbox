@@ -11,9 +11,13 @@ import {
   type ProjectDocument,
 } from './types.js';
 import { createMaterialGraph } from '../materials/graph.js';
-import type { ShowcaseMaterialDefinition } from '../generator/showcase-material.js';
 import { validateProjectDocument } from './validate.js';
 import { createDefaultTerrain } from '../terrain/heightfield.js';
+import {
+  migrateLegacyMaterialDefinition,
+  migrateLegacyMaterialGraph,
+  migrateMeadowGraphToV40,
+} from './legacy-conversion.js';
 
 export type ProjectMigrationErrorCode =
   | 'invalid-root'
@@ -119,7 +123,8 @@ const migrateV3ToV4: ProjectMigration = (source) => {
       const definition = asset ? object(asset.definition) : null;
       if (!asset || !definition) continue;
       asset.name = typeof definition.name === 'string' ? definition.name : 'Material';
-      asset.graph = createMaterialGraph(definition as unknown as ShowcaseMaterialDefinition);
+      const migratedDefinition = migrateLegacyMaterialDefinition(definition);
+      if (migratedDefinition) asset.graph = createMaterialGraph(migratedDefinition);
       delete asset.definition;
     }
   }
@@ -258,6 +263,72 @@ const migrateV6ToV7: ProjectMigration = (source) => {
   return candidate;
 };
 
+const LEGACY_MATERIAL_IDS: Readonly<Record<string, string>> = {
+  'material:painterly-specular': 'material:ibr-glossy',
+  'material:matte-pbr': 'material:ibr-diffuse',
+};
+
+const LEGACY_DEFAULT_MATERIAL_NAMES: Readonly<Record<string, string>> = {
+  'Painterly specular': 'IBR Glossy',
+  'Matte PBR': 'IBR Diffuse',
+};
+
+const migrateV7ToV8: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const materials = object(candidate.materials);
+  const assets = materials ? object(materials.assets) : null;
+  if (materials) materials.version = PROJECT_MATERIALS_VERSION;
+  if (assets) {
+    const migratedAssets: Record<string, unknown> = {};
+    for (const [sourceId, value] of Object.entries(assets)) {
+      const targetId = LEGACY_MATERIAL_IDS[sourceId] ?? sourceId;
+      const asset = object(value);
+      if (!asset) {
+        if (!(targetId in migratedAssets)) migratedAssets[targetId] = value;
+        continue;
+      }
+      asset.id = targetId;
+      asset.graph = migrateLegacyMaterialGraph(asset.graph);
+      const migratedName = typeof asset.name === 'string'
+        ? LEGACY_DEFAULT_MATERIAL_NAMES[asset.name]
+        : undefined;
+      if (migratedName) asset.name = migratedName;
+      // If a user somehow already authored the new built-in id, keep that
+      // explicit asset rather than overwriting it with the legacy alias.
+      if (!(targetId in migratedAssets) || sourceId === targetId) {
+        migratedAssets[targetId] = asset;
+      }
+    }
+    materials!.assets = migratedAssets;
+  }
+
+  const scene = object(candidate.scene);
+  const sceneObjects = scene ? object(scene.objects) : null;
+  if (sceneObjects) {
+    for (const value of Object.values(sceneObjects)) {
+      const sceneObject = object(value);
+      if (!sceneObject || !Array.isArray(sceneObject.materialSlots)) continue;
+      for (const slotValue of sceneObject.materialSlots) {
+        const slot = object(slotValue);
+        if (slot && typeof slot.materialId === 'string') {
+          slot.materialId = LEGACY_MATERIAL_IDS[slot.materialId] ?? slot.materialId;
+        }
+      }
+    }
+  }
+
+  const scatter = object(candidate.scatter);
+  const scatterAssets = scatter ? object(scatter.assets) : null;
+  if (scatterAssets) {
+    for (const value of Object.values(scatterAssets)) {
+      const asset = object(value);
+      if (asset) asset.graph = migrateMeadowGraphToV40(asset.graph);
+    }
+  }
+  candidate.formatVersion = 8;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -266,6 +337,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [4, migrateV4ToV5],
   [5, migrateV5ToV6],
   [6, migrateV6ToV7],
+  [7, migrateV7ToV8],
 ]);
 
 export function migrateProjectDocument(

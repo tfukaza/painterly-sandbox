@@ -2,18 +2,6 @@ import { experimentAssetUrl } from '../asset-url.js';
 
 export type MeadowSoundStatus = 'locked' | 'loading' | 'playing' | 'muted' | 'error';
 
-export interface MeadowSoundConfigV1 {
-  version: 1;
-  enabled: boolean;
-  timeOfDayHours: number;
-  masterVolume: number;
-  ambienceVolume: number;
-  windVolume: number;
-  insectsVolume: number;
-  wildlifeVolume: number;
-  rareEventsVolume: number;
-}
-
 export const MEADOW_SOUND_CATEGORY_IDS = ['atmosphere', 'wildlife', 'insects', 'miscellaneous'] as const;
 export type MeadowSoundCategoryId = typeof MEADOW_SOUND_CATEGORY_IDS[number];
 export type MeadowLoopSoundId = 'meadow1' | 'meadow2' | 'wind' | 'birds' | 'crow' | 'cicadas' | 'crickets';
@@ -36,8 +24,6 @@ export interface MeadowSoundConfigV2 {
   masterVolume: number;
   categories: Record<MeadowSoundCategoryId, MeadowSoundCategoryConfig>;
 }
-
-export type MeadowSoundConfig = MeadowSoundConfigV1 | MeadowSoundConfigV2;
 
 export interface MeadowEnvironmentState {
   windTiltDegrees: number;
@@ -78,35 +64,6 @@ export function crossfadeLoopSamples(samples: Float32Array, crossfadeSamples: nu
 
 function clamp(value: number, minimum = 0, maximum = 1): number {
   return Math.max(minimum, Math.min(maximum, value));
-}
-
-function smoothstep(value: number): number {
-  const x = clamp(value);
-  return x * x * (3 - 2 * x);
-}
-
-function legacyTimeMix(hour: number): { day: number; night: number; cicadas: number } {
-  const normalized = ((hour % 24) + 24) % 24;
-  let day = 0;
-  let night = 0;
-  if (normalized >= 21 || normalized < 4.5) return { day: 0, night: 1, cicadas: 0 };
-  if (normalized < 7.5) {
-    day = smoothstep((normalized - 4.5) / 3);
-    night = 1 - day;
-  } else if (normalized < 18.5) {
-    day = 1;
-  } else {
-    night = smoothstep((normalized - 18.5) / 2.5);
-    day = 1 - night;
-  }
-  const cicadas = normalized < 16.5 || normalized >= 22
-    ? 0
-    : normalized < 18
-      ? smoothstep((normalized - 16.5) / 1.5)
-      : normalized < 20.5
-        ? 1
-        : 1 - smoothstep((normalized - 20.5) / 1.5);
-  return { day, night, cicadas };
 }
 
 export function windSoundMix(environment: MeadowEnvironmentState): WindSoundMix {
@@ -223,56 +180,6 @@ export function createDefaultMeadowSoundConfig(): MeadowSoundConfigV2 {
   };
 }
 
-function legacyEventEligible(event: MeadowOneShotSoundId | 'crow', hour: number): boolean {
-  const normalized = ((hour % 24) + 24) % 24;
-  if (event === 'crow' || event === 'mourningDove') return normalized >= 5 && normalized < 8;
-  if (event === 'owl') return normalized >= 20 || normalized < 5;
-  if (event === 'dog') return normalized >= 8 && normalized < 22;
-  return normalized >= 8 && normalized < 20;
-}
-
-export function migrateMeadowSoundConfig(config: MeadowSoundConfig): MeadowSoundConfigV2 {
-  if (config.version === 2) return structuredClone(config);
-  const time = legacyTimeMix(config.timeOfDayHours);
-  const active = (id: MeadowOneShotSoundId | 'crow', volume: number) => legacyEventEligible(id, config.timeOfDayHours) ? volume : 0;
-  return {
-    version: 2,
-    enabled: config.enabled,
-    masterVolume: clamp(config.masterVolume),
-    categories: {
-      atmosphere: {
-        volume: 1,
-        sounds: {
-          meadow1: level(clamp(config.ambienceVolume) * time.day),
-          meadow2: level(clamp(config.ambienceVolume) * time.day * 0.32),
-          wind: level(clamp(config.windVolume)),
-        },
-      },
-      wildlife: {
-        volume: 1,
-        sounds: {
-          birds: level(clamp(config.wildlifeVolume) * time.day * 0.55),
-          crow: level(active('crow', clamp(config.wildlifeVolume) * 0.38)),
-          mourningDove: level(active('mourningDove', clamp(config.wildlifeVolume) * 0.42), 1.5),
-          owl: level(active('owl', clamp(config.wildlifeVolume) * 0.36), 2.75),
-          dog: level(active('dog', clamp(config.rareEventsVolume) * 0.28), 5),
-        },
-      },
-      insects: {
-        volume: 1,
-        sounds: {
-          cicadas: level(clamp(config.insectsVolume) * time.cicadas),
-          crickets: level(clamp(config.insectsVolume) * time.night),
-        },
-      },
-      miscellaneous: {
-        volume: 1,
-        sounds: { jet: level(active('jet', clamp(config.rareEventsVolume) * 0.34), 6) },
-      },
-    },
-  };
-}
-
 export function meadowSoundLevel(config: MeadowSoundConfigV2, soundId: MeadowSoundId): MeadowSoundLevel {
   const sound = SOUND_BY_ID.get(soundId)!;
   return config.categories[sound.category].sounds[soundId] ?? level(0);
@@ -364,12 +271,12 @@ export class MeadowSoundscape {
   }
 
   apply(
-    config: MeadowSoundConfig,
+    config: MeadowSoundConfigV2,
     environment: MeadowEnvironmentState,
     immediate = false,
   ): void {
     const previousSchedule = this.scheduleSignature(this.config);
-    this.config = migrateMeadowSoundConfig(config);
+    this.config = structuredClone(config);
     this.environment = { ...environment };
     this.updateMix(immediate);
     if (this.context && previousSchedule !== this.scheduleSignature(this.config)) this.syncEventSchedulers();

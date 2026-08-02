@@ -1,9 +1,5 @@
 import { TERRAIN_WORLD_SIZE } from '../generator/terrain-normal.js';
 import {
-  createDefaultShowcaseMaterialState,
-  type ShowcaseMaterialState,
-} from '../generator/showcase-material.js';
-import {
   createDefaultWorldEditorState,
   type WorldEditorState,
 } from '../generator/world-editor.js';
@@ -12,6 +8,8 @@ import type { MeadowEnvironmentConfig } from '../ui/environment/types.js';
 import { createDefaultGraph } from '../ui/graph/default-graph.js';
 import type { MeadowGraphDoc } from '../ui/graph/types.js';
 import { createMaterialGraph } from '../materials/graph.js';
+import { createIbrMaterialDefinition } from '../materials/ibr/presets.js';
+import type { IbrSurfaceKind } from '../materials/ibr/types.js';
 import { createDefaultTerrain } from '../terrain/heightfield.js';
 import {
   BUILTIN_MATERIAL_ASSET_IDS,
@@ -41,7 +39,6 @@ export interface CurrentProjectState {
   graph: MeadowGraphDoc;
   environment: MeadowEnvironmentConfig;
   worldEditor: WorldEditorState;
-  showcaseMaterials: ShowcaseMaterialState;
 }
 
 export interface CreateProjectOptions {
@@ -105,10 +102,17 @@ export function createProjectFromCurrentState(
   options: CreateProjectOptions = {},
 ): ProjectDocument {
   const projectId = options.id ?? createProjectId();
-  const painterlyId = BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular;
-  const matteId = BUILTIN_MATERIAL_ASSET_IDS.mattePbr;
   const scatterId = DEFAULT_SCATTER_ASSET_ID;
   const cameraId = DEFAULT_CAMERA_ID;
+  const builtinKinds = Object.entries(BUILTIN_MATERIAL_ASSET_IDS) as Array<
+    [keyof typeof BUILTIN_MATERIAL_ASSET_IDS, (typeof BUILTIN_MATERIAL_ASSET_IDS)[keyof typeof BUILTIN_MATERIAL_ASSET_IDS]]
+  >;
+  const kindByKey: Record<keyof typeof BUILTIN_MATERIAL_ASSET_IDS, IbrSurfaceKind> = {
+    ibrDiffuse: 'ibr-diffuse',
+    ibrSpecular: 'ibr-specular',
+    ibrGlossy: 'ibr-glossy',
+    ibrGlass: 'ibr-glass',
+  };
 
   return {
     formatVersion: PROJECT_DOCUMENT_VERSION,
@@ -122,22 +126,10 @@ export function createProjectFromCurrentState(
     },
     materials: {
       version: PROJECT_MATERIALS_VERSION,
-      assets: {
-        [painterlyId]: {
-          id: painterlyId,
-          name: state.showcaseMaterials.materials['painterly-specular'].name,
-          graph: createMaterialGraph(
-            state.showcaseMaterials.materials['painterly-specular'],
-          ),
-        },
-        [matteId]: {
-          id: matteId,
-          name: state.showcaseMaterials.materials['matte-pbr'].name,
-          graph: createMaterialGraph(
-            state.showcaseMaterials.materials['matte-pbr'],
-          ),
-        },
-      },
+      assets: Object.fromEntries(builtinKinds.map(([key, id]) => {
+        const definition = createIbrMaterialDefinition(kindByKey[key]);
+        return [id, { id, name: definition.name, graph: createMaterialGraph(definition) }];
+      })),
     },
     textures: {
       version: 1,
@@ -193,7 +185,6 @@ export function createDefaultProject(
       graph: createDefaultGraph(),
       environment: createDefaultEnvironment(),
       worldEditor: createDefaultWorldEditorState(),
-      showcaseMaterials: createDefaultShowcaseMaterialState(),
     },
     options,
   );

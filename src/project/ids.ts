@@ -101,8 +101,10 @@ export const BUILTIN_SCENE_OBJECT_IDS = {
 } as const;
 
 export const BUILTIN_MATERIAL_ASSET_IDS = {
-  painterlySpecular: runtimeId('material', 'painterly-specular'),
-  mattePbr: runtimeId('material', 'matte-pbr'),
+  ibrDiffuse: runtimeId('material', 'ibr-diffuse'),
+  ibrSpecular: runtimeId('material', 'ibr-specular'),
+  ibrGlossy: runtimeId('material', 'ibr-glossy'),
+  ibrGlass: runtimeId('material', 'ibr-glass'),
 } as const;
 
 export const DEFAULT_SCATTER_ASSET_ID = runtimeId(

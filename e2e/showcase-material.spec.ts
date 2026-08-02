@@ -45,11 +45,11 @@ test('a source-only model renders only after import and accepts an authored mate
   await instance.click();
 
   const materialSlot = inspector.getByLabel('Material for slot 1');
-  await materialSlot.selectOption({ label: 'Painterly specular' });
-  await expect(materialSlot.locator('option:checked')).toHaveText('Painterly specular');
+  await materialSlot.selectOption({ label: 'IBR Glossy' });
+  await expect(materialSlot.locator('option:checked')).toHaveText('IBR Glossy');
   await inspector.getByRole('button', { name: 'Edit material slot 1' }).click();
   await expect(
-    page.getByRole('region', { name: 'Painterly specular material graph' }),
+    page.getByRole('region', { name: 'IBR Glossy material graph' }),
   ).toBeVisible();
   await expect(page.getByRole('toolbar', { name: 'Material graph tools' })).toBeVisible();
   await expect(page.getByRole('button', { name: '＋ Add node' })).toBeVisible();
@@ -60,5 +60,5 @@ test('a source-only model renders only after import and accepts an authored mate
   await expect(instance).toBeVisible();
   await instance.click();
   await expect(inspector.getByLabel('Material for slot 1').locator('option:checked'))
-    .toHaveText('Painterly specular');
+    .toHaveText('IBR Glossy');
 });

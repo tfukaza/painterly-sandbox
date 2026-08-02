@@ -7,6 +7,8 @@ import type {
   ProjectScatterV1,
   ProjectTexturesV1,
 } from '../project/types.js';
+import { IBR_SURFACE_DESCRIPTORS } from '../materials/ibr/presets.js';
+import { IBR_SURFACE_KINDS, type IbrSurfaceKind } from '../materials/ibr/types.js';
 import Icon, { type IconName } from './Icon.svelte';
 
 type AssetCategory = 'all' | 'models' | 'materials' | 'textures' | 'scatter';
@@ -24,7 +26,7 @@ export let onImportModels: (files: readonly File[]) => void | Promise<void>;
 export let onAddModel: (assetId: ModelAssetId) => void;
 export let onQuickAddModel: (assetId: ModelAssetId) => void;
 export let onDeleteModel: (assetId: ModelAssetId) => void;
-export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
+export let onCreateMaterial: (kind: IbrSurfaceKind) => void;
 export let onOpenMaterial: (assetId: MaterialAssetId) => void;
 export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
 export let onCreateScatter: () => void;
@@ -35,6 +37,9 @@ export let onDeleteScatter: (assetId: ScatterAssetId) => void;
 
 let category: AssetCategory = 'all';
 let query = '';
+let materialMenuOpen = false;
+let materialMenuButton: HTMLButtonElement;
+let materialMenuPosition = { x: 0, y: 0 };
 
 const categories: { id: AssetCategory; label: string; icon: IconName }[] = [
   { id: 'all', label: 'All assets', icon: 'folder-open' },
@@ -70,6 +75,46 @@ function materialUsageCount(id: MaterialAssetId): number {
   return Object.values(scene.objects).reduce((count, object) => count + object.materialSlots.filter((slot) => slot.materialId === id).length, 0);
 }
 
+function materialSurfaceLabel(asset: ProjectMaterialsV1['assets'][string]): string {
+  const output = asset.graph.nodes.find((node) => node.kind === 'surface-output');
+  return output?.kind === 'surface-output'
+    ? IBR_SURFACE_DESCRIPTORS[output.surface].shortLabel
+    : 'IBR';
+}
+
+function toggleMaterialMenu(): void {
+  if (materialMenuOpen) {
+    materialMenuOpen = false;
+    return;
+  }
+  const bounds = materialMenuButton.getBoundingClientRect();
+  materialMenuPosition = {
+    x: Math.max(8, Math.min(bounds.left, window.innerWidth - 268)),
+    y: Math.max(8, bounds.top - 248),
+  };
+  materialMenuOpen = true;
+}
+
+function createMaterial(kind: IbrSurfaceKind): void {
+  materialMenuOpen = false;
+  onCreateMaterial(kind);
+}
+
+function handleMaterialMenuPointerDown(event: PointerEvent): void {
+  if (!materialMenuOpen) return;
+  const path = event.composedPath();
+  if (path.includes(materialMenuButton)) return;
+  if (event.target instanceof Element && event.target.closest('.asset-material-menu')) return;
+  materialMenuOpen = false;
+}
+
+function handleMaterialMenuKeydown(event: KeyboardEvent): void {
+  if (!materialMenuOpen || event.key !== 'Escape') return;
+  event.preventDefault();
+  materialMenuOpen = false;
+  materialMenuButton.focus();
+}
+
 function importSelectedFile(event: Event): void {
   const input = event.currentTarget as HTMLInputElement;
   const files = [...(input.files ?? [])];
@@ -90,6 +135,8 @@ function startResize(event: PointerEvent): void {
   window.addEventListener('pointerup', stop);
 }
 </script>
+
+<svelte:window on:pointerdown={handleMaterialMenuPointerDown} on:keydown={handleMaterialMenuKeydown} />
 
 <aside
   class:collapsed
@@ -137,8 +184,7 @@ function startResize(event: PointerEvent): void {
               <label class="model-import-button"><Icon name="download" /><span>Import model</span><input class="visually-hidden" type="file" multiple accept=".glb,model/gltf-binary" aria-label="Import GLB models" on:change={importSelectedFile} /></label>
             {/if}
             {#if category === 'all' || category === 'materials'}
-              <button aria-label="Create PBR material" on:click={() => onCreateMaterial('pbr')}><Icon name="plus" /><span>PBR material</span></button>
-              <button aria-label="Create painterly material" on:click={() => onCreateMaterial('painterly-reflection')}><Icon name="plus" /><span>Painterly material</span></button>
+              <button bind:this={materialMenuButton} aria-label="New material" aria-haspopup="menu" aria-expanded={materialMenuOpen} on:click={toggleMaterialMenu}><Icon name="plus" /><span>New material</span></button>
             {/if}
             {#if category === 'all' || category === 'scatter'}
               <button aria-label="Create scatter asset" on:click={onCreateScatter}><Icon name="plus" /><span>Scatter</span></button>
@@ -160,7 +206,7 @@ function startResize(event: PointerEvent): void {
           {#if category === 'all' || category === 'materials'}
             {#each materialAssets as asset (asset.id)}
               <article class="asset-tile" role="listitem" data-asset-kind="material" data-material-asset-id={asset.id}>
-                <button class="asset-tile-primary" aria-label={`Open material ${asset.name}`} title={`Open ${asset.name}`} on:click={() => onOpenMaterial(asset.id)}><span class="asset-tile-icon material"><Icon name="material" /></span><strong>{asset.name}</strong><span>{materialUsageCount(asset.id)} slots</span></button>
+                <button class="asset-tile-primary" aria-label={`Open material ${asset.name}`} title={`Open ${asset.name}`} on:click={() => onOpenMaterial(asset.id)}><span class="asset-tile-icon material"><Icon name="material" /></span><strong>{asset.name}</strong><span>{materialSurfaceLabel(asset)} · {materialUsageCount(asset.id)} slots</span></button>
                 <nav aria-label={`${asset.name} actions`}><button class="icon-button compact" aria-label={`Duplicate material ${asset.name}`} title={`Duplicate ${asset.name}`} on:click={() => onDuplicateMaterial(asset.id)}><Icon name="copy" /></button></nav>
               </article>
             {/each}
@@ -189,3 +235,19 @@ function startResize(event: PointerEvent): void {
     </div>
   {/if}
 </aside>
+
+{#if materialMenuOpen}
+  <div
+    class="editor-context-menu asset-material-menu"
+    role="menu"
+    aria-label="New material type"
+    style={`left: ${materialMenuPosition.x}px; top: ${materialMenuPosition.y}px`}
+  >
+    {#each IBR_SURFACE_KINDS as kind}
+      <button role="menuitem" aria-label={`Create ${IBR_SURFACE_DESCRIPTORS[kind].label} material`} on:click={() => createMaterial(kind)}>
+        <Icon name="material" />
+        <span><strong>{IBR_SURFACE_DESCRIPTORS[kind].label}</strong><small>{IBR_SURFACE_DESCRIPTORS[kind].description}</small></span>
+      </button>
+    {/each}
+  </div>
+{/if}

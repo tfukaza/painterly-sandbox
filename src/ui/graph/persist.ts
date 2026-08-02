@@ -1,11 +1,8 @@
 import { GRAPH_DOC_VERSION, type GraphNode, type MeadowGraphDoc } from './types.js';
-import {
-  clearStoredValues,
-  finishStorageMigration,
-  readStoredValue,
-} from '../storage-migration.js';
+import { migrateMeadowGraphToV40 } from '../../project/legacy-conversion.js';
 
-export const GRAPH_STORAGE_KEY = 'painterly-shader:nodes:v2';
+export const GRAPH_STORAGE_KEY = 'painterly-shader:nodes:v40';
+export const PREVIOUS_GRAPH_STORAGE_KEY = 'painterly-shader:nodes:v2';
 export const LEGACY_GRAPH_STORAGE_KEY = 'terrain-lab:nodes:v2';
 
 function isValidNode(node: unknown): node is GraphNode {
@@ -48,17 +45,30 @@ export function loadStoredGraph(): MeadowGraphDoc | null {
   if (typeof localStorage === 'undefined') return null;
   let sourceKey = GRAPH_STORAGE_KEY;
   try {
-    const stored = readStoredValue(GRAPH_STORAGE_KEY, LEGACY_GRAPH_STORAGE_KEY);
-    if (!stored) return null;
-    sourceKey = stored.sourceKey;
-    const graph = validateGraph(JSON.parse(stored.raw));
-    if (!graph) localStorage.removeItem(stored.sourceKey);
-    else
-      finishStorageMigration(
-        stored,
-        GRAPH_STORAGE_KEY,
-        LEGACY_GRAPH_STORAGE_KEY,
-      );
+    const current = localStorage.getItem(GRAPH_STORAGE_KEY);
+    const previous = current === null
+      ? localStorage.getItem(PREVIOUS_GRAPH_STORAGE_KEY)
+      : null;
+    const legacy = current === null && previous === null
+      ? localStorage.getItem(LEGACY_GRAPH_STORAGE_KEY)
+      : null;
+    const raw = current ?? previous ?? legacy;
+    if (raw === null) return null;
+    sourceKey = current !== null
+      ? GRAPH_STORAGE_KEY
+      : previous !== null
+        ? PREVIOUS_GRAPH_STORAGE_KEY
+        : LEGACY_GRAPH_STORAGE_KEY;
+    const graph = validateGraph(migrateMeadowGraphToV40(JSON.parse(raw)));
+    if (!graph) localStorage.removeItem(sourceKey);
+    else if (sourceKey !== GRAPH_STORAGE_KEY) {
+      try {
+        localStorage.setItem(GRAPH_STORAGE_KEY, JSON.stringify(graph));
+        localStorage.removeItem(sourceKey);
+      } catch {
+        // Keep the older value if the migrated document cannot be saved.
+      }
+    }
     return graph;
   } catch {
     localStorage.removeItem(sourceKey);
@@ -83,5 +93,7 @@ export function saveGraphDebounced(doc: MeadowGraphDoc): void {
 
 export function clearStoredGraph(): void {
   if (typeof localStorage === 'undefined') return;
-  clearStoredValues(GRAPH_STORAGE_KEY, LEGACY_GRAPH_STORAGE_KEY);
+  localStorage.removeItem(GRAPH_STORAGE_KEY);
+  localStorage.removeItem(PREVIOUS_GRAPH_STORAGE_KEY);
+  localStorage.removeItem(LEGACY_GRAPH_STORAGE_KEY);
 }

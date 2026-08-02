@@ -1,6 +1,5 @@
 import {
   BLADE_NOISE_TYPES,
-  BLADE_SHADING_MODES,
   SHRUB_CANOPY_STYLES,
   SHRUB_LOD_MODES,
   SHRUB_SHADOW_MODES,
@@ -135,19 +134,6 @@ const BLADE_MODEL_SCHEMA: readonly ParamDescriptor[] = [
 ];
 
 const BLADE_MATERIAL_SCHEMA: readonly ParamDescriptor[] = [
-  // 'inherit' follows the scene's ground shading; 'pbr' keeps physical light
-  // response for this layer even inside an illustration scene.
-  {
-    key: 'shadingMode',
-    label: 'Shading mode',
-    widget: 'select',
-    min: 0,
-    max: 0,
-    step: 0,
-    options: BLADE_SHADING_MODES,
-    rebuild: false,
-    section: 'Colors',
-  },
   color('rootColor', 'Root color', 'Colors'),
   color('tipColor', 'Tip color', 'Colors'),
   color('glintColor', 'Glint color', 'Colors', false),

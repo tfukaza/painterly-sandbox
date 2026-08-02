@@ -3,7 +3,7 @@
 This document specifies the panel layout, selection model, and project document
 that `product-definition.md` commits to. The persistent shell, ordered-set
 selection, cross-panel undo, hierarchy editing, and project-owned GLB library
-are implemented. Portable `.painterly` Save/Open now separates the validated
+are implemented. Portable `.painterly` Export/Open now separates the validated
 JSON manifest from checksummed binary GLB entries. Dock resizing, rubber-band
 selection, and the terrain/material targets remain.
 
@@ -54,10 +54,9 @@ dragging in the viewport does. They do not change what is on screen.
 
 ## Project document
 
-One file replaces the four independent localStorage documents that exist today
-(graph, environment, world editor, showcase materials — each with its own
-version integer and its own single-slot legacy-key migration in
-`src/ui/storage-migration.ts`).
+One project file is authoritative. The older independent graph, environment,
+world-editor, and object-material localStorage documents are imported once when
+no recovery project exists.
 
 | Section | Holds |
 | --- | --- |
@@ -72,13 +71,12 @@ version integer and its own single-slot legacy-key migration in
 Rules:
 
 - The file is the authority. localStorage holds at most a recovery cache of the
-  open project, never the only copy. Save/Open use the versioned `.painterly`
+  open project, never the only copy. Export/Open use the versioned `.painterly`
   container; opening a file validates it completely before replacing the live
   document, clears history from the prior project, and refreshes recovery.
-- Each section keeps its own version integer, and the loader migrates forward.
-  Returning `null` on a version mismatch, as `validateGraph`
-  (`src/ui/graph/persist.ts:27`) does today at `GRAPH_DOC_VERSION = 39`, is
-  prohibited: it silently destroys the author's work on every schema change.
+- Each section keeps its own version integer. Project documents v0-v7 migrate
+  forward to v8; future and malformed recovery bytes remain untouched and
+  block writes until the author replaces or repairs them.
 - Heightfields, splat maps, and imported meshes are binary. The project is a
   container — a manifest plus binary entries — not a single JSON blob. The
   current container stores GLBs contiguously with per-entry checksums; terrain

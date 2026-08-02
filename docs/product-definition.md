@@ -85,11 +85,9 @@ declined rather than deferred.
   assignments, never from a fixed sample-object union.
 - Terrain topology is a heightfield. Caves, overhangs, and arches are placed
   meshes combined with a terrain hole mask; they are never terrain geometry.
-- The project file is the authority and localStorage is a cache. A document
-  version bump migrates the author's work. It never discards it — today
-  `validateGraph` returns `null` on any version mismatch
-  (`src/ui/graph/persist.ts:27`), silently destroying saved scenes at
-  `GRAPH_DOC_VERSION = 39`.
+- The project file is the authority and localStorage is a cache. During early
+  alpha, schema changes are explicit clean cutovers: the loader accepts only
+  the exact current version and leaves incompatible recovery data untouched.
 - Undo belongs to the document layer, so that one history covers every panel.
   A panel that mutates state outside that layer is a defect.
 
@@ -97,7 +95,7 @@ declined rather than deferred.
 
 | System | Today | Target |
 | --- | --- | --- |
-| **Materials** | A named, runtime-ID material library with create, duplicate, rename, and delete. PBR and painterly surfaces are authored in the shared SnapEngine-style node canvas; typed color, scalar, image texture, UV channel, UV transform, and color-mix nodes compile into Babylon materials. GLB material names become per-instance slots in the Inspector. Imported painterly meshes participate in selective auxiliary/final effects using runtime object IDs and lazy per-object probes. PNG/JPEG/WebP bytes are embedded in portable bundles. | Extend the graph compiler with normal/ORM channels and reusable subgraphs. |
+| **Materials** | A named, runtime-ID IBR library with Diffuse, Specular, Glossy, and Glass presets. Typed color, scalar, image texture, UV channel, UV transform, and color-mix nodes compile through one shared illustrated shader backbone. GLB material names become per-instance slots in the Inspector; unassigned authored appearance is translated to IBR before rendering. Imported IBR meshes participate in selective auxiliary/final effects using runtime object IDs and lazy per-object probes. PNG/JPEG/WebP bytes are embedded in portable bundles. | Extend the graph compiler with illustrated normal channels and reusable subgraphs. |
 | **Terrain** | A persisted 129² heightfield rendered as independently rebuilt 32-cell chunks with three distance LODs. Viewport brushes raise/lower, smooth, flatten, paint byte splat maps, and cut/fill a hole mask. Named surface layers use colors or imported textures with per-layer UV scale; regional water bodies are authored in the Inspector. | Stream/compress larger terrain fields and add terrain-normal object conforming. |
 | **Objects** | A fresh scene contains only terrain and the lightweight editor cube. A runtime-id scene supports naming, visibility, hierarchy, grouping, multi-select, duplicate/delete, and move/rotate/scale gizmos. Authors explicitly import a self-contained GLB into the project model library before placing grounded instances from it; reusable examples remain source-only and are not client assets. External-file `.gltf`, snapping, and terrain-normal conforming remain. | Add external-file `.gltf`, snapping, and terrain-normal conforming. |
 | **Scatter** | A named runtime-ID asset library with create, duplicate, rename, delete, and one active graph. All ground cover, blades, foliage, and shrubs sample the sculpted heightfield when their placement buffers are built. | Add multiple simultaneous scatter instances, masks, and object-library inputs. |
@@ -146,9 +144,10 @@ object-agnostic.
 - `ShowcaseEffectsPipeline`, the auxiliary MRT, the visibility predicate,
   `ShaderContractRegistry`, and `FrameUniforms` key on registered meshes, not on
   meadow concepts. They carry over unchanged.
-- `createPainterlyReflectionMaterial` already accepts an authored-UV sRGB
-  base-color texture and already reads GLB-embedded PBR base color. That is the
-  seam the material system builds on rather than replaces.
+- `createPainterlyReflectionMaterial` accepts an authored-UV sRGB base-color
+  texture and now compiles Diffuse, Specular, Glossy, and Glass variants. GLB
+  source color, texture, alpha, and culling metadata are translated before the
+  source material can reach a visible mesh.
 - The document → pure compile → apply pipeline in `src/ui/graph/compile.ts` is
   the right shape for every graph type in the target. Only its vocabulary is
   meadow-specific.

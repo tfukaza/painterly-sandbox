@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { createDefaultWorldEditorState } from '../src/generator/world-editor.js';
-import { createDefaultShowcaseMaterialState } from '../src/generator/showcase-material.js';
 import { createDefaultEnvironment } from '../src/ui/environment/presets.js';
 import {
   ENVIRONMENT_STORAGE_KEY,
@@ -13,15 +12,10 @@ import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 import {
   GRAPH_STORAGE_KEY,
   LEGACY_GRAPH_STORAGE_KEY,
+  PREVIOUS_GRAPH_STORAGE_KEY,
   clearStoredGraph,
   loadStoredGraph,
 } from '../src/ui/graph/persist.js';
-import {
-  LEGACY_SHOWCASE_MATERIAL_STORAGE_KEY,
-  SHOWCASE_MATERIAL_STORAGE_KEY,
-  clearStoredShowcaseMaterialState,
-  loadStoredShowcaseMaterialState,
-} from '../src/ui/showcase-material-state.js';
 import {
   LEGACY_WORLD_EDITOR_STORAGE_KEY,
   WORLD_EDITOR_STORAGE_KEY,
@@ -43,10 +37,6 @@ class MemoryStorage {
   removeItem(key: string): void {
     this.values.delete(key);
   }
-
-  clear(): void {
-    this.values.clear();
-  }
 }
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -60,6 +50,21 @@ function installStorage(): MemoryStorage {
   return storage;
 }
 
+function graphV39(): Record<string, unknown> {
+  const graph = structuredClone(createDefaultGraph()) as unknown as Record<string, unknown>;
+  graph.version = 39;
+  const globals = graph.globals as Record<string, unknown>;
+  (globals.stages as Record<string, boolean>).detailPbr = true;
+  globals.detail = { normalStrength: 1 };
+  globals.pbr = { metallic: 0, roughness: 0.7 };
+  for (const value of graph.nodes as Array<Record<string, unknown>>) {
+    const params = value.params as Record<string, unknown>;
+    if (value.kind === 'output') params.groundShading = 'illustration';
+    if (value.kind === 'blade-material') params.shadingMode = 'inherit';
+  }
+  return graph;
+}
+
 afterEach(() => {
   if (originalStorage)
     Object.defineProperty(globalThis, 'localStorage', originalStorage);
@@ -68,86 +73,78 @@ afterEach(() => {
 });
 
 describe('Painterly Sandbox storage namespace migration', () => {
-  it('moves every valid Terrain Lab value to the new namespace', () => {
+  it('moves valid Terrain Lab state into the current namespace', () => {
     const storage = installStorage();
-    const graph = createDefaultGraph();
     const environment = createDefaultEnvironment();
     const world = createDefaultWorldEditorState();
-    const materials = createDefaultShowcaseMaterialState();
-    const migrations = [
-      {
-        legacyKey: LEGACY_GRAPH_STORAGE_KEY,
-        key: GRAPH_STORAGE_KEY,
-        value: graph,
-        load: loadStoredGraph,
-      },
-      {
-        legacyKey: LEGACY_ENVIRONMENT_STORAGE_KEY,
-        key: ENVIRONMENT_STORAGE_KEY,
-        value: environment,
-        load: loadStoredEnvironment,
-      },
-      {
-        legacyKey: LEGACY_WORLD_EDITOR_STORAGE_KEY,
-        key: WORLD_EDITOR_STORAGE_KEY,
-        value: world,
-        load: loadStoredWorldEditorState,
-      },
-      {
-        legacyKey: LEGACY_SHOWCASE_MATERIAL_STORAGE_KEY,
-        key: SHOWCASE_MATERIAL_STORAGE_KEY,
-        value: materials,
-        load: loadStoredShowcaseMaterialState,
-      },
-    ];
 
-    for (const migration of migrations) {
-      storage.setItem(migration.legacyKey, JSON.stringify(migration.value));
-      assert.deepEqual(migration.load(), migration.value);
-      assert.equal(storage.getItem(migration.key), JSON.stringify(migration.value));
-      assert.equal(storage.getItem(migration.legacyKey), null);
-    }
+    storage.setItem(LEGACY_GRAPH_STORAGE_KEY, JSON.stringify(graphV39()));
+    const graph = loadStoredGraph();
+    assert.equal(graph?.version, 40);
+    assert.notEqual(storage.getItem(GRAPH_STORAGE_KEY), null);
+    assert.equal(storage.getItem(LEGACY_GRAPH_STORAGE_KEY), null);
+
+    storage.setItem(LEGACY_ENVIRONMENT_STORAGE_KEY, JSON.stringify(environment));
+    assert.deepEqual(loadStoredEnvironment(), environment);
+    assert.equal(storage.getItem(ENVIRONMENT_STORAGE_KEY), JSON.stringify(environment));
+    assert.equal(storage.getItem(LEGACY_ENVIRONMENT_STORAGE_KEY), null);
+
+    storage.setItem(LEGACY_WORLD_EDITOR_STORAGE_KEY, JSON.stringify(world));
+    assert.deepEqual(loadStoredWorldEditorState(), world);
+    assert.equal(storage.getItem(WORLD_EDITOR_STORAGE_KEY), JSON.stringify(world));
+    assert.equal(storage.getItem(LEGACY_WORLD_EDITOR_STORAGE_KEY), null);
   });
 
-  it('prefers current data, removes invalid legacy data, and clears both namespaces', () => {
+  it('migrates the previous graph key before the original key', () => {
+    const storage = installStorage();
+    const previous = graphV39();
+    const original = graphV39();
+    (original as { nextId?: number }).nextId = 999;
+    storage.setItem(PREVIOUS_GRAPH_STORAGE_KEY, JSON.stringify(previous));
+    storage.setItem(LEGACY_GRAPH_STORAGE_KEY, JSON.stringify(original));
+
+    const loaded = loadStoredGraph();
+    assert.equal(loaded?.nextId, previous.nextId);
+    assert.equal(storage.getItem(PREVIOUS_GRAPH_STORAGE_KEY), null);
+    assert.notEqual(storage.getItem(LEGACY_GRAPH_STORAGE_KEY), null);
+  });
+
+  it('prefers current data, removes invalid legacy data, and clears every key', () => {
     const storage = installStorage();
     const currentGraph = createDefaultGraph();
     currentGraph.nextId += 10;
-    const legacyGraph = createDefaultGraph();
     storage.setItem(GRAPH_STORAGE_KEY, JSON.stringify(currentGraph));
-    storage.setItem(LEGACY_GRAPH_STORAGE_KEY, JSON.stringify(legacyGraph));
+    storage.setItem(PREVIOUS_GRAPH_STORAGE_KEY, JSON.stringify(graphV39()));
     assert.deepEqual(loadStoredGraph(), currentGraph);
-    assert.notEqual(storage.getItem(LEGACY_GRAPH_STORAGE_KEY), null);
+    assert.notEqual(storage.getItem(PREVIOUS_GRAPH_STORAGE_KEY), null);
 
     storage.removeItem(GRAPH_STORAGE_KEY);
+    storage.removeItem(PREVIOUS_GRAPH_STORAGE_KEY);
     storage.setItem(LEGACY_GRAPH_STORAGE_KEY, '{invalid');
     assert.equal(loadStoredGraph(), null);
     assert.equal(storage.getItem(LEGACY_GRAPH_STORAGE_KEY), null);
 
-    const storageKeyPairs: ReadonlyArray<readonly [string, string]> = [
-      [GRAPH_STORAGE_KEY, LEGACY_GRAPH_STORAGE_KEY],
-      [ENVIRONMENT_STORAGE_KEY, LEGACY_ENVIRONMENT_STORAGE_KEY],
-      [WORLD_EDITOR_STORAGE_KEY, LEGACY_WORLD_EDITOR_STORAGE_KEY],
-      [
-        SHOWCASE_MATERIAL_STORAGE_KEY,
-        LEGACY_SHOWCASE_MATERIAL_STORAGE_KEY,
-      ],
-    ];
-    for (const [key, legacyKey] of storageKeyPairs) {
-      storage.setItem(key, '{}');
-      storage.setItem(legacyKey, '{}');
-    }
+    for (const key of [
+      GRAPH_STORAGE_KEY,
+      PREVIOUS_GRAPH_STORAGE_KEY,
+      LEGACY_GRAPH_STORAGE_KEY,
+      ENVIRONMENT_STORAGE_KEY,
+      LEGACY_ENVIRONMENT_STORAGE_KEY,
+      WORLD_EDITOR_STORAGE_KEY,
+      LEGACY_WORLD_EDITOR_STORAGE_KEY,
+    ]) storage.setItem(key, '{}');
+
     clearStoredGraph();
     clearStoredEnvironment();
     clearStoredWorldEditorState();
-    clearStoredShowcaseMaterialState();
-    assert.equal(storage.getItem(GRAPH_STORAGE_KEY), null);
-    assert.equal(storage.getItem(LEGACY_GRAPH_STORAGE_KEY), null);
-    assert.equal(storage.getItem(ENVIRONMENT_STORAGE_KEY), null);
-    assert.equal(storage.getItem(LEGACY_ENVIRONMENT_STORAGE_KEY), null);
-    assert.equal(storage.getItem(WORLD_EDITOR_STORAGE_KEY), null);
-    assert.equal(storage.getItem(LEGACY_WORLD_EDITOR_STORAGE_KEY), null);
-    assert.equal(storage.getItem(SHOWCASE_MATERIAL_STORAGE_KEY), null);
-    assert.equal(storage.getItem(LEGACY_SHOWCASE_MATERIAL_STORAGE_KEY), null);
+    for (const key of [
+      GRAPH_STORAGE_KEY,
+      PREVIOUS_GRAPH_STORAGE_KEY,
+      LEGACY_GRAPH_STORAGE_KEY,
+      ENVIRONMENT_STORAGE_KEY,
+      LEGACY_ENVIRONMENT_STORAGE_KEY,
+      WORLD_EDITOR_STORAGE_KEY,
+      LEGACY_WORLD_EDITOR_STORAGE_KEY,
+    ]) assert.equal(storage.getItem(key), null);
   });
 });

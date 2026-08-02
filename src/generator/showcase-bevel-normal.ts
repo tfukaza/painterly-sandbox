@@ -1,13 +1,11 @@
-import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine.js';
-import type { MaterialDefines } from '@babylonjs/core/Materials/materialDefines.js';
-import { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase.js';
-import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial.js';
-import { ShaderLanguage } from '@babylonjs/core/Materials/shaderLanguage.js';
-import type { UniformBuffer } from '@babylonjs/core/Materials/uniformBuffer.js';
-import type { Scene } from '@babylonjs/core/scene.js';
-import type { SubMesh } from '@babylonjs/core/Meshes/subMesh.js';
 import { CUBE_SIZE } from '../reflection/test-objects.js';
-import type { ShowcaseObjectId } from './showcase-material.js';
+
+export type ShowcaseObjectId =
+  | 'specular-sphere'
+  | 'specular-cube'
+  | 'specular-cylinder-vertical'
+  | 'specular-cylinder-horizontal'
+  | 'specular-train';
 
 export const SHOWCASE_BEVEL_SHAPE = {
   none: 0,
@@ -189,102 +187,3 @@ vec3 showcaseProceduralNormal(vec3 localPosition,vec3 localNormal,float amount,f
   return normalize(baseNormal+vec3(0.0,sign(localPosition.y)*edgeWeight,0.0));
 }
 `;
-
-const EXTERNAL_UNIFORMS = [
-  'showcaseBevelAmount',
-  'showcaseBevelShape',
-  'showcaseBevelHalfExtents',
-  'showcaseBevelWorld',
-];
-
-/**
- * Injects the same analytic, normal-map-like edge rounding into Babylon's PBR
- * material. Shape and transform are bound per submesh so one PBR material can
- * still be shared by every showcase object.
- */
-export class ShowcasePbrBevelNormalPlugin extends MaterialPluginBase {
-  private amount = 0;
-
-  constructor(material: PBRMaterial) {
-    super(material, 'ShowcaseBevelNormal', 178, {}, true, true);
-  }
-
-  override isCompatible(shaderLanguage: ShaderLanguage): boolean {
-    return shaderLanguage === ShaderLanguage.GLSL;
-  }
-
-  override getClassName(): string {
-    return 'ShowcasePbrBevelNormalPlugin';
-  }
-
-  setAmount(amount: number): void {
-    this.amount = Math.max(0, amount);
-  }
-
-  override getUniforms(): { externalUniforms?: string[] } {
-    return { externalUniforms: EXTERNAL_UNIFORMS };
-  }
-
-  override bindForSubMesh(
-    _uniformBuffer: UniformBuffer,
-    _scene: Scene,
-    _engine: AbstractEngine,
-    subMesh: SubMesh,
-  ): void {
-    const effect = subMesh.effect;
-    if (!effect) return;
-    const meshName = subMesh.getMesh().name;
-    const objectId = meshName.endsWith('sphere')
-      ? 'specular-sphere'
-      : meshName.endsWith('cube')
-        ? 'specular-cube'
-        : meshName.endsWith('cylinder-horizontal')
-          ? 'specular-cylinder-horizontal'
-          : meshName.endsWith('cylinder-vertical')
-            ? 'specular-cylinder-vertical'
-            : 'specular-sphere';
-    const profile = showcaseBevelNormalProfile(objectId);
-    effect.setFloat('showcaseBevelAmount', this.amount);
-    effect.setFloat('showcaseBevelShape', profile.shape);
-    effect.setFloat3(
-      'showcaseBevelHalfExtents',
-      profile.halfExtents[0],
-      profile.halfExtents[1],
-      profile.halfExtents[2],
-    );
-    effect.setMatrix('showcaseBevelWorld', subMesh.getMesh().getWorldMatrix());
-  }
-
-  override getCustomCode(
-    shaderType: string,
-    shaderLanguage = ShaderLanguage.GLSL,
-  ): Record<string, string> | null {
-    if (shaderLanguage !== ShaderLanguage.GLSL) return null;
-    if (shaderType === 'vertex') {
-      return {
-        CUSTOM_VERTEX_DEFINITIONS:
-          'varying vec3 vShowcaseLocalPosition;varying vec3 vShowcaseLocalNormal;',
-        CUSTOM_VERTEX_MAIN_END:
-          'vShowcaseLocalPosition=positionUpdated;vShowcaseLocalNormal=normalUpdated;',
-      };
-    }
-    if (shaderType === 'fragment') {
-      return {
-        CUSTOM_FRAGMENT_DEFINITIONS: `
-varying vec3 vShowcaseLocalPosition;varying vec3 vShowcaseLocalNormal;
-uniform float showcaseBevelAmount;uniform float showcaseBevelShape;
-uniform vec3 showcaseBevelHalfExtents;uniform mat4 showcaseBevelWorld;
-${SHOWCASE_BEVEL_NORMAL_GLSL}`,
-        CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
-normalW=normalize(mat3(showcaseBevelWorld)*showcaseProceduralNormal(
-  vShowcaseLocalPosition,
-  vShowcaseLocalNormal,
-  showcaseBevelAmount,
-  showcaseBevelShape,
-  showcaseBevelHalfExtents
-));`,
-      };
-    }
-    return null;
-  }
-}

@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "nodeConfig": {
-    "version": 39,
+    "version": 40,
     "nextId": 82,
     "nodes": [
       {
@@ -976,7 +976,6 @@
         "fbm": false,
         "warp": false,
         "surfaceBlend": false,
-        "detailPbr": false,
         "groundCover": false,
         "bladeCover": true,
         "flowerCover": true,
@@ -1041,17 +1040,6 @@
       "blend": {
         "macroTint": 0.2,
         "edgeBreakup": 0.55
-      },
-      "detail": {
-        "tiling": 32,
-        "diffuse": 0.34,
-        "bump": 0.42,
-        "roughness": 0.3
-      },
-      "pbr": {
-        "baseRoughness": 0.92,
-        "ao": 1,
-        "metallic": 0
       },
       "cover": {
         "count": 1200,

@@ -16,10 +16,7 @@
     type GraphNode,
     type OutputInput,
   } from '../graph/types.js';
-  import {
-    defaultIllustrationGroundSettings,
-    GROUND_SHADING_MODES,
-  } from '../../generator/config.js';
+  import { defaultIllustrationGroundSettings } from '../../generator/config.js';
   import Icon from '../Icon.svelte';
   import BaseNode from './BaseNode.svelte';
   import ParamRow from './ParamRow.svelte';
@@ -28,18 +25,6 @@
   let { node }: { node: Extract<GraphNode, { kind: 'output' }> } = $props();
   type TypedConnectorRef = { object(): TypedConnectorMirror };
   let layerConnectorRefs = $state<Record<string, TypedConnectorRef>>({});
-
-  const shadingParam: ParamDescriptor = {
-    key: 'groundShading',
-    label: 'Shading',
-    widget: 'select',
-    min: 0,
-    max: 0,
-    step: 0,
-    rebuild: true,
-    section: 'Ground',
-    options: GROUND_SHADING_MODES,
-  };
 
   // Uniform-only appearance knobs: 'live' change class, no rebuild debounce.
   const illustrationDefaults = defaultIllustrationGroundSettings();
@@ -160,21 +145,14 @@ const layerSortConfig = {
     <span>{OUTPUT_SHADE_NOISE_INPUT.label}</span>
   </div>
   <div class="shading-params">
-    <ParamRow
-      descriptor={shadingParam}
-      value={node.params.groundShading ?? 'pbr'}
-      onChange={(value) => setNodeParam(node.id, shadingParam.key, value, 'rebuild')}
-    />
-    {#if (node.params.groundShading ?? 'pbr') === 'illustration'}
-      {#each illustrationParams as [descriptor, fallback] (descriptor.key)}
-        <ParamRow
-          {descriptor}
-          value={(node.params as unknown as Record<string, string | number>)[descriptor.key] ?? fallback}
-          onChange={(value) =>
-            setNodeParam(node.id, descriptor.key, value, descriptor.rebuild ? 'rebuild' : 'live')}
-        />
-      {/each}
-    {/if}
+    {#each illustrationParams as [descriptor, fallback] (descriptor.key)}
+      <ParamRow
+        {descriptor}
+        value={(node.params as unknown as Record<string, string | number>)[descriptor.key] ?? fallback}
+        onChange={(value) =>
+          setNodeParam(node.id, descriptor.key, value, descriptor.rebuild ? 'rebuild' : 'live')}
+      />
+    {/each}
   </div>
   <div class="port-row ground-normal-input">
     <TypedConnector

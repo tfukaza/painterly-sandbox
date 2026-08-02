@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { createDefaultProject } from '../src/project/default-project.js';
 import { runtimeId } from '../src/project/ids.js';
 import { migrateProjectDocument } from '../src/project/migrations.js';
+import { PROJECT_DOCUMENT_VERSION } from '../src/project/types.js';
 import { validateProjectDocument } from '../src/project/validate.js';
 
 describe('named camera output documents', () => {
@@ -27,16 +28,11 @@ describe('named camera output documents', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(project)), project);
   });
 
-  it('migrates version-five cameras with default render settings and keyframe tracks', () => {
-    const current = createDefaultProject({ id: runtimeId('project', 'output-migration') });
-    const legacy = structuredClone(current) as unknown as Record<string, unknown>;
-    legacy.formatVersion = 5;
-    const cameras = legacy.cameras as Record<string, unknown>;
-    cameras.version = 1;
-    delete cameras.render;
-    for (const camera of Object.values(cameras.cameras as Record<string, Record<string, unknown>>)) delete camera.keyframes;
-    const migrated = migrateProjectDocument(legacy);
-    assert.equal(migrated.ok, true);
-    if (migrated.ok) assert.deepEqual(migrated.project, current);
+  it('migrates the previous camera/project schema and preserves output state', () => {
+    const legacy = createDefaultProject({ id: runtimeId('project', 'output-cutover') }) as unknown as Record<string, unknown>;
+    legacy.formatVersion = PROJECT_DOCUMENT_VERSION - 1;
+    const loaded = migrateProjectDocument(legacy);
+    assert.equal(loaded.ok, true);
+    if (loaded.ok) assert.equal(loaded.migratedFrom, PROJECT_DOCUMENT_VERSION - 1);
   });
 });

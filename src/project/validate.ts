@@ -3,6 +3,7 @@ import { validateGraph } from '../ui/graph/persist.js';
 import { isRuntimeId } from './ids.js';
 import { validateStoredModelAsset } from './model-assets.js';
 import { compileMaterialGraph, materialGraphOutput } from '../materials/graph.js';
+import { isIbrSurfaceKind } from '../materials/ibr/types.js';
 import { validateStoredTextureAsset } from './texture-assets.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
@@ -94,7 +95,9 @@ function validateMaterialGraph(
   }
   try {
     const typed = value as ProjectDocument['materials']['assets'][string]['graph'];
-    if (!materialGraphOutput(typed)) issues.push(`${path} must contain a surface output node.`);
+    const output = materialGraphOutput(typed);
+    if (!output) issues.push(`${path} must contain a surface output node.`);
+    else if (!isIbrSurfaceKind(output.surface)) issues.push(`${path} has an invalid IBR surface kind.`);
     else compileMaterialGraph('Material', typed);
   } catch (error) {
     issues.push(`${path} cannot compile: ${error instanceof Error ? error.message : String(error)}`);

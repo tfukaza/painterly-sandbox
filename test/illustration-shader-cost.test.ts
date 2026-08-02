@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { describe, it } from 'node:test';
 
 const SOURCE = fs.readFileSync('src/generator/illustration-material.ts', 'utf8');
+const GRASS_SOURCE = fs.readFileSync('src/terrain/materials/ibr-grass-material.ts', 'utf8');
 
 function templateLiteral(name: string): string {
   const marker = `const ${name} = \``;
@@ -117,7 +118,10 @@ describe('illustration shrub shader cost contracts', () => {
 
     const strengthCalls =
       SOURCE.match(/propShadowMapSizeAndInverse,\s*\n\s*propShadowStrength\)/g) ?? [];
-    assert.equal(strengthCalls.length, 5);
+    const grassStrengthCalls =
+      GRASS_SOURCE.match(/propShadowMapSizeAndInverse,\s*\n\s*propShadowStrength\s*\n/g) ?? [];
+    assert.equal(strengthCalls.length, 4);
+    assert.equal(grassStrengthCalls.length, 1);
   });
 
   it('shares neutral fallback textures across material rebuilds', () => {

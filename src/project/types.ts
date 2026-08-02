@@ -13,11 +13,11 @@ import type {
   WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 7 as const;
+export const PROJECT_DOCUMENT_VERSION = 8 as const;
 export const PROJECT_SCENE_VERSION = 4 as const;
 export const PROJECT_TERRAIN_VERSION = 2 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;
-export const PROJECT_MATERIALS_VERSION = 2 as const;
+export const PROJECT_MATERIALS_VERSION = 3 as const;
 export const PROJECT_TEXTURES_VERSION = 1 as const;
 export const PROJECT_SCATTER_VERSION = 1 as const;
 export const PROJECT_ENVIRONMENT_VERSION = 1 as const;

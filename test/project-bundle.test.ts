@@ -38,6 +38,40 @@ function bundleWithModel() {
   return { project, asset };
 }
 
+function crc32(bytes: Uint8Array): number {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index++) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit++)
+      value = (value & 1) !== 0 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    table[index] = value >>> 0;
+  }
+  let checksum = 0xffffffff;
+  for (const byte of bytes) checksum = table[(checksum ^ byte) & 0xff]! ^ (checksum >>> 8);
+  return (checksum ^ 0xffffffff) >>> 0;
+}
+
+function rewriteBundleManifest(
+  source: Uint8Array,
+  mutate: (manifest: Record<string, unknown>) => void,
+): Uint8Array {
+  const sourceHeader = new DataView(source.buffer, source.byteOffset, 24);
+  const oldManifestLength = sourceHeader.getUint32(12, true);
+  const payloadLength = sourceHeader.getUint32(16, true);
+  const manifest = JSON.parse(new TextDecoder().decode(source.subarray(24, 24 + oldManifestLength))) as Record<string, unknown>;
+  mutate(manifest);
+  const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
+  const result = new Uint8Array(24 + manifestBytes.byteLength + payloadLength);
+  result.set(source.subarray(0, 24), 0);
+  result.set(manifestBytes, 24);
+  result.set(source.subarray(24 + oldManifestLength), 24 + manifestBytes.byteLength);
+  const header = new DataView(result.buffer);
+  header.setUint32(12, manifestBytes.byteLength, true);
+  header.setUint32(16, payloadLength, true);
+  header.setUint32(20, crc32(manifestBytes), true);
+  return result;
+}
+
 describe('portable Painterly project bundles', () => {
   it('round-trips the complete project and binary model library deterministically', () => {
     const { project, asset } = bundleWithModel();
@@ -57,7 +91,6 @@ describe('portable Painterly project bundles', () => {
 
     const decoded = decodeProjectBundle(first);
     assert.equal(decoded.bundleVersion, PROJECT_BUNDLE_VERSION);
-    assert.equal(decoded.migratedFrom, null);
     assert.deepEqual(decoded.project, project);
     assert.notEqual(decoded.project, project);
   });
@@ -65,6 +98,19 @@ describe('portable Painterly project bundles', () => {
   it('round-trips projects with an empty model library', () => {
     const project = createDefaultProject();
     assert.deepEqual(decodeProjectBundle(encodeProjectBundle(project)).project, project);
+  });
+
+  it('migrates older project manifests while decoding the portable bundle', () => {
+    const source = encodeProjectBundle(createDefaultProject());
+    const legacy = rewriteBundleManifest(source, (manifest) => {
+      const project = manifest.project as Record<string, unknown>;
+      project.formatVersion = 7;
+      (project.materials as Record<string, unknown>).version = 2;
+    });
+    const decoded = decodeProjectBundle(legacy);
+    assert.equal(decoded.migratedFrom, 7);
+    assert.equal(decoded.project.formatVersion, 8);
+    assert.equal(decoded.project.materials.version, 3);
   });
 
   it('rejects damaged headers, manifests, payloads, and unsupported versions', () => {

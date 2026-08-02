@@ -3,18 +3,15 @@ import type {
   BladeNoiseType,
   ColorBlendMode,
   ColorStop,
-  DetailSettings,
   FieldMathOp,
   FbmSettings,
   FoliagePlacementParams,
   GrassPlacementParams,
   GroundCoverSettings,
-  GroundShadingMode,
   ShrubClumpParams,
   ShrubPlacementParams,
   ShrubShapeParams,
   OrigamiBladeParams,
-  PbrSettings,
   SurfaceBlendSettings,
   TerrainSurfaceSlot,
   TerrainStageKey,
@@ -78,11 +75,6 @@ export interface OutputNodeParams {
   inputs: OutputInput[];
   /** Virtual elevation amplitude used to derive the ground normal texture. */
   normalStrength: number;
-  /**
-   * Optional so pre-existing documents stay valid without a version bump; the
-   * compiler defaults a missing value to 'pbr'.
-   */
-  groundShading?: GroundShadingMode;
   // Illustration-shading knobs, same optional-with-compiler-default contract.
   illustrationShadeColor?: string;
   illustrationBandOffset?: number;
@@ -248,12 +240,10 @@ export interface GraphGlobals {
   fbm: FbmSettings;
   warp: WarpSettings;
   blend: SurfaceBlendSettings;
-  detail: DetailSettings;
-  pbr: PbrSettings;
   cover: GroundCoverSettings;
 }
 
-export const GRAPH_DOC_VERSION = 39;
+export const GRAPH_DOC_VERSION = 40;
 
 export interface MeadowGraphDoc {
   version: typeof GRAPH_DOC_VERSION;

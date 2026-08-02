@@ -32,10 +32,10 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
   await assetBrowser
-    .getByRole('button', { name: 'Open material Painterly specular' })
+    .getByRole('button', { name: 'Open material IBR Glossy' })
     .click();
   const materialEditor = page.getByRole('region', {
-    name: 'Painterly specular material graph',
+    name: 'IBR Glossy material graph',
   });
   await expect(materialEditor).toBeVisible();
   await expect(app).toHaveAttribute('data-asset-editor', 'material');
@@ -73,6 +73,24 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(inspector.getByRole('heading', { name: 'Terrain' })).toBeVisible();
   await expect(inspector.getByRole('button', { name: 'raise' })).toBeVisible();
   await expect(inspector.getByLabel('Object name')).toHaveCount(0);
+});
+
+test('project assets creates all four IBR material surfaces from one menu', async ({ page }) => {
+  await page.goto('/?dev=true&shell=true');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+
+  const app = page.locator('.painterly-sandbox');
+  const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
+  await assetBrowser.getByRole('button', { name: 'New material' }).click();
+  const menu = page.getByRole('menu', { name: 'New material type' });
+  await expect(menu).toBeVisible();
+  for (const name of ['IBR Diffuse', 'IBR Specular', 'IBR Glossy', 'IBR Glass']) {
+    await expect(menu.getByRole('menuitem', { name: `Create ${name} material` })).toBeVisible();
+  }
+  await menu.getByRole('menuitem', { name: 'Create IBR Glass material' }).click();
+  await expect(assetBrowser.getByText('New IBR Glass material', { exact: true })).toBeVisible();
+  await expect(app).toHaveAttribute('data-asset-editor', 'material');
 });
 
 test('outliner visibility is a project command with undo', async ({ page }) => {

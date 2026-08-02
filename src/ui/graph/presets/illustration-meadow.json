@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "nodeConfig": {
-    "version": 39,
+    "version": 40,
     "nextId": 156,
     "nodes": [
       {
@@ -32,7 +32,6 @@
               "id": "in-6"
             }
           ],
-          "groundShading": "illustration",
           "illustrationShadeColor": "#59c851",
           "illustrationBandOffset": -0.11,
           "illustrationBandSoftness": 4,
@@ -380,8 +379,7 @@
           "viewFacing": 1,
           "highlightBlend": 1,
           "highlightFadeStart": 0.35,
-          "highlightFadeEnd": 0.7,
-          "shadingMode": "illustration"
+          "highlightFadeEnd": 0.7
         }
       },
       {
@@ -1144,7 +1142,6 @@
         "fbm": false,
         "warp": false,
         "surfaceBlend": false,
-        "detailPbr": false,
         "groundCover": false,
         "bladeCover": true,
         "flowerCover": true,
@@ -1209,17 +1206,6 @@
       "blend": {
         "macroTint": 0.2,
         "edgeBreakup": 0.55
-      },
-      "detail": {
-        "tiling": 32,
-        "diffuse": 0.34,
-        "bump": 0.42,
-        "roughness": 0.3
-      },
-      "pbr": {
-        "baseRoughness": 0.92,
-        "ao": 1,
-        "metallic": 0
       },
       "cover": {
         "count": 1200,

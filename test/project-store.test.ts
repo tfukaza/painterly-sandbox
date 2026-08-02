@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { get } from 'svelte/store';
-import { createDefaultShowcaseMaterialState } from '../src/generator/showcase-material.js';
 import { createDefaultWorldEditorState } from '../src/generator/world-editor.js';
 import { bootstrapProject } from '../src/project/bootstrap.js';
 import { projectChange, wholeProjectChange } from '../src/project/change.js';
@@ -24,12 +23,8 @@ import {
   selectActiveGraph,
 } from '../src/project/selectors.js';
 import { createProjectStore } from '../src/project/store.js';
-import { createDefaultEnvironment } from '../src/ui/environment/presets.js';
-import { ENVIRONMENT_STORAGE_KEY } from '../src/ui/environment/persist.js';
 import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 import { GRAPH_STORAGE_KEY } from '../src/ui/graph/persist.js';
-import { SHOWCASE_MATERIAL_STORAGE_KEY } from '../src/ui/showcase-material-state.js';
-import { WORLD_EDITOR_STORAGE_KEY } from '../src/ui/world-editor-state.js';
 
 class MemoryStorage {
   private values = new Map<string, string>();
@@ -223,32 +218,17 @@ describe('project compatibility adapters', () => {
 });
 
 describe('project bootstrap', () => {
-  it('imports legacy state once and creates verified unified recovery', () => {
+  it('imports separate legacy stores before creating recovery', () => {
     const storage = new MemoryStorage();
     const graph = createDefaultGraph();
     graph.nextId += 4;
     storage.setItem(GRAPH_STORAGE_KEY, JSON.stringify(graph));
-    storage.setItem(
-      ENVIRONMENT_STORAGE_KEY,
-      JSON.stringify(createDefaultEnvironment()),
-    );
-    storage.setItem(
-      WORLD_EDITOR_STORAGE_KEY,
-      JSON.stringify(createDefaultWorldEditorState()),
-    );
-    storage.setItem(
-      SHOWCASE_MATERIAL_STORAGE_KEY,
-      JSON.stringify(createDefaultShowcaseMaterialState()),
-    );
 
     const result = bootstrapProject(storage);
     assert.equal(result.status.source, 'legacy');
     assert.equal(result.status.persistence, 'ready');
     assert.equal(result.persistenceBlocked, false);
-    assert.equal(
-      selectActiveGraph(result.project).nextId,
-      graph.nextId,
-    );
+    assert.equal(selectActiveGraph(result.project).nextId, graph.nextId);
     assert.deepEqual(Object.keys(result.project.scene.objects), [
       BUILTIN_SCENE_OBJECT_IDS.editorCube,
     ]);

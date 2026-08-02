@@ -26,7 +26,7 @@ describe('showcase screen-space depth compositing', () => {
   );
 
   it('compares auxiliary view depth with the exact beauty hardware depth', () => {
-    assert.match(material, /vViewDepth = abs\(\(worldView \* vec4\(position, 1\.0\)\)\.z\)/);
+    assert.match(material, /vViewDepth = abs\(\(view \* worldPos\)\.z\)/);
     assert.match(pipeline, /postProcessIndex !== 0/);
     assert.match(
       pipeline,

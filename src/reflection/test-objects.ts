@@ -16,14 +16,14 @@ export const CUBE_SIZE = 9;
 
 export function createTestObjects(scene: Scene, groundY: number): TestObjects {
   const sphere = MeshBuilder.CreateSphere(
-    'painterly-reflection-test-sphere',
+    'ibr-reflection-lab-sphere',
     { diameter: SPHERE_DIAMETER, segments: 64 },
     scene,
   );
   // Slightly above resting height so the ground reflection reads on the underside.
   sphere.position.set(0, groundY + SPHERE_DIAMETER / 2 + 1, 0);
 
-  const cube = MeshBuilder.CreateBox('painterly-reflection-test-cube', { size: CUBE_SIZE }, scene);
+  const cube = MeshBuilder.CreateBox('ibr-reflection-lab-cube', { size: CUBE_SIZE }, scene);
   cube.position.set(-14, groundY + CUBE_SIZE / 2, 2);
   // Yawed so its two visible faces catch different reflection content.
   cube.rotation.y = Math.PI / 6;

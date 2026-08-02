@@ -11,8 +11,9 @@ test('scene objects can be duplicated, transformed, grouped, reordered, and dele
   const app = page.locator('.painterly-sandbox');
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await outliner.getByRole('treeitem', { name: 'Cube', exact: true }).click();
-  await outliner.getByRole('button', { name: 'Duplicate selection' }).click();
+  const cube = outliner.getByRole('treeitem', { name: 'Cube', exact: true });
+  await cube.click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Cube actions' }).getByRole('menuitem', { name: /Duplicate/ }).click();
   const copy = outliner.getByRole('treeitem', { name: 'Cube copy', exact: true });
   await expect(copy).toBeVisible();
   await expect(inspector.getByLabel('Object name')).toHaveValue('Cube copy');
@@ -24,18 +25,19 @@ test('scene objects can be duplicated, transformed, grouped, reordered, and dele
   await rotationY.press('Tab');
   await expect(rotationY).toHaveValue('1.25');
 
-  await outliner
-    .getByRole('treeitem', { name: 'Cube', exact: true })
-    .click({ modifiers: ['Shift'] });
-  await outliner.getByRole('button', { name: 'Group selection', exact: true }).click();
+  await cube.click({ modifiers: ['Shift'] });
+  await cube.click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Cube actions' }).getByRole('menuitem', { name: 'Group selection' }).click();
   const group = outliner.getByRole('treeitem', { name: 'Group', exact: true });
   await expect(group).toBeVisible();
   await expect(
     outliner.getByRole('treeitem', { name: 'Cube copy', exact: true }),
   ).toHaveAttribute('aria-level', '2');
 
-  await outliner.getByRole('button', { name: 'Move object up' }).click();
-  await outliner.getByRole('button', { name: 'Ungroup selection', exact: true }).click();
+  await group.click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Group actions' }).getByRole('menuitem', { name: 'Move up' }).click();
+  await group.click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Group actions' }).getByRole('menuitem', { name: 'Ungroup' }).click();
   await expect(group).toHaveCount(0);
   await expect(copy).toBeVisible();
 
@@ -65,7 +67,9 @@ test('fresh projects expose only terrain and the lightweight cube', async ({ pag
   await expect(outliner.getByRole('treeitem', { name: 'Terrain', exact: true })).toBeVisible();
   await expect(outliner.getByRole('treeitem', { name: 'Cube', exact: true })).toBeVisible();
   await expect(outliner.locator('[data-scene-object-id]')).toHaveCount(1);
+  const assets = page.getByRole('complementary', { name: 'Project assets' });
+  await assets.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(
-    page.getByRole('complementary', { name: 'Project assets' }).getByText('Import a GLB to add a model.'),
+    assets.getByText('Import a GLB to add a model.'),
   ).toBeVisible();
 });

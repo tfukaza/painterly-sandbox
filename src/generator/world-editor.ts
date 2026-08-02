@@ -66,7 +66,8 @@ export function normalizeWorldEditorState(candidate: unknown): WorldEditorState 
     (state.cube.tool !== 'move' && state.cube.tool !== 'scale') ||
     typeof state.rustedCarVisible !== 'boolean' ||
     typeof state.stopSignVisible !== 'boolean' ||
-    typeof state.interactionSphereVisible !== 'boolean'
+    typeof state.interactionSphereVisible !== 'boolean' ||
+    typeof state.showcaseObjectsVisible !== 'boolean'
   ) {
     return null;
   }
@@ -85,9 +86,7 @@ export function normalizeWorldEditorState(candidate: unknown): WorldEditorState 
     rustedCarVisible: state.rustedCarVisible,
     stopSignVisible: state.stopSignVisible,
     interactionSphereVisible: state.interactionSphereVisible,
-    // States saved before showcase visibility became configurable migrate to
-    // the new hidden-by-default behavior.
-    showcaseObjectsVisible: state.showcaseObjectsVisible === true,
+    showcaseObjectsVisible: state.showcaseObjectsVisible,
   };
 }
 

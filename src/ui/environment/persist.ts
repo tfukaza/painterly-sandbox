@@ -9,7 +9,6 @@ import {
   finishStorageMigration,
   readStoredValue,
 } from '../storage-migration.js';
-
 export const ENVIRONMENT_STORAGE_KEY = 'painterly-shader:environment:v5';
 export const LEGACY_ENVIRONMENT_STORAGE_KEY = 'terrain-lab:environment:v5';
 
@@ -87,12 +86,11 @@ export function loadStoredEnvironment(): MeadowEnvironmentConfig | null {
     sourceKey = stored.sourceKey;
     const config = validateEnvironmentConfig(JSON.parse(stored.raw));
     if (!config) localStorage.removeItem(stored.sourceKey);
-    else
-      finishStorageMigration(
-        stored,
-        ENVIRONMENT_STORAGE_KEY,
-        LEGACY_ENVIRONMENT_STORAGE_KEY,
-      );
+    else finishStorageMigration(
+      stored,
+      ENVIRONMENT_STORAGE_KEY,
+      LEGACY_ENVIRONMENT_STORAGE_KEY,
+    );
     return config;
   } catch {
     localStorage.removeItem(sourceKey);
@@ -118,8 +116,5 @@ export function saveEnvironmentDebounced(config: MeadowEnvironmentConfig): void 
 
 export function clearStoredEnvironment(): void {
   if (typeof localStorage === 'undefined') return;
-  clearStoredValues(
-    ENVIRONMENT_STORAGE_KEY,
-    LEGACY_ENVIRONMENT_STORAGE_KEY,
-  );
+  clearStoredValues(ENVIRONMENT_STORAGE_KEY, LEGACY_ENVIRONMENT_STORAGE_KEY);
 }
