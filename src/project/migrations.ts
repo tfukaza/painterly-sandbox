@@ -195,6 +195,69 @@ const migrateV5ToV6: ProjectMigration = (source) => {
   return candidate;
 };
 
+/**
+ * The early editor shipped a fixed set of hidden sample props as scene
+ * objects. They were runtime templates rather than portable model assets, so
+ * v7 retires them while preserving the terrain, editor cube, imported models,
+ * groups, and hierarchy below those samples.
+ */
+const migrateV6ToV7: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scene = object(candidate.scene);
+  const objects = scene ? object(scene.objects) : null;
+  if (scene && objects) {
+    const retiredIds = new Set<string>();
+    for (const [id, value] of Object.entries(objects)) {
+      const sceneObject = object(value);
+      const objectSource = sceneObject ? object(sceneObject.source) : null;
+      if (
+        objectSource?.kind === 'builtin' &&
+        (objectSource.builtin !== 'editor-cube' || id !== 'object:editor-cube')
+      ) {
+        retiredIds.add(id);
+      }
+    }
+
+    const retainedParent = (parentId: unknown): string | null => {
+      let current = typeof parentId === 'string' ? parentId : null;
+      const visited = new Set<string>();
+      while (current && retiredIds.has(current) && !visited.has(current)) {
+        visited.add(current);
+        const retiredParent = object(objects[current])?.parentId;
+        current = typeof retiredParent === 'string' ? retiredParent : null;
+      }
+      return current && objects[current] ? current : null;
+    };
+
+    for (const [id, value] of Object.entries(objects)) {
+      if (retiredIds.has(id)) continue;
+      const sceneObject = object(value);
+      if (sceneObject) sceneObject.parentId = retainedParent(sceneObject.parentId);
+    }
+    for (const id of retiredIds) delete objects[id];
+
+    const retained = Object.values(objects)
+      .map(object)
+      .filter((value): value is Record<string, unknown> => value !== null);
+    const siblingOrder = new Map<string, number>();
+    for (const value of retained.sort((left, right) =>
+      Number(left.order ?? 0) - Number(right.order ?? 0)
+    )) {
+      const parentKey = typeof value.parentId === 'string'
+        ? value.parentId
+        : '__root__';
+      value.order = siblingOrder.get(parentKey) ?? 0;
+      siblingOrder.set(parentKey, (siblingOrder.get(parentKey) ?? 0) + 1);
+    }
+    scene.rootObjectIds = retained
+      .filter((value) => value.parentId === null)
+      .sort((left, right) => Number(left.order) - Number(right.order))
+      .map((value) => value.id);
+  }
+  candidate.formatVersion = 7;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -202,6 +265,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [3, migrateV3ToV4],
   [4, migrateV4ToV5],
   [5, migrateV5ToV6],
+  [6, migrateV6ToV7],
 ]);
 
 export function migrateProjectDocument(

@@ -51,20 +51,8 @@ import {
 } from './tour/illustration-tour.js';
 import type { TourScrollState } from './tour/tour-scroll.js';
 import {
-  normalizeShowcaseMaterialState,
-  type ShowcaseMaterialState,
-  type ShowcaseObjectId,
-  type ShowcasePreviewMode,
-} from '../generator/showcase-material.js';
-import {
-  applyShowcaseMaterialStateToSlice,
   applyWorldEditorStateToScene,
-  replaceShowcaseCompatibilitySlice,
-  selectShowcaseCompatibilitySlice,
-  selectShowcaseMaterialState,
   selectWorldEditorState,
-  showcaseObjectIdForRuntimeId,
-  SHOWCASE_RUNTIME_IDS,
 } from '../project/compatibility.js';
 import {
   createMaterialAsset,
@@ -107,13 +95,13 @@ import {
 } from '../project/ids.js';
 import { createModelAssetFromFile } from '../project/model-assets.js';
 import type {
-  BuiltinSceneObjectKind,
   ProjectPlaceableSceneSourceV1,
   ProjectSceneV1,
   ProjectTransformV1,
   ProjectTerrainV1,
   ProjectCamerasV1,
 } from '../project/types.js';
+
 import {
   addTerrainLayer,
   addWaterBody,
@@ -141,7 +129,6 @@ import {
   updateRenderSettings,
 } from '../cameras/store.js';
 import {
-  createBuiltinSceneObject,
   createModelSceneObject,
   deleteSceneObjects,
   duplicateSceneObjects,
@@ -159,6 +146,11 @@ import {
   type ViewportToolMode,
   type WorkspaceSelectionId,
 } from './workspace/store.js';
+
+type ModelPlacementSource = Extract<
+  ProjectPlaceableSceneSourceV1,
+  { kind: 'model' }
+>;
 
 const emptyDiagnostics: PainterlyShaderDiagnostics = {
   fps: 0,
@@ -256,11 +248,8 @@ let soakResult: PainterlyShaderStutterSoak | null = null;
 let soakCopyLabel = 'Copy soak JSON';
 let worldEditorState = selectWorldEditorState(currentProject());
 let cubeSelected = false;
-let showcaseMaterialState = selectShowcaseMaterialState(currentProject());
-let selectedShowcaseObject: ShowcaseObjectId | null = null;
-let showcasePreviewMode: ShowcasePreviewMode = 'composite';
 let applyingProjectRendererState = false;
-let placingSource: ProjectPlaceableSceneSourceV1 | null = null;
+let placingSource: ModelPlacementSource | null = null;
 let terrainBrush: TerrainBrush = { radius: 12, strength: 0.45, falloff: 1.4 };
 let terrainSculptMode: TerrainSculptMode = 'raise';
 let activeTerrainLayerId: TerrainLayerId | null = currentProject().terrain.surfaceLayers[0]?.id ?? null;
@@ -276,14 +265,9 @@ $: selectedSceneObjectIds = $workspaceStore.selectedIds.filter(
 );
 $: activeSceneObjectId = selectedSceneObjectIds.at(-1) ?? null;
 $: cubeSelected = activeSceneObjectId === BUILTIN_SCENE_OBJECT_IDS.editorCube;
-$: selectedShowcaseObject = activeSceneObjectId
-  ? showcaseObjectIdForRuntimeId(activeSceneObjectId)
-  : null;
-$: placementLabel = placingSource?.kind === 'builtin'
-  ? placingSource.builtin
-  : placingSource?.kind === 'model'
-    ? $project.models.assets[placingSource.assetId]?.name ?? 'imported model'
-    : '';
+$: placementLabel = placingSource
+  ? $project.models.assets[placingSource.assetId]?.name ?? 'imported model'
+  : '';
 $: if (renderer && !tourActive) {
   synchronizeProjectRenderer(() =>
     renderer?.setSceneObjectSelection(
@@ -307,18 +291,6 @@ function synchronizeProjectRenderer<Result>(operation: () => Result): Result {
   } finally {
     applyingProjectRendererState = previous;
   }
-}
-
-function showcaseVisibility(
-  scene: ProjectSceneV1,
-): Record<ShowcaseObjectId, boolean> {
-  return Object.fromEntries(
-    (Object.entries(SHOWCASE_RUNTIME_IDS) as [ShowcaseObjectId, SceneObjectId][])
-      .map(([showcaseId, runtimeId]) => [
-        showcaseId,
-        scene.objects[runtimeId]?.visible ?? false,
-      ]),
-  ) as Record<ShowcaseObjectId, boolean>;
 }
 
 function validWorkspaceSelectionIds(scene: ProjectSceneV1): Set<WorkspaceSelectionId> {
@@ -432,14 +404,6 @@ onMount(() => {
             });
           },
           groundInitialCube,
-          initialShowcaseMaterialState: showcaseMaterialState,
-          onShowcaseMaterialChange: (state) => {
-            if (applyingProjectRendererState) return;
-            commitShowcaseMaterialState(state, {
-              label: 'Move showcase object',
-              coalesceKey: 'scene:showcase-position',
-            });
-          },
           onSceneObjectPick: (objectId, modifiers) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
             const intent = selectionIntentFromModifiers(modifiers);
@@ -467,6 +431,7 @@ onMount(() => {
           },
           onSceneObjectPlacement: (source, position) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
+            if (source.kind !== 'model') return;
             addPlacedSceneObject(source, position);
             finishPlacement();
           },
@@ -486,9 +451,6 @@ onMount(() => {
         const initialCamera = currentProject().cameras.cameras[currentProject().cameras.activeCameraId];
         if (initialCamera) renderer?.restoreCameraState(initialCamera, 0);
         renderer?.setPlacementMode(placingSource);
-        renderer?.setShowcaseObjectVisibility(
-          showcaseVisibility(currentProject().scene),
-        );
         renderer?.setSceneObjectSelection(
           selectedSceneObjectIds,
           rendererToolMode($workspaceStore.toolMode),
@@ -556,7 +518,6 @@ onMount(() => {
       if (!tourActive && renderer) {
         synchronizeProjectRenderer(() => {
           renderer?.setWorldEditorState(worldEditorState, cubeSelected);
-          renderer?.setShowcaseObjectVisibility(showcaseVisibility(project.scene));
           renderer?.setProjectScene(project.scene);
           const workspace = workspaceStore.current();
           renderer?.setSceneObjectSelection(
@@ -566,17 +527,6 @@ onMount(() => {
             rendererToolMode(workspace.toolMode),
           );
         });
-      }
-    }
-    if (
-      projectChangeTouches(change, 'scene') ||
-      projectChangeTouches(change, 'materials')
-    ) {
-      showcaseMaterialState = selectShowcaseMaterialState(project);
-      if (!tourActive && renderer) {
-        synchronizeProjectRenderer(() =>
-          renderer?.setShowcaseMaterialState(showcaseMaterialState),
-        );
       }
     }
     if (
@@ -790,9 +740,6 @@ function restoreEditorRendererState(): void {
   try {
     renderer.setPreviewState(previewState);
     renderer.setWorldEditorState(worldEditorState, cubeSelected);
-    renderer.setShowcaseObjectVisibility(
-      showcaseVisibility(currentProject().scene),
-    );
     renderer.setProjectModels(currentProject().models);
     renderer.setProjectScene(currentProject().scene);
     renderer.setProjectTerrain(currentProject().terrain);
@@ -832,7 +779,6 @@ async function startTour(): Promise<string | null> {
     tourScrollProgress = 0;
     tourSoundEnabled = false;
     applyingTourRendererState = true;
-    renderer.setSelectedShowcaseObject(null);
     renderer.setWorldEditorState(createDefaultWorldEditorState(), false);
     const finalChapter = tourDefinition.chapters.at(-1);
     if (!finalChapter) throw new Error('The tour has no chapters.');
@@ -915,7 +861,6 @@ interface WorldEditorCommitOptions {
   label: string;
   coalesceKey?: string;
   recordHistory?: boolean;
-  preserveShowcaseVisibility?: boolean;
 }
 
 function commitWorldEditorState(
@@ -933,18 +878,7 @@ function commitWorldEditorState(
         project.scene = scene;
       },
       mutate: (scene) => {
-        const preservedVisibility = new Map(
-          Object.values(SHOWCASE_RUNTIME_IDS).map((id) => [
-            id,
-            scene.objects[id]?.visible ?? false,
-          ]),
-        );
         applyWorldEditorStateToScene(scene, normalized);
-        if (options.preserveShowcaseVisibility ?? true) {
-          for (const [id, visible] of preservedVisibility) {
-            if (scene.objects[id]) scene.objects[id]!.visible = visible;
-          }
-        }
       },
       ...(options.coalesceKey === undefined
         ? {}
@@ -952,29 +886,6 @@ function commitWorldEditorState(
     },
     options.recordHistory ?? true,
   );
-}
-
-interface ShowcaseMaterialCommitOptions {
-  label: string;
-  coalesceKey?: string;
-}
-
-function commitShowcaseMaterialState(
-  next: ShowcaseMaterialState,
-  options: ShowcaseMaterialCommitOptions,
-): void {
-  const normalized = normalizeShowcaseMaterialState(next);
-  mutateProjectSlice({
-    label: options.label,
-    change: projectChange(['scene', 'materials']),
-    select: selectShowcaseCompatibilitySlice,
-    replace: replaceShowcaseCompatibilitySlice,
-    mutate: (slice) =>
-      applyShowcaseMaterialStateToSlice(slice, normalized),
-    ...(options.coalesceKey === undefined
-      ? {}
-      : { coalesceKey: options.coalesceKey }),
-  });
 }
 
 function chooseTransformTool(tool: 'move' | 'rotate' | 'scale'): void {
@@ -1253,19 +1164,11 @@ function reparentSelectedSceneObjects(parentId: SceneObjectId | null): void {
 }
 
 function addPlacedSceneObject(
-  source: ProjectPlaceableSceneSourceV1,
+  source: ModelPlacementSource,
   position: ProjectTransformV1['position'] = [0, 0, 0],
 ): void {
   let nextSelection: SceneObjectId[] = [];
   mutateScene('Place scene object', (scene) => {
-    if (source.kind === 'builtin') {
-      nextSelection = createBuiltinSceneObject(
-        scene,
-        source.builtin,
-        position,
-      ).selectedIds;
-      return;
-    }
     const asset = currentProject().models.assets[source.assetId];
     if (!asset) return;
     nextSelection = createModelSceneObject(
@@ -1280,16 +1183,12 @@ function addPlacedSceneObject(
   if (nextSelection.length) workspaceStore.selectMany(nextSelection);
 }
 
-function beginPlacement(builtin: BuiltinSceneObjectKind): void {
-  beginSourcePlacement({ kind: 'builtin', builtin });
-}
-
 function beginModelPlacement(assetId: ModelAssetId): void {
   if (!currentProject().models.assets[assetId]) return;
   beginSourcePlacement({ kind: 'model', assetId });
 }
 
-function beginSourcePlacement(source: ProjectPlaceableSceneSourceV1): void {
+function beginSourcePlacement(source: ModelPlacementSource): void {
   placingSource = structuredClone(source);
   workspaceStore.setToolMode('place');
   renderer?.setPlacementMode(source);
@@ -1496,8 +1395,6 @@ function resetAll(): void {
   );
   workspaceStore.clearSelection();
   workspaceStore.closeAssetEditor();
-  showcasePreviewMode = 'composite';
-  renderer?.setShowcasePreviewMode('composite');
   void soundscape?.activate();
 }
 
@@ -1646,7 +1543,58 @@ async function copyEnvironment(): Promise<void> {
 }
 </script>
 
-<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-project-source={$projectStatus.source} data-project-persistence={$projectStatus.persistence} data-project-file-status={projectFileStatus} data-undo-depth={$projectHistory.undoDepth} data-undo-label={$projectHistory.undoLabel ?? ''} data-redo-depth={$projectHistory.redoDepth} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-runtime-painterly-objects={diagnostics.runtimePainterlyObjects} data-runtime-painterly-meshes={diagnostics.runtimePainterlyMeshes} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-specular-train-material={showcaseMaterialState.assignments['specular-train']} data-specular-train-position={showcaseMaterialState.positions['specular-train'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled} data-selection={$workspaceStore.selectedIds.join(',')} data-active-selection={activeSceneObjectId ?? ''} data-viewport-tool={$workspaceStore.toolMode} data-asset-editor={$workspaceStore.assetEditor.target?.kind ?? 'closed'} data-asset-editor-collapsed={$workspaceStore.assetEditor.collapsed}>
+<main
+  class="painterly-sandbox"
+  data-app-mode={appMode}
+  data-entry-phase={entryPhase}
+  data-ready={diagnostics.ready}
+  data-project-source={$projectStatus.source}
+  data-project-persistence={$projectStatus.persistence}
+  data-project-file-status={projectFileStatus}
+  data-undo-depth={$projectHistory.undoDepth}
+  data-undo-label={$projectHistory.undoLabel ?? ''}
+  data-redo-depth={$projectHistory.redoDepth}
+  data-shader-variant={diagnostics.shaderVariant}
+  data-reference={referenceMode}
+  data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled}
+  data-post-bloom={environmentConfig.postProcessing.bloomEnabled}
+  data-auto-flyby={autoFlyby}
+  data-cover-instances={diagnostics.groundCoverInstances}
+  data-blade-instances={diagnostics.bladeCoverInstances}
+  data-flower-instances={diagnostics.flowerCoverInstances}
+  data-leaf-instances={diagnostics.leafCoverInstances}
+  data-shrub-instances={diagnostics.shrubCoverInstances}
+  data-shrub-card-count={diagnostics.shrubCardCount}
+  data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount}
+  data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount}
+  data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount}
+  data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles}
+  data-blade-rebuilds={diagnostics.bladeRebuilds}
+  data-shrub-rebuilds={diagnostics.shrubRebuilds}
+  data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)}
+  data-ground-vertices={diagnostics.groundVertices}
+  data-runtime-painterly-objects={diagnostics.runtimePainterlyObjects}
+  data-runtime-painterly-meshes={diagnostics.runtimePainterlyMeshes}
+  data-profile-status={profileStatus}
+  data-soak-status={soakStatus}
+  data-audio-status={soundStatus}
+  data-wind-audio-active={windAudioActive}
+  data-editor-cube-visible={worldEditorState.cube.visible}
+  data-editor-cube-selected={cubeSelected}
+  data-editor-cube-tool={worldEditorState.cube.tool}
+  data-editor-cube-position={worldEditorState.cube.position.join(',')}
+  data-editor-cube-size={worldEditorState.cube.size.join(',')}
+  data-tour-active={tourActive}
+  data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''}
+  data-tour-progress={tourScrollProgress.toFixed(3)}
+  data-tour-camera={tourCameraState}
+  data-tour-sound-enabled={tourSoundEnabled}
+  data-selection={$workspaceStore.selectedIds.join(',')}
+  data-active-selection={activeSceneObjectId ?? ''}
+  data-viewport-tool={$workspaceStore.toolMode}
+  data-asset-editor={$workspaceStore.assetEditor.target?.kind ?? 'closed'}
+  data-asset-editor-collapsed={$workspaceStore.assetEditor.collapsed}
+>
 
   {#if errorMessage}
     <div class="error-banner" role="alert">{errorMessage}</div>
@@ -1678,7 +1626,6 @@ async function copyEnvironment(): Promise<void> {
         onUngroup={ungroupSelectedSceneObject}
         onMove={moveSelectedSceneObject}
         onReparent={reparentSelectedSceneObjects}
-        onAdd={beginPlacement}
         onImportModel={importModel}
         onAddModel={beginModelPlacement}
         onCreateMaterial={createNewMaterial}

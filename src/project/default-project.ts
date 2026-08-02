@@ -1,10 +1,7 @@
 import { TERRAIN_WORLD_SIZE } from '../generator/terrain-normal.js';
 import {
-  SHOWCASE_OBJECT_IDS,
   createDefaultShowcaseMaterialState,
-  type ShowcaseMaterialId,
   type ShowcaseMaterialState,
-  type ShowcaseObjectId,
 } from '../generator/showcase-material.js';
 import {
   createDefaultWorldEditorState,
@@ -22,7 +19,6 @@ import {
   DEFAULT_CAMERA_ID,
   DEFAULT_SCATTER_ASSET_ID,
   createProjectId,
-  type MaterialAssetId,
   type ProjectId,
   type SceneObjectId,
 } from './ids.js';
@@ -53,35 +49,6 @@ export interface CreateProjectOptions {
   name?: string;
 }
 
-const SHOWCASE_RUNTIME_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
-  'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
-  'specular-cube': BUILTIN_SCENE_OBJECT_IDS.specularCube,
-  'specular-cylinder-vertical':
-    BUILTIN_SCENE_OBJECT_IDS.specularCylinderVertical,
-  'specular-cylinder-horizontal':
-    BUILTIN_SCENE_OBJECT_IDS.specularCylinderHorizontal,
-  'specular-train': BUILTIN_SCENE_OBJECT_IDS.specularTrain,
-};
-
-const SHOWCASE_MATERIAL_RUNTIME_IDS: Record<
-  ShowcaseMaterialId,
-  MaterialAssetId
-> = {
-  'painterly-specular': BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular,
-  'matte-pbr': BUILTIN_MATERIAL_ASSET_IDS.mattePbr,
-};
-
-const SHOWCASE_ROTATIONS: Record<
-  ShowcaseObjectId,
-  ProjectTransformV1['rotation']
-> = {
-  'specular-sphere': [0, 0, 0],
-  'specular-cube': [0, Math.PI / 6, 0],
-  'specular-cylinder-vertical': [0, 0, 0],
-  'specular-cylinder-horizontal': [0, 0, Math.PI / 2],
-  'specular-train': [0, 0, 0],
-};
-
 function sceneObject(
   id: SceneObjectId,
   name: string,
@@ -104,10 +71,7 @@ function sceneObject(
 
 function createScene(
   worldEditor: WorldEditorState,
-  showcaseMaterials: ShowcaseMaterialState,
-  environment: MeadowEnvironmentConfig,
 ): ProjectDocument['scene'] {
-  const interactionRadius = environment.interaction.sphereRadius;
   const objects: Record<string, ProjectSceneObjectV1> = {};
   const add = (object: ProjectSceneObjectV1): void => {
     object.order = Object.keys(objects).length;
@@ -127,58 +91,6 @@ function createScene(
       },
     ),
   );
-  add(
-    sceneObject(
-      BUILTIN_SCENE_OBJECT_IDS.rustingRelic,
-      'Rusting relic',
-      'rusting-relic',
-      worldEditor.rustedCarVisible,
-      { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
-    ),
-  );
-  add(
-    sceneObject(
-      BUILTIN_SCENE_OBJECT_IDS.rustyStopSign,
-      'Rusty stop sign',
-      'rusty-stop-sign',
-      worldEditor.stopSignVisible,
-      { position: [-34, 0, -18], rotation: [0, 0, 0], scale: [1, 1, 1] },
-    ),
-  );
-  add(
-    sceneObject(
-      BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
-      'Interaction sphere',
-      'interaction-sphere',
-      worldEditor.interactionSphereVisible,
-      {
-        position: [46, interactionRadius, -46],
-        rotation: [0, 0, 0],
-        scale: [interactionRadius, interactionRadius, interactionRadius],
-      },
-    ),
-  );
-
-  for (const objectId of SHOWCASE_OBJECT_IDS) {
-    const runtimeId = SHOWCASE_RUNTIME_IDS[objectId];
-    const materialId = SHOWCASE_MATERIAL_RUNTIME_IDS[
-      showcaseMaterials.assignments[objectId]
-    ];
-    add(
-      sceneObject(
-        runtimeId,
-        showcaseObjectName(objectId),
-        objectId,
-        worldEditor.showcaseObjectsVisible,
-        {
-          position: [...showcaseMaterials.positions[objectId]],
-          rotation: [...SHOWCASE_ROTATIONS[objectId]],
-          scale: [1, 1, 1],
-        },
-        [{ slot: 0, name: 'Surface', materialId }],
-      ),
-    );
-  }
 
   return {
     version: PROJECT_SCENE_VERSION,
@@ -186,21 +98,6 @@ function createScene(
     objects,
     transformTool: worldEditor.cube.tool,
   };
-}
-
-function showcaseObjectName(objectId: ShowcaseObjectId): string {
-  switch (objectId) {
-    case 'specular-sphere':
-      return 'Specular sphere';
-    case 'specular-cube':
-      return 'Specular cube';
-    case 'specular-cylinder-vertical':
-      return 'Vertical specular cylinder';
-    case 'specular-cylinder-horizontal':
-      return 'Horizontal specular cylinder';
-    case 'specular-train':
-      return 'Specular train';
-  }
 }
 
 export function createProjectFromCurrentState(
@@ -217,11 +114,7 @@ export function createProjectFromCurrentState(
     formatVersion: PROJECT_DOCUMENT_VERSION,
     id: projectId,
     name: options.name?.trim() || 'Illustration Meadow',
-    scene: createScene(
-      state.worldEditor,
-      state.showcaseMaterials,
-      state.environment,
-    ),
+    scene: createScene(state.worldEditor),
     terrain: createDefaultTerrain([TERRAIN_WORLD_SIZE, TERRAIN_WORLD_SIZE]),
     models: {
       version: PROJECT_MODELS_VERSION,

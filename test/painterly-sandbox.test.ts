@@ -147,9 +147,39 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.ok(Math.abs(Math.hypot(normal.x, normal.y, normal.z) - 1) < 1e-12);
   });
 
-  it('ships terrain props with embedded 1024-square textures', async () => {
+  it('keeps reusable GLBs in a source-only import library', () => {
+    const library = 'source-assets/import-library/models';
+    const expectedFiles = [
+      'blue-stripe-silver.glb',
+      'railroad-track.glb',
+      'rusting-relic.glb',
+      'rusty-stop-sign.glb',
+      'train.glb',
+      'wooden-station.glb',
+    ];
+    assert.deepEqual(
+      fs.readdirSync(library).filter((file) => file.endsWith('.glb')).sort(),
+      expectedFiles,
+    );
+    for (const file of expectedFiles) {
+      const asset = path.join(library, file);
+      assert.equal(fs.readFileSync(asset).subarray(0, 4).toString('ascii'), 'glTF');
+      assert.equal(fs.existsSync(path.join('public/models/terrain', file)), false);
+    }
+
+    const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+    assert.doesNotMatch(
+      scene,
+      /blue-stripe-silver\.glb|railroad-track\.glb|rusting-relic\.glb|rusty-stop-sign\.glb|train\.glb|wooden-station\.glb/,
+    );
+  });
+
+  it('preserves embedded textures in the source-only prop models', async () => {
     const io = new NodeIO();
-    for (const file of ['public/models/terrain/rusting-relic.glb', 'public/models/terrain/rusty-stop-sign.glb']) {
+    for (const file of [
+      'source-assets/import-library/models/rusting-relic.glb',
+      'source-assets/import-library/models/rusty-stop-sign.glb',
+    ]) {
       const document = await io.read(file);
       const textures = document.getRoot().listTextures();
       assert.equal(textures.length, 4);
@@ -163,55 +193,8 @@ describe('independent Painterly Sandbox experiment', () => {
     }
   });
 
-  it('ships the showcase train and loads it through the shared specular pipeline', () => {
-    const asset = 'public/models/terrain/train.glb';
-    assert.equal(fs.existsSync(asset), true);
-    assert.equal(fs.readFileSync(asset).subarray(0, 4).toString('ascii'), 'glTF');
-    const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
-    assert.match(scene, /experimentAssetUrl\('models\/terrain\/train\.glb'\)/);
-    assert.match(scene, /'specular-train': train/);
-    assert.match(scene, /SHOWCASE_TRAIN_TARGET_LENGTH = 24/);
-    assert.match(
-      scene,
-      /VertexData\.ComputeNormals\(positions, geometry\.indices, geometry\.normals\)/,
-    );
-  });
-
-  it('ships the railway scenery with standard diffuse materials', () => {
-    for (const asset of [
-      'public/models/terrain/railroad-track.glb',
-      'public/models/terrain/wooden-station.glb',
-    ]) {
-      assert.equal(fs.existsSync(asset), true);
-      assert.equal(fs.readFileSync(asset).subarray(0, 4).toString('ascii'), 'glTF');
-    }
-
-    const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
-    assert.match(
-      scene,
-      /experimentAssetUrl\('models\/terrain\/railroad-track\.glb'\)/,
-    );
-    assert.match(
-      scene,
-      /experimentAssetUrl\('models\/terrain\/wooden-station\.glb'\)/,
-    );
-    assert.match(scene, /prop\.root\.rotation\.y = Math\.PI \/ 2/);
-    assert.match(scene, /applyStandardDiffuseModel\(prop\)/);
-    assert.match(scene, /material = new StandardMaterial/);
-    assert.match(scene, /material\.specularColor = Color3\.Black\(\)/);
-    assert.match(scene, /material\.diffuseTexture = source\.albedoTexture/);
-    assert.match(
-      scene,
-      /material\.useAlphaFromDiffuseTexture = source\.useAlphaFromAlbedoTexture/,
-    );
-    assert.match(scene, /material\.opacityTexture = source\.opacityTexture/);
-    assert.match(scene, /material\.bumpTexture = source\.bumpTexture/);
-    assert.match(scene, /material\.emissiveTexture = source\.emissiveTexture/);
-    assert.match(scene, /material\.twoSidedLighting = !source\.backFaceCulling/);
-  });
-
-  it('keeps the blue-stripe train as a source-only asset outside the client build', async () => {
-    const file = 'source-assets/showcase/blue-stripe-silver.glb';
+  it('keeps the blue-stripe model import-ready without shipping it to the client', async () => {
+    const file = 'source-assets/import-library/models/blue-stripe-silver.glb';
     assert.equal(fs.existsSync(file), true);
     assert.equal(
       fs.existsSync('public/models/showcase/blue-stripe-silver.glb'),
@@ -270,15 +253,12 @@ describe('independent Painterly Sandbox experiment', () => {
     );
   });
 
-  it('restores the static rusted car at 70 percent scale without the driving integration', () => {
+  it('does not restore a built-in vehicle or driving integration', () => {
     const sceneSource = fs.readFileSync('src/generator/scene.ts', 'utf8');
     const appSource = fs.readFileSync('src/ui/App.svelte', 'utf8');
     const viewportSource = fs.readFileSync('src/ui/ViewportPane.svelte', 'utf8');
 
-    assert.match(
-      sceneSource,
-      /experimentAssetUrl\('models\/terrain\/rusting-relic\.glb'\)[\s\S]*?44\.1[\s\S]*?'horizontal'/,
-    );
+    assert.doesNotMatch(sceneSource, /rusting-relic\.glb/);
     assert.doesNotMatch(sceneSource, /world-unit-reference-cube|MeadowVehicle|setDriveMode/);
     assert.doesNotMatch(appSource, /meadow-vehicle|drivingMode|vehicleTelemetry/);
     assert.doesNotMatch(viewportSource, /DrivingOverlay|Drive SUV|data-driving-mode/);

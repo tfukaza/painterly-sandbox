@@ -1,8 +1,6 @@
 <script lang="ts">
 import type { MaterialAssetId, ModelAssetId, ScatterAssetId, SceneObjectId } from '../project/ids.js';
 import {
-  BUILTIN_SCENE_OBJECT_KINDS,
-  type BuiltinSceneObjectKind,
   type ProjectSceneObjectV1,
   type ProjectSceneV1,
   type ProjectModelsV1,
@@ -38,7 +36,6 @@ export let onGroup: () => void;
 export let onUngroup: () => void;
 export let onMove: (direction: -1 | 1) => void;
 export let onReparent: (parentId: SceneObjectId | null) => void;
-export let onAdd: (builtin: BuiltinSceneObjectKind) => void;
 export let onImportModel: (file: File) => void | Promise<void>;
 export let onAddModel: (assetId: ModelAssetId) => void;
 export let onCreateMaterial: (kind: 'pbr' | 'painterly-reflection') => void;
@@ -53,7 +50,6 @@ export let onSaveProject: () => void;
 export let onOpenProject: (file: File) => void | Promise<void>;
 
 let collapsedIds = new Set<SceneObjectId>();
-let addKind = '';
 
 function flattenScene(value: ProjectSceneV1): OutlinerRow[] {
   const rows: OutlinerRow[] = [];
@@ -78,12 +74,6 @@ function toggleExpanded(id: SceneObjectId): void {
   if (next.has(id)) next.delete(id);
   else next.add(id);
   collapsedIds = next;
-}
-
-function addSelected(): void {
-  if (!BUILTIN_SCENE_OBJECT_KINDS.includes(addKind as BuiltinSceneObjectKind)) return;
-  onAdd(addKind as BuiltinSceneObjectKind);
-  addKind = '';
 }
 
 function objectKind(object: ProjectSceneObjectV1): string {
@@ -176,13 +166,6 @@ $: scatterAssets = Object.values(scatter.assets).sort((left, right) => left.name
   </section>
 
   <div class="outliner-actions" aria-label="Scene object actions">
-    <select bind:value={addKind} aria-label="Built-in object catalog">
-      <option value="">Add object…</option>
-      {#each BUILTIN_SCENE_OBJECT_KINDS as kind}
-        <option value={kind}>{kind}</option>
-      {/each}
-    </select>
-    <button disabled={!addKind} aria-label="Add selected built-in" on:click={addSelected}>＋</button>
     <button disabled={!activeObject} aria-label="Duplicate selection" title="Duplicate (Ctrl/Cmd+D)" on:click={onDuplicate}>⧉</button>
     <button disabled={!activeObject} aria-label="Delete selection" title="Delete" on:click={onDelete}>−</button>
     <button disabled={!activeObject} aria-label="Group selection" title="Group (Ctrl/Cmd+G)" on:click={onGroup}>G</button>

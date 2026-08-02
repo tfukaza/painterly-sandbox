@@ -4,10 +4,8 @@ import {
   type SceneObjectId,
 } from './ids.js';
 import type {
-  BuiltinSceneObjectKind,
   ProjectSceneObjectV1,
   ProjectSceneV1,
-  ProjectTransformV1,
   ProjectVector3,
 } from './types.js';
 
@@ -15,18 +13,6 @@ export interface SceneOperationResult {
   changed: boolean;
   selectedIds: SceneObjectId[];
 }
-
-const BUILTIN_NAMES: Record<BuiltinSceneObjectKind, string> = {
-  'editor-cube': 'Cube',
-  'rusting-relic': 'Rusting relic',
-  'rusty-stop-sign': 'Rusty stop sign',
-  'interaction-sphere': 'Interaction sphere',
-  'specular-sphere': 'Specular sphere',
-  'specular-cube': 'Specular cube',
-  'specular-cylinder-vertical': 'Vertical specular cylinder',
-  'specular-cylinder-horizontal': 'Horizontal specular cylinder',
-  'specular-train': 'Specular train',
-};
 
 function uniqueExisting(
   scene: ProjectSceneV1,
@@ -310,34 +296,6 @@ export function ungroupSceneObject(
   next.splice(Math.max(0, index), 0, ...children);
   writeSiblingOrder(scene, parentId, next);
   return { changed: true, selectedIds: children };
-}
-
-export function createBuiltinSceneObject(
-  scene: ProjectSceneV1,
-  builtin: BuiltinSceneObjectKind,
-  position: ProjectVector3,
-  idFactory: () => SceneObjectId = createSceneObjectId,
-): SceneOperationResult {
-  const template = Object.values(scene.objects).find(
-    (object) => object.source.kind === 'builtin' && object.source.builtin === builtin,
-  );
-  const id = idFactory();
-  const transform: ProjectTransformV1 = template
-    ? structuredClone(template.transform)
-    : { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
-  transform.position = [...position];
-  scene.objects[id] = {
-    id,
-    name: BUILTIN_NAMES[builtin],
-    parentId: null,
-    order: scene.rootObjectIds.length,
-    visible: true,
-    source: { kind: 'builtin', builtin },
-    transform,
-    materialSlots: structuredClone(template?.materialSlots ?? []),
-  };
-  scene.rootObjectIds.push(id);
-  return { changed: true, selectedIds: [id] };
 }
 
 export function createModelSceneObject(

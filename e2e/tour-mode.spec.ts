@@ -5,8 +5,6 @@ test('tour advances through authored chapters and returns to the untouched lab',
   await page.goto('/?dev=true');
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-  await expect(lab).toHaveAttribute('data-showcase-objects-visible', 'false');
-  await expect(lab).toHaveAttribute('data-interaction-sphere-visible', 'false');
 
   const storageBefore = await page.evaluate(() => JSON.stringify(localStorage));
   await page.getByRole('button', { name: 'Start Illustration Meadow tour' }).click();

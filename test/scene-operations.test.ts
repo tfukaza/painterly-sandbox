@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createDefaultProject } from '../src/project/default-project.js';
 import {
-  BUILTIN_SCENE_OBJECT_IDS,
   runtimeId,
+  type ModelAssetId,
   type SceneObjectId,
 } from '../src/project/ids.js';
 import {
   childObjectIds,
-  createBuiltinSceneObject,
+  createModelSceneObject,
   deleteSceneObjects,
   duplicateSceneObjects,
   groupSceneObjects,
@@ -17,6 +17,7 @@ import {
   sceneDescendantIds,
   ungroupSceneObject,
 } from '../src/project/scene-operations.js';
+import type { ProjectDocument } from '../src/project/types.js';
 import { validateProjectDocument } from '../src/project/validate.js';
 
 function ids(...values: string[]): () => SceneObjectId {
@@ -24,13 +25,50 @@ function ids(...values: string[]): () => SceneObjectId {
   return () => runtimeId('object', values[index++]!);
 }
 
+const EMPTY_GLB_BASE64 = 'Z2xURgIAAAAMAAAA';
+
+function addModelAsset(
+  project: ProjectDocument,
+  localId: string,
+  name: string,
+): ModelAssetId {
+  const id = runtimeId('model', localId);
+  project.models.assets[id] = {
+    id,
+    name,
+    fileName: `${localId}.glb`,
+    format: 'glb',
+    byteLength: 12,
+    contentBase64: EMPTY_GLB_BASE64,
+    materialSlots: [{ slot: 0, name: 'Surface' }],
+  };
+  return id;
+}
+
+function addModelObject(
+  project: ProjectDocument,
+  localId: string,
+  name: string,
+  position: [number, number, number] = [0, 0, 0],
+): SceneObjectId {
+  const assetId = addModelAsset(project, localId, name);
+  return createModelSceneObject(
+    project.scene,
+    assetId,
+    name,
+    position,
+    ids(`${localId}-object`),
+    project.models.assets[assetId]!.materialSlots,
+  ).selectedIds[0]!;
+}
+
 describe('scene object operations', () => {
   it('groups and ungroups without changing world transforms', () => {
     const project = createDefaultProject();
     const scene = project.scene;
     const selected = [
-      BUILTIN_SCENE_OBJECT_IDS.specularSphere,
-      BUILTIN_SCENE_OBJECT_IDS.specularCube,
+      addModelObject(project, 'arch', 'Arch', [1, 0, 0]),
+      addModelObject(project, 'column', 'Column', [3, 0, 0]),
     ];
     const before = selected.map((id) => structuredClone(scene.objects[id]!.transform));
     const grouped = groupSceneObjects(scene, selected, ids('group-a'));
@@ -53,12 +91,11 @@ describe('scene object operations', () => {
   it('duplicates and deletes whole subtrees with fresh ids', () => {
     const project = createDefaultProject();
     const scene = project.scene;
+    const arch = addModelObject(project, 'arch', 'Arch');
+    const column = addModelObject(project, 'column', 'Column');
     const group = groupSceneObjects(
       scene,
-      [
-        BUILTIN_SCENE_OBJECT_IDS.specularSphere,
-        BUILTIN_SCENE_OBJECT_IDS.specularCube,
-      ],
+      [arch, column],
       ids('source-group'),
     ).selectedIds[0]!;
     const duplicate = duplicateSceneObjects(
@@ -81,12 +118,12 @@ describe('scene object operations', () => {
   it('reparents safely, rejects cycles, and reorders siblings', () => {
     const project = createDefaultProject();
     const scene = project.scene;
+    const child = addModelObject(project, 'arch', 'Arch');
     const group = groupSceneObjects(
       scene,
-      [BUILTIN_SCENE_OBJECT_IDS.specularSphere],
+      [child],
       ids('parent-group'),
     ).selectedIds[0]!;
-    const child = BUILTIN_SCENE_OBJECT_IDS.specularSphere;
 
     assert.equal(reparentSceneObjects(scene, [group], child).changed, false);
     assert.equal(reparentSceneObjects(scene, [child], null, 0).changed, true);
@@ -95,22 +132,24 @@ describe('scene object operations', () => {
     assert.equal(validateProjectDocument(project).ok, true);
   });
 
-  it('creates built-ins from the catalog template at a requested point', () => {
+  it('creates imported models from a library asset at a requested point', () => {
     const project = createDefaultProject();
-    const created = createBuiltinSceneObject(
+    const assetId = addModelAsset(project, 'placed-cube', 'Placed cube');
+    const created = createModelSceneObject(
       project.scene,
-      'specular-cube',
+      assetId,
+      'Placed cube',
       [12, 0, -7],
       ids('placed-cube'),
+      project.models.assets[assetId]!.materialSlots,
     );
     const object = project.scene.objects[created.selectedIds[0]!]!;
 
     assert.deepEqual(object.transform.position, [12, 0, -7]);
-    assert.equal(object.source.kind, 'builtin');
-    assert.deepEqual(
-      object.materialSlots,
-      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.specularCube]!.materialSlots,
-    );
+    assert.deepEqual(object.source, { kind: 'model', assetId });
+    assert.deepEqual(object.materialSlots, [
+      { slot: 0, name: 'Surface', materialId: null },
+    ]);
     assert.equal(validateProjectDocument(project).ok, true);
   });
 });

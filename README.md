@@ -39,6 +39,13 @@ Use **Save** in the Outliner to download a portable `.painterly` project and
 and material textures together; localStorage remains a recovery cache for the
 open project.
 
+A fresh project contains the authored terrain and the lightweight editor cube;
+it does not preload scenery models. Reusable example GLBs live in
+`source-assets/import-library/models/`, outside the client build. Choose
+**Import GLB** in the Outliner's Models library to copy one into the current
+project, then place it from that library. A model appears in the scene only
+after this explicit import-and-place workflow.
+
 Materials live in a named asset library in the Outliner. Open one to author its
 PBR or painterly surface in the node canvas, including image textures and UV
 transforms, then assign it to an object slot in the Inspector.

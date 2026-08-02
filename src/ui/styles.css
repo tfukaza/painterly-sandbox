@@ -249,7 +249,8 @@ button.primary {
 .outliner-actions {
   display: grid;
   min-height: 43px;
-  grid-template-columns: minmax(0, 1fr) repeat(7, 25px);
+  grid-template-columns: repeat(6, 25px);
+  justify-content: end;
   gap: 3px;
   align-items: center;
   padding: 6px;

@@ -13,8 +13,8 @@ rule, and position in the frame are recorded here.
 - Alpha is coverage unless a target contract explicitly says otherwise. Depth,
   object IDs, and coverage use separate channels or attachments.
 - Every pass declares and preserves its color space. Babylon PBR inputs are
-  decoded into its scene working space, while the standalone showcase
-  Painterly shader deliberately composes its LDR reflection probe in display
+  decoded into its scene working space, while the standalone Painterly shader
+  deliberately composes its LDR reflection probe in display
   space. Its auxiliary color/emission and screen-space filters therefore use
   that exact same working space; the compositor never silently converts one
   side of the beauty delta.
@@ -37,17 +37,17 @@ The implemented order is:
 1. **Frame update** — capture `FrameUniforms`; update wind, interactions, LOD,
    material state, and any reflection-probe refresh counters.
 2. **Reflection probes** — render the scene-owned probe targets that are due for
-   refresh. Showcase meshes and their outline clones are excluded from these
-   probes.
+   refresh. The probed object's meshes and outline clones are excluded from its
+   probe.
 3. **Painterly auxiliary MRT** — the camera-owned
    `ShowcaseEffectsPipeline.sourceTarget` renders before the camera beauty pass.
-   Registered showcase meshes use their auxiliary Painterly material and write
+   Registered runtime meshes use their auxiliary Painterly material and write
    coverage-weighted color, emission, positive view depth, and object ID.
 4. **Beauty** — the normal scene draw renders every opaque and alpha-tested
    object into the input target of camera post-process index zero. A sampleable
    hardware depth-stencil texture on that same target is the authority for
    visibility; there is no independent camera-depth rerender.
-5. **Material effects and composite** — the index-zero showcase post-process
+5. **Material effects and composite** — the index-zero Painterly post-process
    optionally runs full-resolution Kuwahara over color (and emission when bloom
    follows), extracts selective bloom at half resolution, and executes the
    horizontal and vertical depth-aware bloom passes. The final composite keeps
@@ -59,7 +59,7 @@ The implemented order is:
    attached last and applies brightness, contrast, hue, saturation, and warmth
    before the engine presents the frame.
 
-When the showcase effects are disabled, their source MRT stops refreshing and
+When Painterly effects are disabled, their source MRT stops refreshing and
 the index-zero post-process passes beauty through. Individual Kuwahara and
 bloom working passes are skipped when their strengths are zero.
 
@@ -74,17 +74,17 @@ bloom working passes are skipped when their strengths are zero.
 | Shrub shell cards | `ShrubIllustrationMaterial` / `illustrationShrub`. | **Shrub material.** Owns billboard/deformation, density rejection, alpha cutout, tint, banding, rim, and prop shadows. |
 | Shrub leaves | `ShrubLeafMaterial` / `illustrationShrubLeaf`. | **Shrub material.** Owns leaf distribution/cutout, deformation, lighting, and prop shadows. |
 | Shrub core | `ShrubCoreMaterial` / `illustrationShrubCore`. | **Shrub material.** Owns the opaque interior volume and its band/rim response. |
-| Shrub shadow cutout | `ShrubDepthMaterial` / `illustrationShrubDepth` is the standalone base material for `ShadowDepthWrapper`. | **Shadow pipeline only.** It reproduces shrub card deformation, density rejection, and alpha cutout so cards cast shaped shadows. It never supplies camera depth or showcase-composite visibility. |
-| Showcase Painterly | `createPainterlyReflectionMaterial` is a standalone shader containing reflection, optional UV base-color texturing, diffuse/specular bands, procedural bevel normals and mask, exaggerated specular, debug views, and source-output modes. | **Showcase material family.** One parameter binder owns beauty and auxiliary variants. Its probe/color composition is deliberately display-space; regular and exaggerated specular emission are working-space data outputs, not independently rendered display layers. |
-| Showcase PBR bevel | `ShowcasePbrBevelNormalPlugin`; shared bevel GLSL also feeds the Painterly shader. | **Showcase normal feature.** Procedural normal and edge-mask math has one GLSL source plus the CPU test twin. The sphere remains unaffected by bevel amount. |
-| Showcase outline | Inverted-hull `screen-space-outline` material on depth-tested outline clones. | **Scene beauty pipeline.** The expanded back faces render with the scene and therefore use normal hardware depth against terrain and foliage. |
-| Final material Kuwahara | Full-resolution `ShowcaseEffectsPipeline` color and emission filter targets driven by `SHOWCASE_EFFECTS_KUWAHARA_FRAGMENT`. | **Showcase effects pipeline.** Every center and neighbor sample is checked against beauty depth; a missing or occluded neighbor repeats the visible center instead of importing background color. |
-| Selective bloom | Half-resolution extract plus horizontal/vertical `ShowcaseEffectsPipeline` blur MRTs. | **Showcase effects pipeline.** Regular and exaggerated specular share the emission attachment. Blur taps and the final merge are rejected against beauty depth. |
+| Shrub shadow cutout | `ShrubDepthMaterial` / `illustrationShrubDepth` is the standalone base material for `ShadowDepthWrapper`. | **Shadow pipeline only.** It reproduces shrub card deformation, density rejection, and alpha cutout so cards cast shaped shadows. It never supplies camera depth or Painterly-composite visibility. |
+| Painterly reflection | `createPainterlyReflectionMaterial` is a standalone shader containing reflection, optional UV base-color texturing, diffuse/specular bands, procedural bevel normals and mask, exaggerated specular, debug views, and source-output modes. | **Painterly material family.** One parameter binder owns beauty and auxiliary variants. Its probe/color composition is deliberately display-space; regular and exaggerated specular emission are working-space data outputs, not independently rendered display layers. |
+| Painterly PBR bevel | `ShowcasePbrBevelNormalPlugin`; shared bevel GLSL also feeds the Painterly shader. | **Painterly normal feature.** Procedural normal and edge-mask math has one GLSL source plus the CPU test twin. |
+| Painterly outline | Inverted-hull `screen-space-outline` material on depth-tested outline clones. | **Scene beauty pipeline.** The expanded back faces render with the scene and therefore use normal hardware depth against terrain and foliage. |
+| Final material Kuwahara | Full-resolution `ShowcaseEffectsPipeline` color and emission filter targets driven by `SHOWCASE_EFFECTS_KUWAHARA_FRAGMENT`. | **Painterly effects pipeline.** Every center and neighbor sample is checked against beauty depth; a missing or occluded neighbor repeats the visible center instead of importing background color. |
+| Selective bloom | Half-resolution extract plus horizontal/vertical `ShowcaseEffectsPipeline` blur MRTs. | **Painterly effects pipeline.** Regular and exaggerated specular share the emission attachment. Blur taps and the final merge are rejected against beauty depth. |
 | Selection | Babylon `HighlightLayer` with the scene stencil buffer. | **Selection effect layer.** Selection remains separate from material filtering and selective bloom. |
 | Global grade | `terrainGlobalColorGrade` post-process. | **Presentation pipeline.** Runs once after all scene-space effects and never alters depth/data attachments. |
 | Global bloom/DOF | Babylon `DefaultRenderingPipeline`. | **Presentation pipeline.** These affect the completed scene, not material auxiliary buffers. |
 | Shadows | Babylon PCF sun shadow plus the cube-only prop shadow sampled by illustration shaders. | **Lighting pipeline.** Shadow casters use the exact visible deformation/cutout. Prop-shadow projection and map size are pass inputs, not frame globals. |
-| Sky/environment/reflections | Standard/PBR skybox, environment texture, and per-showcase `ReflectionProbe`. | **Environment pipeline.** Cubemap color is linear while sampled; probe targets render before the auxiliary and beauty passes. |
+| Sky/environment/reflections | Standard/PBR skybox, environment texture, and lazily allocated per-object `ReflectionProbe`. | **Environment pipeline.** Cubemap color is linear while sampled; probe targets render before the auxiliary and beauty passes. |
 
 ## Pass and attachment contracts
 
@@ -96,7 +96,7 @@ bloom working passes are skipped when their strengths are zero.
 | Auxiliary attachment 1: emission | Floating-point RGBA; Painterly working RGB × coverage, A = 0 | Sum of the regular- and exaggerated-specular bloom contributions after their independent tint and bloom weights. Values may exceed one, but are intentionally in the same working space as the Painterly beauty color. Divide RGB by coverage when a pass needs the unweighted value. |
 | Auxiliary attachment 2: coverage | Floating-point R | Fractional Painterly coverage. Clear/background is zero. Coverage is not stored in color alpha. |
 | Auxiliary attachment 3: view depth | `R32F`; positive view distance × coverage | Source view depth in world units. Divide by coverage before comparing it with reconstructed beauty depth. Float32 is required to preserve the 5 mm visibility contract. |
-| Auxiliary attachment 4: object ID | Floating-point R; normalized ID × coverage | Stable nonzero showcase ID normalized to `[0, 1]`; zero is background. Divide by coverage before decoding. It currently drives diagnostics. |
+| Auxiliary attachment 4: object ID | Floating-point R; normalized ID × coverage | Stable nonzero runtime object ID normalized to `[0, 1]`; zero is background. Divide by coverage before decoding. It currently drives diagnostics. |
 | Filtered color/emission | Full-resolution floating-point RGBA | The 5 × 5 Kuwahara result. Only source taps visible against beauty depth participate; missing taps repeat the center. Emission is filtered only when Kuwahara and selective bloom are both active. |
 | Bloom working color | Half-resolution floating-point RGBA | Visibility-gated emission, then a nine-tap horizontal and vertical Gaussian blur. |
 | Bloom working depth | Half-resolution `RG32F` | R stores nearest accepted positive view depth × support; G stores support. Each blur destination rejects contributors behind its beauty depth, and the composite checks the propagated value again. |
@@ -110,17 +110,18 @@ color, view depth, or object ID by dividing by the separately resolved
 coverage. Color, emission, coverage, object ID, and filter color use linearly
 filterable half-float targets when supported and float32 otherwise; auxiliary
 view depth and bloom contributor depth always use float32. The source MRT has
-its own depth buffer only to select the frontmost showcase fragment within that
-pass; that buffer is never used as scene depth.
+its own depth buffer only to select the frontmost registered Painterly fragment
+within that pass; that buffer is never used as scene depth.
 
-Painterly showcase materials may optionally sample an sRGB base-color texture
+Painterly materials may optionally sample an sRGB base-color texture
 through the mesh's authored UVs. Imported GLBs retain their embedded PBR
 base-color texture before the loader material is replaced, and beauty and
 auxiliary variants bind the same texture and enable flag. When no texture is
 assigned, the shader falls back to the shared solid `baseColor` parameter.
-The experimental blue-stripe train is retained only under `source-assets/`;
-it is not part of the showcase registry, is never requested at runtime, and
-must not be copied into `public/` or a production bundle.
+Reusable model examples are retained only under
+`source-assets/import-library/models/`; none is requested at runtime or copied
+into `public/`. An author must explicitly import a GLB into the current project
+before any of its meshes can register with these render paths.
 
 The visibility predicate is:
 
@@ -151,7 +152,7 @@ bypasses material filtering and selective bloom while Babylon's prepass is
 active, because it cannot replace that prepass target with its own sampleable
 beauty depth-stencil attachment.
 
-The showcase debug selector exposes these views:
+The Painterly-effects debug selector exposes these views:
 
 | View | Shows |
 | --- | --- |

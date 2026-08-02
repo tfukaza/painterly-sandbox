@@ -55,9 +55,9 @@ declined rather than deferred.
   inspector. Object placement is never expressed as a node graph.
 - Node graphs own two jobs and no others: material authoring and procedural
   scatter. A third graph type requires a change to this document.
-- Every authored artifact is addressable by a stable runtime id. Legacy
-  showcase unions may remain as compatibility adapters for built-in samples,
-  but they never define or limit user-created content.
+- Every authored artifact is addressable by a stable runtime id. Renderer
+  eligibility is derived from the project's imported objects and material
+  assignments, never from a fixed sample-object union.
 - Terrain topology is a heightfield. Caves, overhangs, and arches are placed
   meshes combined with a terrain hole mask; they are never terrain geometry.
 - The project file is the authority and localStorage is a cache. A document
@@ -74,7 +74,7 @@ declined rather than deferred.
 | --- | --- | --- |
 | **Materials** | A named, runtime-ID material library with create, duplicate, rename, and delete. PBR and painterly surfaces are authored in the shared SnapEngine-style node canvas; typed color, scalar, image texture, UV channel, UV transform, and color-mix nodes compile into Babylon materials. GLB material names become per-instance slots in the Inspector. Imported painterly meshes participate in selective auxiliary/final effects using runtime object IDs and lazy per-object probes. PNG/JPEG/WebP bytes are embedded in portable bundles. | Extend the graph compiler with normal/ORM channels and reusable subgraphs. |
 | **Terrain** | A persisted 129² heightfield rendered as independently rebuilt 32-cell chunks with three distance LODs. Viewport brushes raise/lower, smooth, flatten, paint byte splat maps, and cut/fill a hole mask. Named surface layers use colors or imported textures with per-layer UV scale; regional water bodies are authored in the Inspector. | Stream/compress larger terrain fields and add terrain-normal object conforming. |
-| **Objects** | A runtime-id scene supports naming, visibility, hierarchy, grouping, multi-select, duplicate/delete, and move/rotate/scale gizmos. Authors can import a self-contained GLB into the project model library and place grounded instances from it. External-file `.gltf`, snapping, and terrain-normal conforming remain. | Add external-file `.gltf`, snapping, and terrain-normal conforming. |
+| **Objects** | A fresh scene contains only terrain and the lightweight editor cube. A runtime-id scene supports naming, visibility, hierarchy, grouping, multi-select, duplicate/delete, and move/rotate/scale gizmos. Authors explicitly import a self-contained GLB into the project model library before placing grounded instances from it; reusable examples remain source-only and are not client assets. External-file `.gltf`, snapping, and terrain-normal conforming remain. | Add external-file `.gltf`, snapping, and terrain-normal conforming. |
 | **Scatter** | A named runtime-ID asset library with create, duplicate, rename, delete, and one active graph. All ground cover, blades, foliage, and shrubs sample the sculpted heightfield when their placement buffers are built. | Add multiple simultaneous scatter instances, masks, and object-library inputs. |
 | **Output** | Named cameras persist saved views and timed keyframes. Authors configure still dimensions, PNG/JPEG format, quality, file name, video duration/FPS, and export stills or WebM directly from Camera tools. | Add offline deterministic frame rendering, MP4 encoding, and non-camera animation tracks. |
 
@@ -83,9 +83,9 @@ declined rather than deferred.
 **Phase 8 — arbitrary-object render parity** completed the renderer portion of
 the original object-authoring promise. Stable runtime object IDs are now the
 authority for selective auxiliary effects and reflection/environment capture
-eligibility. Imported painterly meshes enter those paths under the same rules
-as built-in meshes, and their resources follow scene lifetime rather than a
-fixed showcase roster.
+eligibility. Imported painterly meshes enter those paths according to their
+runtime material assignments, and their resources follow scene lifetime rather
+than a fixed showcase roster.
 
 Phase 8 shipped with:
 

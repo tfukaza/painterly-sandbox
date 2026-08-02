@@ -19,7 +19,6 @@ import { migrateProjectDocument } from '../src/project/migrations.js';
 import {
   PROJECT_DOCUMENT_VERSION,
   PROJECT_SCENE_VERSION,
-  type ProjectDocument,
 } from '../src/project/types.js';
 import { validateProjectDocument } from '../src/project/validate.js';
 import { createDefaultEnvironment } from '../src/ui/environment/presets.js';
@@ -50,7 +49,13 @@ describe('project document foundation', () => {
       createDefaultGraph().version,
     );
     assert.ok(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]);
-    assert.ok(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.specularTrain]);
+    assert.deepEqual(Object.keys(project.scene.objects), [
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+    ]);
+    assert.deepEqual(project.scene.rootObjectIds, [
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+    ]);
+    assert.deepEqual(project.models.assets, {});
     assert.ok(
       project.materials.assets[
         BUILTIN_MATERIAL_ASSET_IDS.painterlySpecular
@@ -106,23 +111,11 @@ describe('project document foundation', () => {
       },
     );
     assert.equal(project.scene.transformTool, 'scale');
-    assert.equal(
-      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.rustingRelic]?.visible,
-      true,
-    );
-    assert.deepEqual(
-      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.interactionSphere]
-        ?.transform.scale,
-      [2.75, 2.75, 2.75],
-    );
-    const sphere =
-      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.specularSphere];
-    assert.equal(sphere?.visible, true);
-    assert.deepEqual(sphere?.transform.position, [11, 12, 13]);
-    assert.equal(
-      sphere?.materialSlots[0]?.materialId,
-      BUILTIN_MATERIAL_ASSET_IDS.mattePbr,
-    );
+    assert.equal(project.environment.config.interaction.sphereRadius, 2.75);
+    assert.deepEqual(Object.keys(project.scene.objects), [
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+    ]);
+    assert.deepEqual(project.models.assets, {});
     assert.equal(
       project.materials.assets[BUILTIN_MATERIAL_ASSET_IDS.mattePbr]
         ?.name,
@@ -223,6 +216,82 @@ describe('project document foundation', () => {
     }
   });
 
+  it('retires legacy built-ins in v6 while preserving and reparenting authored descendants', () => {
+    const current = createDefaultProject({ id: TEST_PROJECT_ID });
+    const legacy = structuredClone(current) as unknown as Record<string, unknown>;
+    legacy.formatVersion = 6;
+    const scene = legacy.scene as Record<string, unknown>;
+    const objects = scene.objects as Record<string, Record<string, unknown>>;
+    const roots = scene.rootObjectIds as string[];
+    const models = legacy.models as Record<string, unknown>;
+    const modelAssets = models.assets as Record<string, unknown>;
+    const retiredId = runtimeId('object', 'legacy-train');
+    const groupId = runtimeId('object', 'authored-group');
+    const importedId = runtimeId('object', 'imported-arch');
+    const modelId = runtimeId('model', 'arch');
+    const transform = {
+      position: [4, 0, 2],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    };
+
+    modelAssets[modelId] = {
+      id: modelId,
+      name: 'Arch',
+      fileName: 'arch.glb',
+      format: 'glb',
+      byteLength: 12,
+      contentBase64: 'Z2xURgIAAAAMAAAA',
+      materialSlots: [],
+    };
+    objects[retiredId] = {
+      id: retiredId,
+      name: 'Legacy train',
+      parentId: null,
+      order: 1,
+      visible: true,
+      source: { kind: 'builtin', builtin: 'specular-train' },
+      transform,
+      materialSlots: [],
+    };
+    objects[groupId] = {
+      id: groupId,
+      name: 'Authored group',
+      parentId: retiredId,
+      order: 0,
+      visible: true,
+      source: { kind: 'group' },
+      transform,
+      materialSlots: [],
+    };
+    objects[importedId] = {
+      id: importedId,
+      name: 'Imported arch',
+      parentId: groupId,
+      order: 0,
+      visible: true,
+      source: { kind: 'model', assetId: modelId },
+      transform,
+      materialSlots: [],
+    };
+    roots.push(retiredId);
+
+    const result = migrateProjectDocument(legacy);
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.migratedFrom, 6);
+      assert.equal(result.project.scene.objects[retiredId], undefined);
+      assert.equal(result.project.scene.objects[groupId]?.parentId, null);
+      assert.equal(result.project.scene.objects[importedId]?.parentId, groupId);
+      assert.deepEqual(result.project.scene.rootObjectIds, [
+        BUILTIN_SCENE_OBJECT_IDS.editorCube,
+        groupId,
+      ]);
+      assert.ok(result.project.models.assets[modelId]);
+      assert.equal(validateProjectDocument(result.project).ok, true);
+    }
+  });
+
   it('reports future versions and invalid references without normalizing them away', () => {
     const future = createDefaultProject({ id: TEST_PROJECT_ID }) as unknown as Record<
       string,
@@ -235,9 +304,11 @@ describe('project document foundation', () => {
       assert.equal(migration.code, 'unsupported-future-version');
 
     const invalid = createDefaultProject({ id: TEST_PROJECT_ID });
-    invalid.scene.objects[
-      BUILTIN_SCENE_OBJECT_IDS.specularSphere
-    ]!.materialSlots[0]!.materialId = runtimeId('material', 'missing');
+    invalid.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots.push({
+      slot: 0,
+      name: 'Invalid test slot',
+      materialId: runtimeId('material', 'missing'),
+    });
     const validation = validateProjectDocument(invalid);
     assert.equal(validation.ok, false);
     if (!validation.ok)
@@ -248,7 +319,7 @@ describe('project document foundation', () => {
       );
   });
 
-  it('keeps deterministic built-in IDs across independent imports', () => {
+  it('keeps the minimal default IDs deterministic across independent imports', () => {
     const sources = {
       graph: createDefaultGraph(),
       environment: createDefaultEnvironment(),
@@ -266,6 +337,9 @@ describe('project document foundation', () => {
       Object.keys(first.scene.objects),
       Object.keys(second.scene.objects),
     );
+    assert.deepEqual(Object.keys(first.scene.objects), [
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+    ]);
     assert.deepEqual(
       Object.keys(first.materials.assets),
       Object.keys(second.materials.assets),

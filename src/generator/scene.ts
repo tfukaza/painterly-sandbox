@@ -1,6 +1,5 @@
 import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera.js';
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer.js';
-import { PointerDragBehavior } from '@babylonjs/core/Behaviors/Meshes/pointerDragBehavior.js';
 import { Engine } from '@babylonjs/core/Engines/engine.js';
 import '@babylonjs/core/Engines/AbstractEngine/abstractEngine.timeQuery.js';
 import '@babylonjs/core/Engines/Extensions/engine.query.js';
@@ -11,7 +10,6 @@ import { GizmoManager } from '@babylonjs/core/Gizmos/gizmoManager.js';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight.js';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight.js';
 import type { Light } from '@babylonjs/core/Lights/light.js';
-import { HighlightLayer } from '@babylonjs/core/Layers/highlightLayer.js';
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration.js';
 import { ShaderStore } from '@babylonjs/core/Engines/shaderStore.js';
@@ -178,20 +176,6 @@ import {
 } from './world-editor.js';
 import { CAMERA_PRESETS, type CameraPreset } from './camera-presets.js';
 import {
-  SHOWCASE_CYLINDER_DIAMETER,
-  SHOWCASE_CYLINDER_HEIGHT,
-  SHOWCASE_OBJECT_IDS,
-  createDefaultShowcaseMaterialState,
-  normalizeShowcaseMaterialState,
-  type ShowcaseMaterialState,
-  type ShowcaseObjectId,
-  type ShowcasePreviewMode,
-} from './showcase-material.js';
-import {
-  ShowcasePbrBevelNormalPlugin,
-  showcaseBevelNormalProfile,
-} from './showcase-bevel-normal.js';
-import {
   ShowcaseEffectsPipeline,
   type ShowcaseEffectsDebugView,
 } from './showcase-effects-pipeline.js';
@@ -209,7 +193,6 @@ import {
 } from '../project/ids.js';
 import { modelAssetBytes } from '../project/model-assets.js';
 import type {
-  BuiltinSceneObjectKind,
   ProjectModelsV1,
   ProjectMaterialsV1,
   ProjectPlaceableSceneSourceV1,
@@ -232,31 +215,9 @@ import {
   type PainterlyParams,
 } from '../reflection/painterly-material.js';
 import {
-  applyScreenSpaceOutlineParams,
-  createScreenSpaceOutlineMaterial,
-} from '../reflection/screen-space-outline.js';
-import { createTestObjects } from '../reflection/test-objects.js';
-import {
   MEADOW_SKYBOX_CATALOG,
   type MeadowSkyboxId,
 } from './skybox.js';
-
-const STOP_SIGN_PROP = {
-  x: -34,
-  z: -18,
-  height: 21.45,
-} as const;
-const SHOWCASE_TRAIN_TARGET_LENGTH = 24;
-const RAILROAD_TRACK_PROP = {
-  x: 48,
-  z: 2,
-  length: 30,
-} as const;
-const WOODEN_STATION_PROP = {
-  x: 64,
-  z: 2,
-  length: 20,
-} as const;
 
 export { CAMERA_PRESETS };
 export type { CameraPreset };
@@ -308,16 +269,6 @@ ShaderStore.ShadersStore[`${GLOBAL_COLOR_GRADE_SHADER}PixelShader`] = `
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), source.a);
   }
 `;
-
-interface GroundedProp {
-  name: string;
-  root: TransformNode;
-  meshes: AbstractMesh[];
-  x: number;
-  z: number;
-  flatY: number;
-  visible: boolean;
-}
 
 export interface PainterlyShaderDiagnostics {
   fps: number;
@@ -4117,9 +4068,6 @@ export interface PainterlyShaderSceneOptions {
   initialWorldEditorState?: WorldEditorState;
   onWorldEditorChange?: (state: WorldEditorState, cubeSelected: boolean) => void;
   groundInitialCube?: boolean;
-  initialShowcaseMaterialState?: ShowcaseMaterialState;
-  onShowcaseMaterialChange?: (state: ShowcaseMaterialState) => void;
-  onShowcaseSelectionChange?: (objectId: ShowcaseObjectId | null) => void;
   onSceneObjectPick?: (
     objectId: SceneObjectId | null,
     modifiers: SceneSelectionModifiers,
@@ -4137,7 +4085,6 @@ export interface PainterlyShaderSceneOptions {
     source: ProjectPlaceableSceneSourceV1,
     position: ProjectVector3,
   ) => void;
-  showcaseEnabled?: boolean;
 }
 
 export interface SceneSelectionModifiers {
@@ -4186,22 +4133,9 @@ interface RuntimePainterlyObjectResources {
   meshes: Map<AbstractMesh, RuntimePainterlyMaterialBundle>;
 }
 
-const BUILTIN_SOURCE_SCENE_IDS: Record<
-  BuiltinSceneObjectKind,
-  SceneObjectId
-> = {
+const BUILTIN_SOURCE_SCENE_IDS = {
   'editor-cube': BUILTIN_SCENE_OBJECT_IDS.editorCube,
-  'rusting-relic': BUILTIN_SCENE_OBJECT_IDS.rustingRelic,
-  'rusty-stop-sign': BUILTIN_SCENE_OBJECT_IDS.rustyStopSign,
-  'interaction-sphere': BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
-  'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
-  'specular-cube': BUILTIN_SCENE_OBJECT_IDS.specularCube,
-  'specular-cylinder-vertical':
-    BUILTIN_SCENE_OBJECT_IDS.specularCylinderVertical,
-  'specular-cylinder-horizontal':
-    BUILTIN_SCENE_OBJECT_IDS.specularCylinderHorizontal,
-  'specular-train': BUILTIN_SCENE_OBJECT_IDS.specularTrain,
-};
+} as const;
 
 function sceneSourceKey(object: ProjectSceneObjectV1): string {
   if (object.source.kind === 'group') return 'group';
@@ -4224,23 +4158,6 @@ function modelAssetSignature(
     asset.contentBase64.slice(0, 32),
     asset.contentBase64.slice(-32),
   ].join(':');
-}
-
-const SHOWCASE_SCENE_OBJECT_IDS: Record<ShowcaseObjectId, SceneObjectId> = {
-  'specular-sphere': BUILTIN_SCENE_OBJECT_IDS.specularSphere,
-  'specular-cube': BUILTIN_SCENE_OBJECT_IDS.specularCube,
-  'specular-cylinder-vertical':
-    BUILTIN_SCENE_OBJECT_IDS.specularCylinderVertical,
-  'specular-cylinder-horizontal':
-    BUILTIN_SCENE_OBJECT_IDS.specularCylinderHorizontal,
-  'specular-train': BUILTIN_SCENE_OBJECT_IDS.specularTrain,
-};
-
-function showcaseObjectForSceneId(id: SceneObjectId): ShowcaseObjectId | null {
-  return (
-    (Object.entries(SHOWCASE_SCENE_OBJECT_IDS) as [ShowcaseObjectId, SceneObjectId][])
-      .find(([, runtimeId]) => runtimeId === id)?.[0] ?? null
-  );
 }
 
 export class PainterlyShaderScene {
@@ -4285,34 +4202,13 @@ export class PainterlyShaderScene {
   private editorCubeInShrubShadow = false;
   private worldEditorState: WorldEditorState;
   private onWorldEditorChange: (state: WorldEditorState, cubeSelected: boolean) => void;
-  private showcaseMaterialState: ShowcaseMaterialState;
-  private onShowcaseMaterialChange: (state: ShowcaseMaterialState) => void;
-  private showcaseMeshes: Record<ShowcaseObjectId, Mesh> | null = null;
-  private showcaseProbes: Partial<Record<ShowcaseObjectId, ReflectionProbe>> | null = null;
-  private showcasePainterlyMaterials: Partial<Record<ShowcaseObjectId, Material>> | null = null;
-  private showcaseAuxiliaryMaterials: Partial<Record<ShowcaseObjectId, Material>> | null = null;
-  private showcaseBloomSourceMaterials: Partial<Record<ShowcaseObjectId, Material>> | null =
-    null;
   private showcaseEffectsPipeline: ShowcaseEffectsPipeline | null = null;
-  private showcasePbrMaterial: PBRMaterial | null = null;
-  private showcasePbrBevelPlugin: ShowcasePbrBevelNormalPlugin | null = null;
-  private showcaseOutlineMaterial: ReturnType<
-    typeof createScreenSpaceOutlineMaterial
-  > | null = null;
-  private showcaseTrainOutlineMaterial: ReturnType<
-    typeof createScreenSpaceOutlineMaterial
-  > | null = null;
-  private showcaseOutlineMeshes: Record<ShowcaseObjectId, Mesh> | null = null;
-  private showcaseSelectionHighlight: HighlightLayer | null = null;
   private environmentTexture: EquiRectangularCubeTexture;
   private skyboxTexture: EquiRectangularCubeTexture;
   private skyboxMaterial: StandardMaterial;
   private skyboxId: MeadowSkyboxId;
-  private selectedShowcaseObject: ShowcaseObjectId | null = null;
   private selectedSceneObjectIds: SceneObjectId[] = [];
   private sceneViewportToolMode: SceneViewportToolMode = 'select';
-  private showcasePreviewMode: ShowcasePreviewMode = 'composite';
-  private onShowcaseSelectionChange: (objectId: ShowcaseObjectId | null) => void;
   private onSceneObjectPick: (
     objectId: SceneObjectId | null,
     modifiers: SceneSelectionModifiers,
@@ -4345,9 +4241,6 @@ export class PainterlyShaderScene {
     source: ProjectPlaceableSceneSourceV1,
     position: ProjectVector3,
   ) => void;
-  private showcaseObjectVisibility = Object.fromEntries(
-    SHOWCASE_OBJECT_IDS.map((id) => [id, true]),
-  ) as Record<ShowcaseObjectId, boolean>;
   private showcaseProbeScheduler: ShowcaseProbeScheduler<SceneObjectId> | null =
     null;
   private showcaseProbeCaptureCallbacks = new Map<
@@ -4356,15 +4249,7 @@ export class PainterlyShaderScene {
   >();
   private showcaseProbeInvalidationTimer: number | null = null;
   private showcaseProbePendingInvalidations = new Set<SceneObjectId>();
-  private showcaseTrainLoadStarted = false;
-  private railwaySceneLoadStarted = false;
-  private railroadTrack: GroundedProp | null = null;
-  private woodenStation: GroundedProp | null = null;
-  private rustedCar: GroundedProp | null = null;
-  private stopSign: GroundedProp | null = null;
-  private relicReady = false;
-  private stopSignReady = false;
-  private interactionSphere: Mesh;
+  private interactionCenter = new Vector3(46, 0, -46);
   private interactionTrailTexture: RawTexture;
   private interactionTrailData = new Uint8Array(INTERACTION_TRAIL_RESOLUTION * INTERACTION_TRAIL_RESOLUTION * 4);
   private lastInteractionSphereX = 46;
@@ -4375,7 +4260,6 @@ export class PainterlyShaderScene {
   private foliage = new Map<string, PainterlyBladeCover | PainterlyFoliageCover | PainterlyShrubCover>();
   private shrubAssetCache: ShrubAssetGeometryCache;
   private textures = new Map<string, Texture>();
-  private groundedProps: GroundedProp[] = [];
   private productionAlbedo: Texture;
   private productionNormal: Texture;
   private productionOrm: Texture;
@@ -4448,8 +4332,6 @@ export class PainterlyShaderScene {
     options: PainterlyShaderSceneOptions = {},
   ) {
     this.onWorldEditorChange = options.onWorldEditorChange ?? (() => {});
-    this.onShowcaseMaterialChange = options.onShowcaseMaterialChange ?? (() => {});
-    this.onShowcaseSelectionChange = options.onShowcaseSelectionChange ?? (() => {});
     this.onSceneObjectPick = options.onSceneObjectPick ?? (() => {});
     this.onSceneObjectTransformsChange =
       options.onSceneObjectTransformsChange ?? (() => {});
@@ -4474,9 +4356,6 @@ export class PainterlyShaderScene {
     this.postProcessingSettings = structuredClone(initialConfig.postProcessing);
     this.worldEditorState =
       normalizeWorldEditorState(options.initialWorldEditorState) ?? createDefaultWorldEditorState();
-    this.showcaseMaterialState = normalizeShowcaseMaterialState(
-      options.initialShowcaseMaterialState ?? createDefaultShowcaseMaterialState(),
-    );
     this.groundNormalField = createGroundNormalField(initialConfig.groundNormal);
     this.engine = new Engine(
       canvas,
@@ -4567,6 +4446,26 @@ export class PainterlyShaderScene {
       this.restorePostProcessOrder();
     });
     this.postProcessingPipeline.prepare();
+    this.showcaseEffectsPipeline = new ShowcaseEffectsPipeline(this.scene, {
+      name: 'painterly-object-effects',
+      camera: this.camera,
+      postProcessIndex: 0,
+      sourceSamples: 1,
+    });
+    this.showcaseProbeScheduler = new ShowcaseProbeScheduler<SceneObjectId>(
+      [],
+      {
+        isReady: (objectId) => this.prepareShowcaseProbe(objectId),
+        requestCapture: (request) => this.armShowcaseProbe(request),
+        cancelCapture: (request) => this.cancelShowcaseProbe(request),
+      },
+      {
+        enabled: false,
+        captureIntervalTicks: 6,
+        maxReadinessChecksPerTick: 1,
+      },
+    );
+    this.restorePostProcessOrder();
     const cameraInputMap = this.camera.movement.input;
     cameraInputMap.inputMap = cameraInputMap.inputMap.filter(
       (entry) => entry.source !== 'pointer' && entry.source !== 'keyboard',
@@ -4986,11 +4885,9 @@ export class PainterlyShaderScene {
       startSize: [number, number, number];
     };
     let editorScreenDrag: EditorScreenDrag | null = null;
-    const editingShowcaseObject = (): ShowcaseObjectId | null =>
-      this.attachedShowcaseObject();
     const editorUsesMoveTool = (): boolean =>
-      editingShowcaseObject() !== null ||
-      this.worldEditorState.cube.tool === 'move';
+      this.sceneViewportToolMode === 'move' ||
+      (this.editorCubeSelected && this.worldEditorState.cube.tool === 'move');
     const attachedEditorMesh = (): Mesh | null => {
       const attached = this.editorCubeGizmos.attachedMesh;
       return attached instanceof Mesh ? attached : null;
@@ -5095,7 +4992,7 @@ export class PainterlyShaderScene {
     };
     const hitEditorAxis = (event: PointerEvent) => {
       if (
-        (!this.editorCubeSelected && editingShowcaseObject() === null) ||
+        !this.editorCubeGizmos.attachedNode ||
         (this.editorCubeSelected && !this.worldEditorState.cube.visible) ||
         this.previewState.layerId !== null
       ) return null;
@@ -5239,73 +5136,7 @@ export class PainterlyShaderScene {
     });
     this.editorCubeGizmos.attachToMesh(this.editorCube);
 
-    const probeMaterial = new PBRMaterial('terrain-probe-material', this.scene);
-    probeMaterial.albedoColor = Color3.White();
-    probeMaterial.metallic = 0;
-    probeMaterial.roughness = 1;
-    void this.loadGroundedProp(
-      experimentAssetUrl('models/terrain/rusting-relic.glb'),
-      'terrain-rusting-relic',
-      44.1,
-      'horizontal',
-      0,
-      0,
-    )
-      .then((prop) => {
-        this.rustedCar = prop;
-        this.relicReady = true;
-        this.registerCanonicalSceneObject(
-          BUILTIN_SCENE_OBJECT_IDS.rustingRelic,
-          prop.root,
-          prop.meshes,
-        );
-        if (this.projectScene) this.setProjectScene(this.projectScene);
-        this.applyEditorObjectVisibility();
-        this.invalidateShowcaseProbes();
-      })
-      .catch((error: unknown) =>
-        this.onError(`Rusting relic failed: ${error instanceof Error ? error.message : String(error)}`),
-    );
-    void this.loadGroundedProp(
-      experimentAssetUrl('models/terrain/rusty-stop-sign.glb'),
-      'terrain-rusty-stop-sign',
-      STOP_SIGN_PROP.height,
-      'height',
-      STOP_SIGN_PROP.x,
-      STOP_SIGN_PROP.z,
-    )
-      .then((prop) => {
-        this.stopSign = prop;
-        this.stopSignReady = true;
-        this.registerCanonicalSceneObject(
-          BUILTIN_SCENE_OBJECT_IDS.rustyStopSign,
-          prop.root,
-          prop.meshes,
-        );
-        if (this.projectScene) this.setProjectScene(this.projectScene);
-        this.applyEditorObjectVisibility();
-        this.invalidateShowcaseProbes();
-      })
-      .catch((error: unknown) =>
-        this.onError(`Rusty stop sign failed: ${error instanceof Error ? error.message : String(error)}`),
-      );
-
-    this.interactionSphere = MeshBuilder.CreateSphere(
-      'terrain-grass-interaction-sphere',
-      { diameter: 2, segments: 24 },
-      this.scene,
-    );
-    this.interactionSphere.position.set(46, initialConfig.interaction.sphereRadius, -46);
-    this.interactionSphere.scaling.setAll(initialConfig.interaction.sphereRadius);
-    this.interactionSphere.material = probeMaterial;
-    this.interactionSphere.isPickable = true;
-    this.interactionSphere.receiveShadows = true;
-    this.shadowGenerator.addShadowCaster(this.interactionSphere);
-    this.registerCanonicalSceneObject(
-      BUILTIN_SCENE_OBJECT_IDS.interactionSphere,
-      this.interactionSphere,
-      [this.interactionSphere],
-    );
+    this.interactionCenter.y = initialConfig.interaction.sphereRadius;
 
     this.clearInteractionTrailData();
     this.interactionTrailTexture = new RawTexture(
@@ -5322,21 +5153,7 @@ export class PainterlyShaderScene {
     this.interactionTrailTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
 
     this.groundCover = new PainterlyGroundCover(this.scene);
-    const sphereDrag = new PointerDragBehavior({ dragPlaneNormal: Vector3.Up() });
-    sphereDrag.dragButtons = [0];
-    sphereDrag.useObjectOrientationForDragging = false;
-    sphereDrag.detachCameraControls = true;
-    this.interactionSphere.addBehavior(sphereDrag);
-    sphereDrag.onDragStartObservable.add(() => {
-      this.canvas.style.cursor = 'grabbing';
-    });
-    sphereDrag.onDragObservable.add(() => {
-      this.moveInteractionSphere(0, 0);
-    });
-    sphereDrag.onDragEndObservable.add(() => {
-      this.canvas.style.cursor = '';
-    });
-    if (options.showcaseEnabled !== false) this.createShowcaseObjects();
+    this.initializeScenePointerAuthoring();
     this.applyEditorObjectVisibility();
     if (this.projectScene) this.setProjectScene(this.projectScene);
     this.sceneInstrumentation = new SceneInstrumentation(this.scene);
@@ -5374,100 +5191,7 @@ export class PainterlyShaderScene {
     );
   }
 
-  private createShowcaseObjects(): void {
-    const { sphere, cube } = createTestObjects(this.scene, 0);
-    const verticalCylinder = MeshBuilder.CreateCylinder(
-      'terrain-specular-cylinder-vertical',
-      {
-        diameter: SHOWCASE_CYLINDER_DIAMETER,
-        height: SHOWCASE_CYLINDER_HEIGHT,
-        tessellation: 64,
-      },
-      this.scene,
-    );
-    const horizontalCylinder = MeshBuilder.CreateCylinder(
-      'terrain-specular-cylinder-horizontal',
-      {
-        diameter: SHOWCASE_CYLINDER_DIAMETER,
-        height: SHOWCASE_CYLINDER_HEIGHT,
-        tessellation: 64,
-      },
-      this.scene,
-    );
-    // Keep a stable mesh identity while the GLB loads so probes, selection,
-    // persistence, and the shared material pipeline can initialize once.
-    const train = new Mesh('terrain-specular-train', this.scene);
-    horizontalCylinder.rotation.z = Math.PI / 2;
-    sphere.name = 'terrain-specular-sphere';
-    cube.name = 'terrain-specular-cube';
-    this.showcaseMeshes = {
-      'specular-sphere': sphere,
-      'specular-cube': cube,
-      'specular-cylinder-vertical': verticalCylinder,
-      'specular-cylinder-horizontal': horizontalCylinder,
-      'specular-train': train,
-    };
-    this.applyShowcaseTransforms();
-    for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const mesh = this.showcaseMeshes[objectId];
-      this.registerCanonicalSceneObject(
-        SHOWCASE_SCENE_OBJECT_IDS[objectId],
-        mesh,
-        [mesh],
-      );
-    }
-    for (const mesh of Object.values(this.showcaseMeshes)) {
-      mesh.isPickable = true;
-      mesh.receiveShadows = true;
-      this.shadowGenerator.addShadowCaster(mesh);
-    }
-    this.showcaseSelectionHighlight = new HighlightLayer(
-      'terrain-showcase-selection',
-      this.scene,
-      { blurHorizontalSize: 0.4, blurVerticalSize: 0.4 },
-    );
-    this.showcaseSelectionHighlight.innerGlow = false;
-    this.showcaseSelectionHighlight.outerGlow = true;
-    this.showcaseSelectionHighlight.numStencilBits = 7;
-
-    this.showcaseProbes = {};
-    this.showcasePainterlyMaterials = {};
-    this.showcaseAuxiliaryMaterials = {};
-    this.showcaseBloomSourceMaterials = {};
-    this.showcaseEffectsPipeline = new ShowcaseEffectsPipeline(this.scene, {
-      name: 'terrain-showcase-effects',
-      camera: this.camera,
-      postProcessIndex: 0,
-      sourceSamples: 1,
-    });
-    this.restorePostProcessOrder();
-    this.showcasePbrMaterial = new PBRMaterial('terrain-showcase-matte-pbr', this.scene);
-    this.showcasePbrBevelPlugin = new ShowcasePbrBevelNormalPlugin(
-      this.showcasePbrMaterial,
-    );
-    this.showcaseOutlineMaterial = createScreenSpaceOutlineMaterial(this.scene);
-    this.showcaseOutlineMeshes = {} as Record<ShowcaseObjectId, Mesh>;
-    for (const objectId of SHOWCASE_OBJECT_IDS) {
-      this.showcaseOutlineMeshes[objectId] = this.createShowcaseOutlineMesh(
-        objectId,
-        this.showcaseMeshes[objectId],
-      );
-    }
-    this.showcaseProbeScheduler = new ShowcaseProbeScheduler(
-      Object.values(SHOWCASE_SCENE_OBJECT_IDS),
-      {
-        isReady: (objectId) => this.prepareShowcaseProbe(objectId),
-        requestCapture: (request) => this.armShowcaseProbe(request),
-        cancelCapture: (request) => this.cancelShowcaseProbe(request),
-      },
-      {
-        enabled: false,
-        captureIntervalTicks: 6,
-        maxReadinessChecksPerTick: 1,
-      },
-    );
-    this.applyShowcaseMaterials();
-
+  private initializeScenePointerAuthoring(): void {
     let pointerStart: { pointerId: number; x: number; y: number; terrainStroke: boolean } | null = null;
     const pointerOptions = {
       signal: this.editorCubePointerAbort.signal,
@@ -5553,402 +5277,21 @@ export class PainterlyShaderScene {
     );
   }
 
-  private createShowcaseOutlineMesh(
-    objectId: ShowcaseObjectId,
-    source: Mesh,
-  ): Mesh {
-    if (!this.showcaseOutlineMaterial) {
-      throw new Error('Showcase outline material is not initialized');
-    }
-    const outline = source.clone(
-      `terrain-${objectId}-screen-outline`,
-      source,
-      true,
-    );
-    outline.position.set(0, 0, 0);
-    outline.rotation.set(0, 0, 0);
-    outline.rotationQuaternion = null;
-    outline.scaling.setAll(1);
-    outline.material =
-      objectId === 'specular-train' && this.showcaseTrainOutlineMaterial
-        ? this.showcaseTrainOutlineMaterial
-        : this.showcaseOutlineMaterial;
-    outline.isPickable = false;
-    outline.receiveShadows = false;
-    outline.setEnabled(false);
-    return outline;
-  }
-
-  private async loadShowcaseTrain(target: Mesh): Promise<void> {
-    const container = await LoadAssetContainerAsync(
-      experimentAssetUrl('models/terrain/train.glb'),
-      this.scene,
-    );
-    try {
-      const renderMeshes = container.meshes.filter(
-        (mesh): mesh is Mesh =>
-          mesh instanceof Mesh && mesh.getTotalVertices() > 0,
-      );
-      if (renderMeshes.length === 0) {
-        throw new Error('the GLB contains no renderable mesh');
-      }
-
-      const parts = renderMeshes.map((mesh) => {
-        const data = VertexData.ExtractFromMesh(mesh, true, true);
-        data.transform(mesh.computeWorldMatrix(true));
-        return data;
-      });
-      const geometry = parts.shift()!;
-      if (parts.length > 0) {
-        geometry.merge(parts, true, false, false, true);
-      }
-      const positions = geometry.positions;
-      if (!positions || positions.length === 0) {
-        throw new Error('the GLB contains no vertex positions');
-      }
-      let minimumX = Number.POSITIVE_INFINITY;
-      let minimumY = Number.POSITIVE_INFINITY;
-      let minimumZ = Number.POSITIVE_INFINITY;
-      let maximumX = Number.NEGATIVE_INFINITY;
-      let maximumZ = Number.NEGATIVE_INFINITY;
-      for (let index = 0; index < positions.length; index += 3) {
-        minimumX = Math.min(minimumX, positions[index]!);
-        minimumY = Math.min(minimumY, positions[index + 1]!);
-        minimumZ = Math.min(minimumZ, positions[index + 2]!);
-        maximumX = Math.max(maximumX, positions[index]!);
-        maximumZ = Math.max(maximumZ, positions[index + 2]!);
-      }
-      const horizontalSize = Math.max(maximumX - minimumX, maximumZ - minimumZ);
-      const scale = SHOWCASE_TRAIN_TARGET_LENGTH / Math.max(0.0001, horizontalSize);
-      const centerX = (minimumX + maximumX) * 0.5;
-      const centerZ = (minimumZ + maximumZ) * 0.5;
-      for (let index = 0; index < positions.length; index += 3) {
-        positions[index] = (positions[index]! - centerX) * scale;
-        positions[index + 1] = (positions[index + 1]! - minimumY) * scale;
-        positions[index + 2] = (positions[index + 2]! - centerZ) * scale;
-      }
-      if (!geometry.indices || geometry.indices.length === 0) {
-        throw new Error('the GLB contains no triangle indices');
-      }
-      // This geometry is baked out of glTF's hierarchy into a fresh Babylon
-      // mesh, so regenerate its normals using the target scene's handedness
-      // and winding convention. This also removes a few inconsistent authored
-      // normals that the reflective shader makes especially noticeable.
-      geometry.normals = [];
-      VertexData.ComputeNormals(positions, geometry.indices, geometry.normals);
-      geometry.applyToMesh(target, false);
-    } finally {
-      container.dispose();
-    }
-
-    if (this.showcaseOutlineMeshes) {
-      this.showcaseOutlineMeshes['specular-train'].dispose();
-      this.showcaseTrainOutlineMaterial =
-        createScreenSpaceOutlineMaterial(this.scene);
-      this.showcaseOutlineMeshes['specular-train'] =
-        this.createShowcaseOutlineMesh('specular-train', target);
-    }
-    target.computeWorldMatrix(true);
-    this.applyShowcaseMaterials();
-    this.invalidateShowcaseProbes(Object.values(SHOWCASE_SCENE_OBJECT_IDS), 0);
-  }
-
-  private ensureShowcaseTrainLoaded(): void {
-    const train = this.showcaseMeshes?.['specular-train'];
-    if (this.showcaseTrainLoadStarted || !train || train.getTotalVertices() > 0) {
-      return;
-    }
-    this.showcaseTrainLoadStarted = true;
-    void this.loadShowcaseTrain(train).catch((error: unknown) =>
-      this.onError(
-        `Specular train failed: ${error instanceof Error ? error.message : String(error)}`,
-      ),
-    );
-  }
-
-  private applyStandardDiffuseModel(prop: GroundedProp): void {
-    const replacements = new Map<Material | null, StandardMaterial>();
-    for (const [index, mesh] of prop.meshes.entries()) {
-      const source = mesh.material;
-      let material = replacements.get(source) ?? null;
-      if (!material) {
-        material = new StandardMaterial(
-          `${prop.name}-diffuse-${index}`,
-          this.scene,
-        );
-        material.specularColor = Color3.Black();
-        if (source instanceof PBRMaterial) {
-          material.diffuseColor.copyFrom(source.albedoColor);
-          material.diffuseTexture = source.albedoTexture;
-          material.useAlphaFromDiffuseTexture = source.useAlphaFromAlbedoTexture;
-          material.opacityTexture = source.opacityTexture;
-          material.bumpTexture = source.bumpTexture;
-          material.emissiveColor.copyFrom(source.emissiveColor);
-          material.emissiveTexture = source.emissiveTexture;
-        } else if (source instanceof StandardMaterial) {
-          material.diffuseColor.copyFrom(source.diffuseColor);
-          material.diffuseTexture = source.diffuseTexture;
-          material.useAlphaFromDiffuseTexture = source.useAlphaFromDiffuseTexture;
-          material.opacityTexture = source.opacityTexture;
-          material.bumpTexture = source.bumpTexture;
-          material.emissiveColor.copyFrom(source.emissiveColor);
-          material.emissiveTexture = source.emissiveTexture;
-        } else {
-          material.diffuseColor = Color3.FromHexString('#8f806c').toLinearSpace();
-        }
-        if (source) {
-          material.alpha = source.alpha;
-          material.backFaceCulling = source.backFaceCulling;
-          material.twoSidedLighting = !source.backFaceCulling;
-        }
-        replacements.set(source, material);
-      }
-      mesh.material = material;
-    }
-  }
-
-  private ensureRailwaySceneLoaded(): void {
-    if (this.railwaySceneLoadStarted) return;
-    this.railwaySceneLoadStarted = true;
-    void this.loadGroundedProp(
-      experimentAssetUrl('models/terrain/railroad-track.glb'),
-      'terrain-railroad-track',
-      RAILROAD_TRACK_PROP.length,
-      'horizontal',
-      RAILROAD_TRACK_PROP.x,
-      RAILROAD_TRACK_PROP.z,
-    )
-      .then((prop) => {
-        prop.root.rotation.y = Math.PI / 2;
-        this.applyStandardDiffuseModel(prop);
-        this.railroadTrack = prop;
-        this.applyEditorObjectVisibility();
-        this.invalidateShowcaseProbes();
-      })
-      .catch((error: unknown) =>
-        this.onError(
-          `Railroad track failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
-    void this.loadGroundedProp(
-      experimentAssetUrl('models/terrain/wooden-station.glb'),
-      'terrain-wooden-station',
-      WOODEN_STATION_PROP.length,
-      'horizontal',
-      WOODEN_STATION_PROP.x,
-      WOODEN_STATION_PROP.z,
-    )
-      .then((prop) => {
-        this.applyStandardDiffuseModel(prop);
-        this.woodenStation = prop;
-        this.applyEditorObjectVisibility();
-        this.invalidateShowcaseProbes();
-      })
-      .catch((error: unknown) =>
-        this.onError(
-          `Wooden station failed: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-      );
-  }
-
-  private ensureShowcasePainterlyResources(
-    objectId: ShowcaseObjectId,
-  ): boolean {
-    if (
-      !this.showcaseMeshes ||
-      !this.showcaseProbes ||
-      !this.showcasePainterlyMaterials ||
-      !this.showcaseAuxiliaryMaterials ||
-      !this.showcaseBloomSourceMaterials
-    ) return false;
-    if (this.showcaseProbes[objectId]) return true;
-    const mesh = this.showcaseMeshes[objectId];
-    const probe = new ReflectionProbe(`terrain-${objectId}-probe`, 512, this.scene);
-    probe.attachToMesh(mesh);
-    probe.cubeTexture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
-    const normalizedObjectId = encodeSceneObjectIds(
-      Object.values(SHOWCASE_SCENE_OBJECT_IDS),
-    ).get(SHOWCASE_SCENE_OBJECT_IDS[objectId])!;
-    this.showcaseProbes[objectId] = probe;
-    this.showcasePainterlyMaterials[objectId] =
-      createPainterlyReflectionMaterial(
-        this.scene,
-        probe.cubeTexture,
-        { frameUniforms: this.frameUniforms },
-      );
-    this.showcaseAuxiliaryMaterials[objectId] =
-      createPainterlyReflectionMaterial(
-        this.scene,
-        probe.cubeTexture,
-        {
-          auxiliaryMode: 'full',
-          objectId: normalizedObjectId,
-          frameUniforms: this.frameUniforms,
-        },
-      );
-    this.showcaseBloomSourceMaterials[objectId] =
-      createPainterlyReflectionMaterial(
-        this.scene,
-        probe.cubeTexture,
-        {
-          auxiliaryMode: 'bloom-source',
-          objectId: normalizedObjectId,
-          frameUniforms: this.frameUniforms,
-        },
-      );
-    return true;
-  }
-
-  private disposeShowcasePainterlyResources(
-    objectId: ShowcaseObjectId,
-  ): void {
-    if (
-      !this.showcaseMeshes ||
-      !this.showcaseProbes ||
-      !this.showcasePainterlyMaterials ||
-      !this.showcaseAuxiliaryMaterials ||
-      !this.showcaseBloomSourceMaterials
-    ) return;
-    const sceneObjectId = SHOWCASE_SCENE_OBJECT_IDS[objectId];
-    this.showcaseProbeScheduler?.setEligible(sceneObjectId, false);
-    this.showcaseEffectsPipeline?.unregisterMesh(this.showcaseMeshes[objectId]);
-    this.showcasePainterlyMaterials[objectId]?.dispose(false, false);
-    this.showcaseAuxiliaryMaterials[objectId]?.dispose(false, false);
-    this.showcaseBloomSourceMaterials[objectId]?.dispose(false, false);
-    this.showcaseProbes[objectId]?.dispose();
-    delete this.showcasePainterlyMaterials[objectId];
-    delete this.showcaseAuxiliaryMaterials[objectId];
-    delete this.showcaseBloomSourceMaterials[objectId];
-    delete this.showcaseProbes[objectId];
-    this.showcaseProbePendingInvalidations.delete(sceneObjectId);
-  }
-
   private applyShowcaseMaterials(): void {
-    if (
-      !this.showcaseMeshes ||
-      !this.showcasePainterlyMaterials ||
-      !this.showcaseAuxiliaryMaterials ||
-      !this.showcaseBloomSourceMaterials ||
-      !this.showcaseEffectsPipeline ||
-      !this.showcasePbrMaterial ||
-      !this.showcasePbrBevelPlugin ||
-      !this.showcaseOutlineMaterial ||
-      !this.showcaseOutlineMeshes
-    ) {
-      return;
-    }
-    const painterly = this.showcaseMaterialState.materials['painterly-specular'];
-    const visiblePainterlyObjectIds = SHOWCASE_OBJECT_IDS.filter(
-      (objectId) =>
-        this.showcaseMaterialState.assignments[objectId] ===
-          'painterly-specular' &&
-        this.isShowcaseObjectVisible(objectId),
-    );
-    for (const objectId of visiblePainterlyObjectIds)
-      this.ensureShowcasePainterlyResources(objectId);
+    if (!this.showcaseEffectsPipeline) return;
     const visibleRuntimePainterlyObjects = [
       ...this.runtimePainterlyObjects.values(),
     ].filter((resources) => this.isRuntimePainterlyObjectVisible(resources));
-    const visiblePainterlyParams = [
-      ...(visiblePainterlyObjectIds.length > 0 ? [painterly.params] : []),
-      ...visibleRuntimePainterlyObjects.flatMap((resources) =>
+    const visiblePainterlyParams = visibleRuntimePainterlyObjects.flatMap(
+      (resources) =>
         [...new Set(resources.meshes.values())].map((bundle) => bundle.params),
-      ),
-    ];
+    );
     const effectPlan = runtimePainterlyEffectPlan(
       visiblePainterlyParams,
-      this.showcasePreviewMode === 'composite',
+      true,
       this.showcaseEffectsPipeline.currentDebugView,
     );
-    for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const material = this.showcasePainterlyMaterials[objectId] as
-        | ReturnType<typeof createPainterlyReflectionMaterial>
-        | undefined;
-      if (!material) continue;
-      applyPainterlyParams(
-        material,
-        {
-          ...painterly.params,
-          viewMode:
-            objectId === this.selectedShowcaseObject
-              ? this.showcasePreviewMode
-              : 'composite',
-        },
-      );
-      applyPainterlyBevelNormal(
-        material,
-        showcaseBevelNormalProfile(objectId),
-        painterly.params.bevel,
-      );
-      const auxiliaryMaterials = [
-        this.showcaseAuxiliaryMaterials[objectId],
-        this.showcaseBloomSourceMaterials[objectId],
-      ].filter(
-        (candidate): candidate is ReturnType<
-          typeof createPainterlyReflectionMaterial
-        > => Boolean(candidate),
-      );
-      for (const auxiliaryMaterial of auxiliaryMaterials) {
-        applyPainterlyParams(auxiliaryMaterial, {
-          ...painterly.params,
-          viewMode: 'composite',
-        });
-        applyPainterlyBevelNormal(
-          auxiliaryMaterial,
-          showcaseBevelNormalProfile(objectId),
-          painterly.params.bevel,
-        );
-      }
-    }
-    const pbr = this.showcaseMaterialState.materials['matte-pbr'].params;
-    this.showcasePbrMaterial.albedoColor = Color3.FromHexString(pbr.baseColor);
-    this.showcasePbrMaterial.metallic = pbr.metallic;
-    this.showcasePbrMaterial.roughness = pbr.roughness;
-    this.showcasePbrBevelPlugin.setAmount(pbr.bevel);
-    applyScreenSpaceOutlineParams(
-      this.showcaseOutlineMaterial,
-      painterly.params.borderColor,
-      painterly.params.borderThicknessPixels,
-    );
-    if (this.showcaseTrainOutlineMaterial) {
-      applyScreenSpaceOutlineParams(
-        this.showcaseTrainOutlineMaterial,
-        painterly.params.borderColor,
-        painterly.params.borderThicknessPixels,
-      );
-    }
     const { needsFullSourceColor } = effectPlan;
-    for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const mesh = this.showcaseMeshes[objectId];
-      const usesPainterly =
-        this.showcaseMaterialState.assignments[objectId] === 'painterly-specular';
-      const visible = this.isShowcaseObjectVisible(objectId);
-      const hasPainterlyResources = usesPainterly && visible &&
-        this.ensureShowcasePainterlyResources(objectId);
-      if (hasPainterlyResources) {
-        this.showcaseEffectsPipeline.registerMesh(
-          mesh,
-          needsFullSourceColor
-            ? this.showcaseAuxiliaryMaterials[objectId]!
-            : this.showcaseBloomSourceMaterials[objectId]!,
-        );
-      } else {
-        this.showcaseEffectsPipeline.unregisterMesh(mesh);
-      }
-      const inspectingLayer =
-        objectId === this.selectedShowcaseObject &&
-        this.showcasePreviewMode !== 'composite';
-      mesh.material = usesPainterly
-        ? this.showcasePainterlyMaterials[objectId] ?? this.showcasePbrMaterial
-        : this.showcasePbrMaterial;
-      this.showcaseOutlineMeshes[objectId].setEnabled(
-        usesPainterly &&
-        painterly.params.borderThicknessPixels > 0 &&
-        !inspectingLayer,
-      );
-      if (!hasPainterlyResources)
-        this.disposeShowcasePainterlyResources(objectId);
-    }
     for (const resources of this.runtimePainterlyObjects.values()) {
       const visible = this.isRuntimePainterlyObjectVisible(resources);
       for (const [mesh, bundle] of resources.meshes) {
@@ -5969,32 +5312,12 @@ export class PainterlyShaderScene {
     this.syncShowcaseProbeEligibility();
   }
 
-  private isShowcaseObjectVisible(objectId: ShowcaseObjectId): boolean {
-    const mesh = this.showcaseMeshes?.[objectId];
-    return Boolean(
-      mesh &&
-        this.previewState.layerId === null &&
-        this.worldEditorState.showcaseObjectsVisible &&
-        mesh.isEnabled() &&
-        mesh.isVisible &&
-        mesh.visibility > 0,
-    );
-  }
-
   private syncShowcaseProbeEligibility(): void {
     if (!this.showcaseProbeScheduler) return;
-    const showcaseEligible = SHOWCASE_OBJECT_IDS.filter(
-      (objectId) =>
-        this.showcaseMaterialState.assignments[objectId] ===
-          'painterly-specular' &&
-        this.isShowcaseObjectVisible(objectId),
-    ).map((objectId) => SHOWCASE_SCENE_OBJECT_IDS[objectId]);
-    const runtimeEligible = [...this.runtimePainterlyObjects.values()]
+    const eligible = [...this.runtimePainterlyObjects.values()]
       .filter((resources) => this.isRuntimePainterlyObjectVisible(resources))
       .map((resources) => resources.objectId);
-    const eligible = [...showcaseEligible, ...runtimeEligible];
     this.showcaseProbeScheduler.reconcileObjects([
-      ...Object.values(SHOWCASE_SCENE_OBJECT_IDS),
       ...this.runtimePainterlyObjects.keys(),
     ]);
     this.showcaseProbeScheduler.setEligibility(eligible);
@@ -6016,28 +5339,19 @@ export class PainterlyShaderScene {
   private painterlyProbeForSceneObject(
     objectId: SceneObjectId,
   ): ReflectionProbe | null {
-    const showcaseObjectId = showcaseObjectForSceneId(objectId);
-    return showcaseObjectId
-      ? this.showcaseProbes?.[showcaseObjectId] ?? null
-      : this.runtimePainterlyObjects.get(objectId)?.probe ?? null;
+    return this.runtimePainterlyObjects.get(objectId)?.probe ?? null;
   }
 
   private isPainterlySceneObjectVisible(objectId: SceneObjectId): boolean {
-    const showcaseObjectId = showcaseObjectForSceneId(objectId);
-    if (showcaseObjectId) return this.isShowcaseObjectVisible(showcaseObjectId);
     const resources = this.runtimePainterlyObjects.get(objectId);
     return resources ? this.isRuntimePainterlyObjectVisible(resources) : false;
   }
 
   private showcaseProbeRenderList(objectId: SceneObjectId): Mesh[] {
-    if (!this.showcaseMeshes) return [];
     const runtimeResources = this.runtimePainterlyObjects.get(objectId);
     const excluded = new Set<AbstractMesh>([
-      ...Object.values(this.showcaseMeshes),
-      ...Object.values(this.showcaseOutlineMeshes ?? {}),
       ...(runtimeResources?.meshes.keys() ?? []),
       this.editorCube,
-      this.interactionSphere,
     ]);
     return this.scene.meshes.filter(
       (mesh): mesh is Mesh =>
@@ -6115,27 +5429,6 @@ export class PainterlyShaderScene {
       this.showcaseProbePendingInvalidations.clear();
       this.showcaseProbeScheduler?.invalidateMany(pending);
     }, delayMs);
-  }
-
-  private applyShowcaseTransforms(): void {
-    if (!this.showcaseMeshes) return;
-    const moved: ShowcaseObjectId[] = [];
-    for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const [x, y, z] = this.showcaseMaterialState.positions[objectId];
-      const mesh = this.showcaseMeshes[objectId];
-      if (
-        mesh.position.x !== x ||
-        mesh.position.y !== y ||
-        mesh.position.z !== z
-      ) {
-        moved.push(objectId);
-      }
-      mesh.position.set(x, y, z);
-      mesh.computeWorldMatrix(true);
-    }
-    this.invalidateShowcaseProbes(
-      moved.map((objectId) => SHOWCASE_SCENE_OBJECT_IDS[objectId]),
-    );
   }
 
   private disposeImportedModelTemplate(assetId: ModelAssetId): void {
@@ -6756,19 +6049,13 @@ export class PainterlyShaderScene {
       )
       .map((plan) => plan.object.id)
       .sort();
-    const effectObjectIds = painterlyObjectIds.slice(
-      0,
-      255 - SHOWCASE_OBJECT_IDS.length,
-    );
+    const effectObjectIds = painterlyObjectIds.slice(0, 255);
     if (painterlyObjectIds.length > effectObjectIds.length) {
       this.onError(
-        `Painterly screen effects support ${255 - SHOWCASE_OBJECT_IDS.length} imported objects at once; additional objects keep beauty shading without selective effects.`,
+        'Painterly screen effects support 255 imported objects at once; additional objects keep beauty shading without selective effects.',
       );
     }
-    const encodedIds = encodeSceneObjectIds([
-      ...Object.values(SHOWCASE_SCENE_OBJECT_IDS),
-      ...effectObjectIds,
-    ]);
+    const encodedIds = encodeSceneObjectIds(effectObjectIds);
     const liveResources = new Set<SceneObjectId>();
     for (const plan of plans) {
       const normalizedObjectId = encodedIds.get(plan.object.id);
@@ -7051,7 +6338,6 @@ export class PainterlyShaderScene {
       const object = this.projectScene.objects[id];
       if (!handle.owned && !object) handle.root.setEnabled(false);
       if (handle.owned && (!object || handle.sourceKey !== sceneSourceKey(object))) {
-        this.showcaseSelectionHighlight?.removeAllMeshes();
         this.disposeRuntimePainterlyObject(id);
         handle.root.dispose(false);
         this.sceneRuntimeHandles.delete(id);
@@ -7207,45 +6493,9 @@ export class PainterlyShaderScene {
     this.onSceneObjectTransformsChange(transforms);
   }
 
-  private captureShowcasePosition(
-    objectId: ShowcaseObjectId,
-    invalidateProbe = false,
-  ): void {
-    const mesh = this.showcaseMeshes?.[objectId];
-    if (!mesh) return;
-    const next = structuredClone(this.showcaseMaterialState);
-    next.positions[objectId] = [
-      mesh.position.x,
-      mesh.position.y,
-      mesh.position.z,
-    ];
-    this.showcaseMaterialState = normalizeShowcaseMaterialState(next);
-    this.onShowcaseMaterialChange(structuredClone(this.showcaseMaterialState));
-    if (invalidateProbe)
-      this.invalidateShowcaseProbes([SHOWCASE_SCENE_OBJECT_IDS[objectId]], 0);
-  }
-
-  setShowcaseMaterialState(state: ShowcaseMaterialState): void {
-    this.showcaseMaterialState = normalizeShowcaseMaterialState(state);
-    this.applyShowcaseTransforms();
-    this.applyShowcaseMaterials();
-  }
-
-  setShowcasePreviewMode(mode: ShowcasePreviewMode): void {
-    if (mode === this.showcasePreviewMode) return;
-    this.showcasePreviewMode = mode;
-    this.applyShowcaseMaterials();
-  }
-
   setShowcaseEffectsDebugView(view: ShowcaseEffectsDebugView): void {
     this.showcaseEffectsPipeline?.setDebugView(view);
     this.applyShowcaseMaterials();
-  }
-
-  setSelectedShowcaseObject(objectId: ShowcaseObjectId | null): void {
-    const runtimeId = objectId ? SHOWCASE_SCENE_OBJECT_IDS[objectId] : null;
-    this.setSceneObjectSelection(runtimeId ? [runtimeId] : [], 'move');
-    this.onShowcaseSelectionChange(this.selectedShowcaseObject);
   }
 
   setSceneObjectSelection(
@@ -7255,32 +6505,9 @@ export class PainterlyShaderScene {
     this.selectedSceneObjectIds = [...new Set(objectIds)];
     this.sceneViewportToolMode = toolMode;
     const activeId = this.selectedSceneObjectIds.at(-1) ?? null;
-    const selectedShowcaseObjects = this.selectedSceneObjectIds
-      .map(showcaseObjectForSceneId)
-      .filter((id): id is ShowcaseObjectId => id !== null)
-      .filter((id) => this.showcaseMeshes?.[id]?.isEnabled());
-    const activeShowcaseObject = activeId
-      ? showcaseObjectForSceneId(activeId)
-      : null;
-    this.selectedShowcaseObject =
-      activeShowcaseObject && selectedShowcaseObjects.includes(activeShowcaseObject)
-        ? activeShowcaseObject
-        : null;
     this.editorCubeSelected =
       activeId === BUILTIN_SCENE_OBJECT_IDS.editorCube &&
       this.worldEditorState.cube.visible;
-    this.showcaseSelectionHighlight?.removeAllMeshes();
-    for (const selectedId of this.selectedSceneObjectIds) {
-      const handle = this.sceneRuntimeHandles.get(selectedId);
-      if (!handle?.root.isEnabled()) continue;
-      for (const mesh of handle.pickMeshes) {
-        if (!(mesh instanceof Mesh)) continue;
-        this.showcaseSelectionHighlight?.addMesh(
-          mesh,
-          Color3.FromHexString('#e8ff9a'),
-        );
-      }
-    }
     const activeHandle = activeId
       ? this.sceneRuntimeHandles.get(activeId)
       : null;
@@ -7293,20 +6520,6 @@ export class PainterlyShaderScene {
         : null,
     );
     this.applyShowcaseMaterials();
-  }
-
-  setShowcaseObjectVisibility(
-    visibility: Readonly<Record<ShowcaseObjectId, boolean>>,
-  ): void {
-    this.showcaseObjectVisibility = {
-      ...this.showcaseObjectVisibility,
-      ...visibility,
-    };
-    this.applyEditorObjectVisibility();
-    this.setSceneObjectSelection(
-      this.selectedSceneObjectIds,
-      this.sceneViewportToolMode,
-    );
   }
 
   private advanceInteractionSphere(deltaSeconds: number): void {
@@ -7332,28 +6545,27 @@ export class PainterlyShaderScene {
     const previousX = this.lastInteractionSphereX;
     const previousZ = this.lastInteractionSphereZ;
     const edge = 128 - radius;
-    this.interactionSphere.position.x = Math.max(-edge, Math.min(edge, this.interactionSphere.position.x + deltaX));
-    this.interactionSphere.position.z = Math.max(-edge, Math.min(edge, this.interactionSphere.position.z + deltaZ));
-    this.interactionSphere.position.y =
-      radius;
-    const movementX = this.interactionSphere.position.x - previousX;
-    const movementZ = this.interactionSphere.position.z - previousZ;
+    this.interactionCenter.x = Math.max(-edge, Math.min(edge, this.interactionCenter.x + deltaX));
+    this.interactionCenter.z = Math.max(-edge, Math.min(edge, this.interactionCenter.z + deltaZ));
+    this.interactionCenter.y = radius;
+    const movementX = this.interactionCenter.x - previousX;
+    const movementZ = this.interactionCenter.z - previousZ;
     const movementDistance = Math.hypot(movementX, movementZ);
     if (movementDistance > 0.0001) {
       this.stampInteractionTrailSegment(
         previousX,
         previousZ,
-        this.interactionSphere.position.x,
-        this.interactionSphere.position.z,
+        this.interactionCenter.x,
+        this.interactionCenter.z,
         radius,
         movementX / movementDistance,
         movementZ / movementDistance,
       );
     }
-    this.lastInteractionSphereX = this.interactionSphere.position.x;
-    this.lastInteractionSphereZ = this.interactionSphere.position.z;
+    this.lastInteractionSphereX = this.interactionCenter.x;
+    this.lastInteractionSphereZ = this.interactionCenter.z;
     for (const cover of this.foliage.values())
-      cover.setInteractionCenter(this.interactionSphere.position.x, this.interactionSphere.position.z);
+      cover.setInteractionCenter(this.interactionCenter.x, this.interactionCenter.z);
   }
 
   private clearInteractionTrailData(): void {
@@ -7430,8 +6642,8 @@ export class PainterlyShaderScene {
   resetInteractionTrail(): void {
     this.clearInteractionTrailData();
     this.interactionTrailTexture.update(this.interactionTrailData);
-    this.lastInteractionSphereX = this.interactionSphere.position.x;
-    this.lastInteractionSphereZ = this.interactionSphere.position.z;
+    this.lastInteractionSphereX = this.interactionCenter.x;
+    this.lastInteractionSphereZ = this.interactionCenter.z;
   }
 
   private applyEditorCubeTransform(): void {
@@ -7470,23 +6682,13 @@ export class PainterlyShaderScene {
     );
   }
 
-  private attachedShowcaseObject(): ShowcaseObjectId | null {
-    const attached = this.editorCubeGizmos.attachedMesh;
-    return SHOWCASE_OBJECT_IDS.find(
-      (objectId) => this.showcaseMeshes?.[objectId] === attached,
-    ) ?? null;
-  }
-
   private captureAttachedEditorTransform(invalidateShowcaseProbe = false): void {
     if (this.sceneTransformDrag) {
       if (invalidateShowcaseProbe) this.endSceneTransformDrag();
       else this.previewSceneTransformDrag();
       return;
     }
-    const objectId = this.attachedShowcaseObject();
-    if (objectId)
-      this.captureShowcasePosition(objectId, invalidateShowcaseProbe);
-    else if (this.editorCubeGizmos.attachedMesh === this.editorCube)
+    if (this.editorCubeGizmos.attachedMesh === this.editorCube)
       this.captureEditorCubeTransform();
   }
 
@@ -7515,18 +6717,6 @@ export class PainterlyShaderScene {
     }
     if (!this.worldEditorState.cube.visible) this.editorCubeSelected = false;
     if (
-      available &&
-      this.worldEditorState.showcaseObjectsVisible &&
-      this.selectedShowcaseObject &&
-      this.sceneViewportToolMode === 'move' &&
-      this.showcaseMeshes?.[this.selectedShowcaseObject]
-    ) {
-      this.editorCubeGizmos.positionGizmoEnabled = true;
-      this.editorCubeGizmos.scaleGizmoEnabled = false;
-      this.editorCubeGizmos.attachToMesh(
-        this.showcaseMeshes[this.selectedShowcaseObject],
-      );
-    } else if (
       cubeVisible &&
       this.editorCubeSelected &&
       this.sceneViewportToolMode !== 'select'
@@ -7539,71 +6729,6 @@ export class PainterlyShaderScene {
     } else {
       this.editorCubeGizmos.attachToMesh(null);
     }
-    this.applyWorldPropVisibility();
-    if (this.showcaseMeshes) {
-      const showcaseVisible =
-        available && this.worldEditorState.showcaseObjectsVisible;
-      for (const objectId of SHOWCASE_OBJECT_IDS)
-        this.showcaseMeshes[objectId].setEnabled(
-          showcaseVisible && this.showcaseObjectVisibility[objectId],
-        );
-      if (showcaseVisible) {
-        this.ensureShowcaseTrainLoaded();
-        this.ensureRailwaySceneLoaded();
-      }
-      if (!showcaseVisible) this.setSelectedShowcaseObject(null);
-      this.applyShowcaseMaterials();
-    }
-  }
-
-  private setGroundedPropVisibility(
-    prop: GroundedProp,
-    visible: boolean,
-  ): boolean {
-    if (prop.visible === visible) return false;
-    prop.visible = visible;
-    prop.root.setEnabled(visible);
-    for (const mesh of prop.meshes) {
-      mesh.setEnabled(visible);
-      if (visible) this.shadowGenerator.addShadowCaster(mesh);
-      else this.shadowGenerator.removeShadowCaster(mesh);
-    }
-    return true;
-  }
-
-  private applyWorldPropVisibility(): void {
-    const available = this.previewState.layerId === null;
-    let reflectionSceneChanged = false;
-    if (this.rustedCar)
-      reflectionSceneChanged =
-        this.setGroundedPropVisibility(
-          this.rustedCar,
-          available && this.worldEditorState.rustedCarVisible,
-        ) || reflectionSceneChanged;
-    if (this.stopSign)
-      reflectionSceneChanged =
-        this.setGroundedPropVisibility(
-          this.stopSign,
-          available && this.worldEditorState.stopSignVisible,
-        ) || reflectionSceneChanged;
-    const railwayVisible =
-      available && this.worldEditorState.showcaseObjectsVisible;
-    if (this.railroadTrack)
-      reflectionSceneChanged =
-        this.setGroundedPropVisibility(
-          this.railroadTrack,
-          railwayVisible,
-        ) || reflectionSceneChanged;
-    if (this.woodenStation)
-      reflectionSceneChanged =
-        this.setGroundedPropVisibility(
-          this.woodenStation,
-          railwayVisible,
-        ) || reflectionSceneChanged;
-    this.interactionSphere.setEnabled(
-      available && this.worldEditorState.interactionSphereVisible,
-    );
-    if (reflectionSceneChanged) this.invalidateShowcaseProbes();
   }
 
   setWorldEditorState(state: WorldEditorState, selectCube = this.editorCubeSelected): void {
@@ -7656,11 +6781,6 @@ export class PainterlyShaderScene {
 
   resetEditorCube(): void {
     const defaults = createDefaultWorldEditorState();
-    defaults.rustedCarVisible = this.worldEditorState.rustedCarVisible;
-    defaults.stopSignVisible = this.worldEditorState.stopSignVisible;
-    defaults.interactionSphereVisible =
-      this.worldEditorState.interactionSphereVisible;
-    const [x, , z] = defaults.cube.position;
     this.setWorldEditorState(
       groundEditorCube(defaults, 0),
       true,
@@ -7669,7 +6789,6 @@ export class PainterlyShaderScene {
 
   resetWorldEditor(): void {
     const defaults = createDefaultWorldEditorState();
-    const [x, , z] = defaults.cube.position;
     this.setWorldEditorState(
       groundEditorCube(defaults, 0),
       true,
@@ -7696,66 +6815,6 @@ export class PainterlyShaderScene {
     return texture;
   }
 
-  private applyGroundedPropHeights(): void {
-    for (const prop of this.groundedProps) {
-      prop.root.position.y = prop.flatY;
-      prop.root.computeWorldMatrix(true);
-    }
-  }
-
-  private async loadGroundedProp(
-    url: string,
-    name: string,
-    targetSize: number,
-    fit: 'horizontal' | 'height',
-    worldX: number,
-    worldZ: number,
-  ): Promise<GroundedProp> {
-    const container = await LoadAssetContainerAsync(url, this.scene);
-    container.addAllToScene();
-    const root = new TransformNode(`${name}-root`, this.scene);
-    for (const node of container.rootNodes) node.parent = root;
-    const renderMeshes = container.meshes.filter((mesh) => mesh.getTotalVertices() > 0);
-    if (renderMeshes.length === 0) throw new Error('the GLB contains no renderable mesh');
-
-    const bounds = renderMeshes.map((mesh) => mesh.getHierarchyBoundingVectors(true));
-    const minimum = bounds.reduce(
-      (value, bound) => Vector3.Minimize(value, bound.min),
-      new Vector3(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY),
-    );
-    const maximum = bounds.reduce(
-      (value, bound) => Vector3.Maximize(value, bound.max),
-      new Vector3(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY),
-    );
-    const size = maximum.subtract(minimum);
-    const measuredSize = fit === 'height' ? size.y : Math.max(size.x, size.z);
-    const scale = targetSize / Math.max(0.0001, measuredSize);
-    const center = minimum.add(maximum).scale(0.5);
-    root.scaling.setAll(scale);
-    root.position.set(worldX - center.x * scale, -minimum.y * scale + 0.03, worldZ - center.z * scale);
-    const prop: GroundedProp = {
-      name,
-      root,
-      meshes: renderMeshes,
-      x: worldX,
-      z: worldZ,
-      flatY: root.position.y,
-      visible: true,
-    };
-    this.groundedProps.push(prop);
-    this.applyGroundedPropHeights();
-
-    for (const mesh of renderMeshes) {
-      mesh.name = `${name}:${mesh.name}`;
-      mesh.isPickable = false;
-      mesh.receiveShadows = true;
-      this.shadowGenerator.addShadowCaster(mesh);
-    }
-    root.computeWorldMatrix(true);
-    for (const mesh of renderMeshes) mesh.computeWorldMatrix(true);
-    return prop;
-  }
-
   apply(
     config: CompiledMeadow,
     debugView: TerrainDebugView,
@@ -7773,7 +6832,6 @@ export class PainterlyShaderScene {
     } else {
       this.groundNormalField = nextGroundNormalField;
     }
-    this.applyGroundedPropHeights();
     const groundKey = JSON.stringify(config.groundColorExpr);
     if (groundKey !== this.groundKey) {
       this.groundKey = groundKey;
@@ -7861,9 +6919,7 @@ export class PainterlyShaderScene {
     this.applyLighting(config);
     this.applyPostProcessing(config.postProcessing);
     const sphereRadius = config.interaction.sphereRadius;
-    this.interactionSphere.scaling.setAll(sphereRadius);
-    this.interactionSphere.position.y =
-      sphereRadius;
+    this.interactionCenter.y = sphereRadius;
     if (presentation) {
       this.applyTourPresentation(presentation);
       this.invalidateShowcaseProbes();
@@ -8081,8 +7137,7 @@ export class PainterlyShaderScene {
     this.applyLighting(this.config);
     this.applyPostProcessing(this.config.postProcessing);
     const sphereRadius = this.config.interaction.sphereRadius;
-    this.interactionSphere.scaling.setAll(sphereRadius);
-    this.interactionSphere.position.y = sphereRadius;
+    this.interactionCenter.y = sphereRadius;
 
     const specimen = this.previewState.layerId !== null;
     const globals: FoliageGlobals = {
@@ -8322,7 +7377,7 @@ export class PainterlyShaderScene {
   ): void {
     if (!isNew) return;
     this.foliage.set(id, cover);
-    cover.setInteractionCenter(this.interactionSphere.position.x, this.interactionSphere.position.z);
+    cover.setInteractionCenter(this.interactionCenter.x, this.interactionCenter.z);
   }
 
   private createEnvironmentTexture(skybox: MeadowSkyboxId): EquiRectangularCubeTexture {
@@ -8821,10 +7876,10 @@ export class PainterlyShaderScene {
     this.cropTerrainToActiveCover(bounds);
 
     const sphereRadius = this.config.interaction.sphereRadius;
-    const compositionMinimumX = Math.min(bounds.minimumX, this.interactionSphere.position.x - sphereRadius, -6);
-    const compositionMaximumX = Math.max(bounds.maximumX, this.interactionSphere.position.x + sphereRadius, 6);
-    const compositionMinimumZ = Math.min(bounds.minimumZ, this.interactionSphere.position.z - sphereRadius, -6);
-    const compositionMaximumZ = Math.max(bounds.maximumZ, this.interactionSphere.position.z + sphereRadius, 6);
+    const compositionMinimumX = Math.min(bounds.minimumX, this.interactionCenter.x - sphereRadius, -6);
+    const compositionMaximumX = Math.max(bounds.maximumX, this.interactionCenter.x + sphereRadius, 6);
+    const compositionMinimumZ = Math.min(bounds.minimumZ, this.interactionCenter.z - sphereRadius, -6);
+    const compositionMaximumZ = Math.max(bounds.maximumZ, this.interactionCenter.z + sphereRadius, 6);
     const compositionWidth = compositionMaximumX - compositionMinimumX;
     const compositionDepth = compositionMaximumZ - compositionMinimumZ;
     this.camera.setTarget(
@@ -9030,11 +8085,7 @@ export class PainterlyShaderScene {
       groundVertices: this.terrainChunks.length
         ? this.terrainChunks.reduce((total, chunk) => total + chunk.getTotalVertices(), 0)
         : this.terrain.getTotalVertices(),
-      ready:
-        this.relicReady &&
-        this.stopSignReady &&
-        this.scene.isReady() &&
-        this.material.isReady(this.terrain),
+      ready: this.scene.isReady() && this.material.isReady(this.terrain),
       bladeRebuilds: foliage.bladeRebuilds,
       shrubRebuilds: foliage.shrubRebuilds,
     };
@@ -9366,8 +8417,6 @@ export class PainterlyShaderScene {
       this.showcaseProbeInvalidationTimer = null;
     }
     this.showcaseProbePendingInvalidations.clear();
-    for (const objectId of SHOWCASE_OBJECT_IDS)
-      this.disposeShowcasePainterlyResources(objectId);
     this.showcaseProbeScheduler?.setEnabled(false);
     this.showcaseEffectsPipeline?.dispose();
     for (const assetId of [...this.importedModelTemplates.keys()])
@@ -9377,7 +8426,6 @@ export class PainterlyShaderScene {
     this.disposeProjectMaterialCache();
     this.colorGradePostProcess.dispose(this.camera);
     this.postProcessingPipeline.dispose();
-    this.showcaseSelectionHighlight?.dispose();
     this.editorCubePointerAbort.abort();
     this.illustrationMaterial.dispose();
     this.groundTexture.dispose();

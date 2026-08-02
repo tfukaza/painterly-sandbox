@@ -13,7 +13,7 @@ import type {
   WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 6 as const;
+export const PROJECT_DOCUMENT_VERSION = 7 as const;
 export const PROJECT_SCENE_VERSION = 4 as const;
 export const PROJECT_TERRAIN_VERSION = 2 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;
@@ -33,14 +33,6 @@ export interface ProjectTransformV1 {
 
 export const BUILTIN_SCENE_OBJECT_KINDS = [
   'editor-cube',
-  'rusting-relic',
-  'rusty-stop-sign',
-  'interaction-sphere',
-  'specular-sphere',
-  'specular-cube',
-  'specular-cylinder-vertical',
-  'specular-cylinder-horizontal',
-  'specular-train',
 ] as const;
 
 export type BuiltinSceneObjectKind =
@@ -54,14 +46,8 @@ export interface ProjectMaterialSlotV1 {
 }
 
 export type ProjectPlaceableSceneSourceV1 =
-  | {
-      kind: 'builtin';
-      builtin: BuiltinSceneObjectKind;
-    }
-  | {
-      kind: 'model';
-      assetId: ModelAssetId;
-    };
+  | { kind: 'builtin'; builtin: BuiltinSceneObjectKind }
+  | { kind: 'model'; assetId: ModelAssetId };
 
 export type ProjectSceneObjectSourceV1 =
   | ProjectPlaceableSceneSourceV1

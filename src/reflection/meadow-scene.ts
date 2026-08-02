@@ -41,7 +41,6 @@ export async function createMeadowTestScene(canvas: HTMLCanvasElement): Promise<
     canvas,
     compiled,
     (message) => console.error('[painterly-reflection-test]', message),
-    { showcaseEnabled: false },
   );
 
   // Same sampling the scene uses internally for grounded objects.

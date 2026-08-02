@@ -8,11 +8,11 @@ const effectPlanSource = fs.readFileSync(
   'utf8',
 );
 
-describe('showcase performance integration', () => {
+describe('runtime painterly performance integration', () => {
   it('derives effects work from actual visible painterly meshes', () => {
     assert.match(
       sceneSource,
-      /const visiblePainterlyObjectIds = SHOWCASE_OBJECT_IDS\.filter\([\s\S]*?this\.isShowcaseObjectVisible\(objectId\)/,
+      /const visibleRuntimePainterlyObjects = \[[\s\S]*?this\.runtimePainterlyObjects\.values\(\)[\s\S]*?isRuntimePainterlyObjectVisible/,
     );
     assert.match(sceneSource, /runtimePainterlyEffectPlan\(/);
     assert.match(
@@ -21,34 +21,23 @@ describe('showcase performance integration', () => {
     );
     assert.match(
       sceneSource,
-      /const hasPainterlyResources = usesPainterly[\s\S]*?ensureShowcasePainterlyResources\(objectId\)[\s\S]*?if \(hasPainterlyResources\)[\s\S]*?registerMesh/,
+      /for \(const resources of this\.runtimePainterlyObjects\.values\(\)\)[\s\S]*?registerMesh/,
     );
     assert.match(
       sceneSource,
-      /this\.showcaseMeshes\[objectId\]\.setEnabled\([\s\S]*?showcaseVisible && this\.showcaseObjectVisibility\[objectId\][\s\S]*?this\.applyShowcaseMaterials\(\)/,
+      /this\.showcaseEffectsPipeline\.unregisterMesh\(mesh\)/,
     );
+    assert.doesNotMatch(sceneSource, /SHOWCASE_OBJECT_IDS|showcaseMeshes\[/);
   });
 
-  it('keeps the default hidden state free of permanently attached probes', () => {
-    const creationStart = sceneSource.indexOf(
-      'this.showcaseProbes = {};',
-    );
-    const pipelineStart = sceneSource.indexOf(
-      'this.showcaseEffectsPipeline = new ShowcaseEffectsPipeline',
-      creationStart,
-    );
-    assert.ok(creationStart >= 0 && pipelineStart > creationStart);
-    assert.doesNotMatch(
-      sceneSource.slice(creationStart, pipelineStart),
-      /new ReflectionProbe|customRenderTargets\.push\(probe\.cubeTexture\)/,
+  it('allocates and disposes probes only for imported painterly objects', () => {
+    assert.match(
+      sceneSource,
+      /ensureRuntimePainterlyObject[\s\S]*?new ReflectionProbe/,
     );
     assert.match(
       sceneSource,
-      /ensureShowcasePainterlyResources[\s\S]*?new ReflectionProbe/,
-    );
-    assert.match(
-      sceneSource,
-      /disposeShowcasePainterlyResources[\s\S]*?showcaseProbes\[objectId\]\?\.dispose\(\)/,
+      /disposeRuntimePainterlyObject[\s\S]*?resources\.probe\.dispose\(\)/,
     );
     assert.match(
       sceneSource,
@@ -58,12 +47,13 @@ describe('showcase performance integration', () => {
       sceneSource,
       /showcaseProbePollsRemaining|showcaseProbeFrame|%\s*30/,
     );
+    assert.doesNotMatch(sceneSource, /showcaseProbes\s*=|ensureShowcasePainterlyResources/);
   });
 
   it('uses bounded event-driven probe invalidation', () => {
     assert.match(
       sceneSource,
-      /new ShowcaseProbeScheduler\([\s\S]*?isReady:[\s\S]*?requestCapture:[\s\S]*?cancelCapture:/,
+      /new ShowcaseProbeScheduler<SceneObjectId>\([\s\S]*?isReady:[\s\S]*?requestCapture:[\s\S]*?cancelCapture:/,
     );
     assert.match(
       sceneSource,

@@ -98,20 +98,6 @@ export function createCameraId(): CameraId {
 
 export const BUILTIN_SCENE_OBJECT_IDS = {
   editorCube: runtimeId('object', 'editor-cube'),
-  rustingRelic: runtimeId('object', 'rusting-relic'),
-  rustyStopSign: runtimeId('object', 'rusty-stop-sign'),
-  interactionSphere: runtimeId('object', 'interaction-sphere'),
-  specularSphere: runtimeId('object', 'specular-sphere'),
-  specularCube: runtimeId('object', 'specular-cube'),
-  specularCylinderVertical: runtimeId(
-    'object',
-    'specular-cylinder-vertical',
-  ),
-  specularCylinderHorizontal: runtimeId(
-    'object',
-    'specular-cylinder-horizontal',
-  ),
-  specularTrain: runtimeId('object', 'specular-train'),
 } as const;
 
 export const BUILTIN_MATERIAL_ASSET_IDS = {

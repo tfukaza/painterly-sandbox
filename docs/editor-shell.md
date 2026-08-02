@@ -9,16 +9,11 @@ selection, and the terrain/material targets remain.
 
 ## The problem it solves
 
-Today the app has one primary work surface and time-shares it between unrelated
-jobs. Selecting a showcase object in the viewport replaces the node canvas with
-the material editor — literally an `{#if selectedShowcaseObject} … {:else}` swap
-between the two panes (`src/ui/App.svelte:846`) — so the graph and the material
-cannot be seen together, and deselecting is the only way back. The view-mode
-cycle (`vertical | horizontal | preview`, `src/ui/view-mode.ts`) is a second,
-unrelated way the layout changes underneath the author.
-
-Both are symptoms of the same cause: there is no editor shell. Panels are
-alternatives to each other instead of parts of one workspace.
+The shell keeps scene selection, inspection, and asset editing as independent
+jobs. Selecting an object updates the Inspector; opening one of its assigned
+materials is a separate action that opens the Asset editor without replacing
+the viewport. This prevents the old mode-swapping workflow from returning as
+new asset types are added.
 
 ## Layout
 
@@ -111,6 +106,6 @@ brush dab.
 | --- | --- |
 | Node canvas swapped for material editor on selection | Inspector shows the selection; asset editor opens on demand |
 | `view-mode.ts` three-way layout cycle | Dockable, collapsible regions |
-| Objects panel with five hardcoded visibility checkboxes | Outliner over a runtime object list |
+| Hardcoded sample-object visibility controls | Outliner over a runtime object list; fresh projects contain only terrain and the editor cube |
 | Four localStorage documents | One project file with a recovery cache |
 | `?dev=true` gating the editor behind a tour | The editor is the app; the tour becomes a project that ships with it |

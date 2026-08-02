@@ -12,9 +12,8 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   const viewport = page.getByRole('region', { name: 'Terrain preview' });
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
+  await expect(outliner).toBeVisible({ timeout: 30_000 });
   await expect(viewport).toBeVisible();
-  await expect(outliner).toBeVisible();
   await expect(inspector).toBeVisible();
   await expect(app).toHaveAttribute('data-asset-editor', 'closed');
   await expect(app).toHaveAttribute('data-asset-editor-collapsed', 'true');
@@ -25,43 +24,32 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(inspector.getByLabel('Object name')).toHaveValue('Cube');
   await expect(app).toHaveAttribute('data-asset-editor', 'closed');
 
-  await outliner
-    .getByRole('treeitem', { name: 'Specular sphere', exact: true })
-    .click({ modifiers: ['Shift'] });
-  await expect(app).toHaveAttribute(
-    'data-selection',
-    'object:editor-cube,object:specular-sphere',
-  );
-  await expect(inspector.getByLabel('Selection summary')).toHaveText(
-    '2 items selected',
-  );
-
-  await outliner
-    .getByRole('treeitem', { name: 'Cube', exact: true })
-    .click({ modifiers: ['Meta'] });
-  await expect(app).toHaveAttribute('data-selection', 'object:specular-sphere');
-
   await inspector.getByRole('button', { name: 'Move W' }).click();
   await expect(app).toHaveAttribute('data-viewport-tool', 'move');
   await page.keyboard.press('Escape');
   await expect(app).toHaveAttribute('data-viewport-tool', 'select');
-  await expect(app).toHaveAttribute('data-selection', 'object:specular-sphere');
+  await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
-  await inspector.getByRole('button', { name: 'Edit material slot 1' }).click();
-  const materialEditor = page.getByRole('region', { name: /material editor/i });
+  await outliner
+    .getByRole('button', { name: 'Open material Painterly specular' })
+    .click();
+  const materialEditor = page.getByRole('region', {
+    name: 'Painterly specular material graph',
+  });
   await expect(materialEditor).toBeVisible();
   await expect(app).toHaveAttribute('data-asset-editor', 'material');
-  await expect(app).toHaveAttribute('data-selection', 'object:specular-sphere');
+  await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
   await expect(viewport).toBeVisible();
 
   await page.getByRole('button', { name: 'Collapse asset editor' }).click();
-  await expect(materialEditor).toHaveCount(0);
+  await expect(app).toHaveAttribute('data-asset-editor-collapsed', 'true');
   await expect(viewport).toBeVisible();
   await page.getByRole('button', { name: 'Expand asset editor' }).click();
+  await expect(app).toHaveAttribute('data-asset-editor-collapsed', 'false');
   await expect(materialEditor).toBeVisible();
   await page.getByRole('button', { name: 'Close asset editor' }).click();
   await expect(app).toHaveAttribute('data-asset-editor', 'closed');
-  await expect(app).toHaveAttribute('data-selection', 'object:specular-sphere');
+  await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
   await outliner.getByRole('treeitem', { name: 'Cube', exact: true }).click();
   const objectName = inspector.getByLabel('Object name');
@@ -80,7 +68,8 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(positionX).toHaveValue(initialPosition);
 
   await outliner.getByRole('treeitem', { name: 'Terrain', exact: true }).click();
-  await expect(inspector.getByText('Terrain is selectable but cannot be transformed.')).toBeVisible();
+  await expect(inspector.getByRole('heading', { name: 'Terrain' })).toBeVisible();
+  await expect(inspector.getByRole('button', { name: 'raise' })).toBeVisible();
   await expect(inspector.getByLabel('Object name')).toHaveCount(0);
 });
 
@@ -91,10 +80,10 @@ test('outliner visibility is a project command with undo', async ({ page }) => {
 
   const app = page.locator('.painterly-sandbox');
   await expect(app).toHaveAttribute('data-ready', 'true', { timeout: 30_000 });
-  const showSphere = page.getByRole('button', { name: 'Show Specular sphere' });
-  await showSphere.click();
-  await expect(page.getByRole('button', { name: 'Hide Specular sphere' })).toBeVisible();
+  const showCube = page.getByRole('button', { name: 'Show Cube' });
+  await showCube.click();
+  await expect(page.getByRole('button', { name: 'Hide Cube' })).toBeVisible();
   await expect(app).toHaveAttribute('data-undo-label', 'Show scene object');
   await page.keyboard.press('Meta+z');
-  await expect(page.getByRole('button', { name: 'Show Specular sphere' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show Cube' })).toBeVisible();
 });

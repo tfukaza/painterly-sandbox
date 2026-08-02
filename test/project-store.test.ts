@@ -6,11 +6,7 @@ import { createDefaultWorldEditorState } from '../src/generator/world-editor.js'
 import { bootstrapProject } from '../src/project/bootstrap.js';
 import { projectChange, wholeProjectChange } from '../src/project/change.js';
 import {
-  applyShowcaseMaterialStateToSlice,
   applyWorldEditorStateToScene,
-  replaceShowcaseCompatibilitySlice,
-  selectShowcaseCompatibilitySlice,
-  selectShowcaseMaterialState,
   selectWorldEditorState,
 } from '../src/project/compatibility.js';
 import { createDefaultProject } from '../src/project/default-project.js';
@@ -203,7 +199,7 @@ describe('project store and history', () => {
 });
 
 describe('project compatibility adapters', () => {
-  it('round-trips world-editor and showcase-material state', () => {
+  it('round-trips the lightweight editor-cube state', () => {
     const project = createDefaultProject({ id: PROJECT_ID });
     const world = createDefaultWorldEditorState();
     world.cube.visible = true;
@@ -212,31 +208,16 @@ describe('project compatibility adapters', () => {
     world.cube.tool = 'scale';
     world.showcaseObjectsVisible = true;
     applyWorldEditorStateToScene(project.scene, world);
-    assert.deepEqual(selectWorldEditorState(project), world);
-
-    const showcase = createDefaultShowcaseMaterialState();
-    showcase.assignments['specular-cube'] = 'matte-pbr';
-    showcase.positions['specular-cylinder-horizontal'] = [17, 18, 19];
-    showcase.materials['matte-pbr'].name = 'Round trip PBR';
-    const slice = structuredClone(selectShowcaseCompatibilitySlice(project));
-    applyShowcaseMaterialStateToSlice(slice, showcase);
-    replaceShowcaseCompatibilitySlice(project, slice);
-    assert.deepEqual(selectShowcaseMaterialState(project), showcase);
-    assert.equal(selectWorldEditorState(project).showcaseObjectsVisible, true);
+    const selected = selectWorldEditorState(project);
+    assert.deepEqual(selected.cube, world.cube);
+    assert.equal(selected.showcaseObjectsVisible, false);
   });
 
-  it('degrades safely when canonical objects are deleted by the scene editor', () => {
+  it('degrades safely when the editor cube is deleted', () => {
     const project = createDefaultProject({ id: PROJECT_ID });
-    deleteSceneObjects(project.scene, [
-      BUILTIN_SCENE_OBJECT_IDS.editorCube,
-      BUILTIN_SCENE_OBJECT_IDS.specularSphere,
-    ]);
+    deleteSceneObjects(project.scene, [BUILTIN_SCENE_OBJECT_IDS.editorCube]);
 
     assert.equal(selectWorldEditorState(project).cube.visible, false);
-    assert.equal(
-      selectShowcaseMaterialState(project).assignments['specular-sphere'],
-      'painterly-specular',
-    );
     applyWorldEditorStateToScene(project.scene, createDefaultWorldEditorState());
   });
 });
@@ -268,6 +249,10 @@ describe('project bootstrap', () => {
       selectActiveGraph(result.project).nextId,
       graph.nextId,
     );
+    assert.deepEqual(Object.keys(result.project.scene.objects), [
+      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+    ]);
+    assert.deepEqual(result.project.models.assets, {});
     assert.ok(storage.getItem(PROJECT_RECOVERY_STORAGE_KEY));
     assert.ok(storage.getItem(GRAPH_STORAGE_KEY));
   });

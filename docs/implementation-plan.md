@@ -56,7 +56,10 @@ normal/ORM material channels and reusable subgraphs; multiple simultaneous
 scatter instances; and offline deterministic rendering or additional output
 encoders.
 
-The current project format is v6. Terrain uses a 129² persisted heightfield
+The current project format is v7. New and migrated projects keep the terrain
+and lightweight editor cube but retire the historical built-in scenery roster;
+reusable example GLBs are source-only inputs that must be imported into a
+project before placement. Terrain uses a 129² persisted heightfield
 split into 32-cell render chunks, with byte splat/hole fields, textured surface
 layers, three-level mesh LOD, and regional water bodies. Scatter graphs are
 named library assets and every vegetation placement path samples the authored

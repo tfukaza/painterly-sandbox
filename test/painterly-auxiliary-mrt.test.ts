@@ -2,13 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import {
-  SHOWCASE_OBJECT_IDS,
-} from '../src/generator/showcase-material.js';
-import {
-  SHOWCASE_OBJECT_ID_CHANNEL_MAX,
+  OBJECT_ID_CHANNEL_MAX,
   assignSceneObjectIdBytes,
   encodeSceneObjectIds,
-  encodeShowcaseObjectId,
 } from '../src/generator/showcase-object-id.js';
 import { runtimeId, type SceneObjectId } from '../src/project/ids.js';
 import {
@@ -246,47 +242,29 @@ describe('painterly auxiliary MRT contract', () => {
   });
 });
 
-describe('showcase auxiliary object ids', () => {
-  it('maps canonical object order to normalized byte values 1..N', () => {
-    assert.deepEqual(
-      SHOWCASE_OBJECT_IDS.map(encodeShowcaseObjectId),
-      SHOWCASE_OBJECT_IDS.map(
-        (_, index) => (index + 1) / SHOWCASE_OBJECT_ID_CHANNEL_MAX,
-      ),
-    );
+describe('runtime auxiliary object ids', () => {
+  it('reserves zero for background and assigns unique byte-roundtrippable ids', () => {
+    const ids = [
+      runtimeId('object', 'imported-arch'),
+      runtimeId('object', 'generated-tree'),
+      runtimeId('object', 'editor-cube'),
+    ];
+    const bytes = assignSceneObjectIdBytes(ids);
+    const normalized = encodeSceneObjectIds(ids);
+
+    assert.deepEqual([...bytes.keys()], ids);
+    assert.equal(new Set(bytes.values()).size, ids.length);
+    for (const objectId of ids) {
+      const byte = bytes.get(objectId)!;
+      assert.ok(byte >= 1 && byte <= OBJECT_ID_CHANNEL_MAX);
+      assert.equal(
+        Math.round(normalized.get(objectId)! * OBJECT_ID_CHANNEL_MAX),
+        byte,
+      );
+    }
   });
 
-  it('reserves zero for background and produces unique byte-roundtrippable ids', () => {
-    const encoded = SHOWCASE_OBJECT_IDS.map(encodeShowcaseObjectId);
-    assert.equal(encoded.includes(0), false);
-    assert.equal(new Set(encoded).size, SHOWCASE_OBJECT_IDS.length);
-    assert.deepEqual(
-      encoded.map((value) => Math.round(value * SHOWCASE_OBJECT_ID_CHANNEL_MAX)),
-      [1, 2, 3, 4, 5],
-    );
-  });
-
-  it('preserves canonical showcase bytes in an arbitrary runtime object set', () => {
-    const arbitrary = runtimeId('object', 'imported-arch');
-    const canonicalIds = SHOWCASE_OBJECT_IDS.map((id) => runtimeId('object', id));
-    const bytes = assignSceneObjectIdBytes([
-      arbitrary,
-      canonicalIds[4]!,
-      canonicalIds[0]!,
-    ]);
-
-    assert.equal(bytes.get(canonicalIds[0]!), 1);
-    assert.equal(bytes.get(canonicalIds[4]!), 5);
-    assert.notEqual(bytes.get(arbitrary), 0);
-    assert.equal(new Set(bytes.values()).size, bytes.size);
-    assert.deepEqual([...bytes.keys()], [
-      arbitrary,
-      canonicalIds[4]!,
-      canonicalIds[0]!,
-    ]);
-  });
-
-  it('deterministically resolves hash collisions in live-set order', () => {
+  it('deterministically resolves hash collisions independently of live-set order', () => {
     const firstByByte = new Map<number, SceneObjectId>();
     let collision: readonly [SceneObjectId, SceneObjectId] | undefined;
 
@@ -308,8 +286,9 @@ describe('showcase auxiliary object ids', () => {
 
     assert.deepEqual([...repeated], [...forward]);
     assert.equal(new Set(forward.values()).size, 2);
-    assert.equal(forward.get(collision[0]), reversed.get(collision[1]));
-    assert.equal(forward.get(collision[1]), reversed.get(collision[0]));
+    assert.equal(forward.get(collision[0]), reversed.get(collision[0]));
+    assert.equal(forward.get(collision[1]), reversed.get(collision[1]));
+    assert.deepEqual([...reversed.keys()], [...collision].reverse());
   });
 
   it('normalizes arbitrary IDs to nonzero byte-roundtrippable channel values', () => {
@@ -325,7 +304,7 @@ describe('showcase auxiliary object ids', () => {
     for (const [objectId, value] of normalized) {
       assert.ok(value > 0 && value <= 1);
       assert.equal(
-        Math.round(value * SHOWCASE_OBJECT_ID_CHANNEL_MAX),
+        Math.round(value * OBJECT_ID_CHANNEL_MAX),
         bytes.get(objectId),
       );
     }
