@@ -19,6 +19,31 @@ materials as node graphs, and renders stills and video.
 The stylized render is the product. Painterly Sandbox is not a previsualisation
 step for some other renderer — what the viewport shows is what ships.
 
+## Product model: a scene-building sandbox
+
+Painterly Sandbox should feel first like a **scene builder**. Its interaction
+model borrows the immediacy of construction sandbox games: place, move, group,
+paint, stamp, customize, undo, and keep shaping the world directly. RollerCoaster
+Tycoon, Cities: Skylines, and the stakeholder's “Tiny Blade” reference are useful
+analogies for that low-friction building loop, not feature checklists or visual
+templates.
+
+The second half of the product is engine-grade authoring depth, deliberately
+narrowed to **level editing and material editing**. Authors need hierarchy,
+exact transforms, reusable assets, terrain and scatter tools, shared materials,
+node graphs, cameras, diagnostics, and predictable rendering. They do not need
+the rest of a general-purpose game engine: gameplay systems, scripting,
+character pipelines, simulation authoring, or engine interchange.
+
+The outcome ladder is therefore:
+
+1. **Immediate job:** assemble and customize a scene through direct, reversible
+   building interactions.
+2. **Useful result:** produce a coherent painterly environment with authored
+   terrain, props, vegetation, materials, lighting, and cameras.
+3. **Higher-level goal:** let an environment artist move from an idea to a
+   finished still or video without learning or managing an entire game engine.
+
 ## Who it is for
 
 Environment and background artists building dioramas and scenery. The tool

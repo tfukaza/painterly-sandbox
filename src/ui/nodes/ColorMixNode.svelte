@@ -58,6 +58,6 @@ const drivenKeys = $derived(
 
 <style>
   .port-row { display: flex; align-items: center; gap: 8px; height: 24px; }
-  .output-row { justify-content: flex-end; padding-bottom: 6px; border-bottom: 1px solid #30392c; margin-bottom: 6px; }
+  .output-row { justify-content: flex-end; padding-bottom: 6px; border-bottom: 1px solid var(--ui-border-subtle); margin-bottom: 6px; }
   .port-param { padding: 0 0 4px 21px; }
 </style>

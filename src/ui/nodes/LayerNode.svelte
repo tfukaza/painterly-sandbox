@@ -141,7 +141,7 @@ function paramValue(key: string): number | string | boolean {
   .output-row {
     justify-content: flex-end;
     padding-bottom: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
   .enable-row {
@@ -157,15 +157,15 @@ function paramValue(key: string): number | string | boolean {
   .layer-group {
     margin-top: 4px;
     padding: 4px 0 2px;
-    border-top: 1px solid #30392c;
+    border-top: 1px solid var(--ui-border-subtle);
     font-size: 10px;
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #8fa17e;
+    color: var(--ui-text-muted);
   }
   details {
-    border-top: 1px solid #30392c;
+    border-top: 1px solid var(--ui-border-subtle);
     padding: 4px 0;
   }
   summary {
@@ -174,7 +174,7 @@ function paramValue(key: string): number | string | boolean {
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #8fa17e;
+    color: var(--ui-text-muted);
     padding: 3px 0;
   }
 </style>

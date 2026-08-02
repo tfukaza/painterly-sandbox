@@ -48,7 +48,7 @@ const schema = paramSchemaFor('blade-model');
     justify-content: space-between;
     gap: 8px;
     padding-bottom: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
   .port-row {

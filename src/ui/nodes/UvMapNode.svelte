@@ -64,12 +64,12 @@ const regions = $derived.by((): { list: readonly UvRegionSpec[]; resolved: boole
   .output-row {
     justify-content: flex-end;
     padding-bottom: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
   .hint {
     margin: 0 0 4px;
-    color: #8fa17e;
+    color: var(--ui-text-muted);
     font-size: 9px;
   }
   .swatch-row {
@@ -78,7 +78,7 @@ const regions = $derived.by((): { list: readonly UvRegionSpec[]; resolved: boole
     gap: 6px;
     align-items: center;
     min-height: 22px;
-    color: #aebaa2;
+    color: var(--ui-text-secondary);
     font-size: 10px;
   }
   .swatch-row input[type='color'] {

@@ -396,7 +396,7 @@ function handleLineChange(request: LineChangeRequest): void {
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background: #10130f;
+    background: var(--ui-canvas);
   }
   /* Layering contract from the SnapEngine node UI demo: the layer itself must
      not capture the pointer, while the background (rect select) and the nodes do. */
@@ -413,8 +413,8 @@ function handleLineChange(request: LineChangeRequest): void {
      border and lift it above nodes (z-index 2) so it reads as an overlay. */
   .node-layer :global(#select-container) {
     z-index: 3;
-    background-color: rgb(143 181 115 / 16%) !important;
-    border: 1px solid rgb(143 181 115 / 70%);
+    background-color: rgb(185 189 195 / 16%) !important;
+    border: 1px solid rgb(185 189 195 / 70%);
     border-radius: 2px;
   }
   .node-canvas[data-placement-mode='true'] :global(#terrain-node-canvas) {
@@ -425,20 +425,20 @@ function handleLineChange(request: LineChangeRequest): void {
     z-index: 5;
     box-sizing: border-box;
     overflow: hidden;
-    border: 1px solid rgb(143 181 115 / 90%);
+    border: 1px solid rgb(185 189 195 / 90%);
     border-radius: 7px;
-    background: rgb(23 27 22 / 80%);
+    background: rgb(24 25 27 / 80%);
     box-shadow:
-      0 0 0 1px rgb(143 181 115 / 45%),
+      0 0 0 1px rgb(185 189 195 / 45%),
       0 10px 30px rgb(0 0 0 / 35%);
-    color: #dce3d2;
+    color: var(--ui-text-primary);
     opacity: 0.82;
     pointer-events: none;
   }
   .node-placement-ghost header {
     padding: 7px 10px;
-    border-bottom: 1px solid #46553e;
-    background: rgb(30 36 28 / 88%);
+    border-bottom: 1px solid var(--ui-border);
+    background: rgb(31 33 36 / 88%);
     font-size: 11px;
     font-weight: 800;
     letter-spacing: 0.07em;
@@ -452,7 +452,7 @@ function handleLineChange(request: LineChangeRequest): void {
   .node-placement-body span {
     height: 8px;
     border-radius: 999px;
-    background: rgb(174 186 162 / 18%);
+    background: rgb(178 182 188 / 18%);
   }
   .node-placement-body span:nth-child(2) {
     width: 72%;
@@ -462,7 +462,7 @@ function handleLineChange(request: LineChangeRequest): void {
   }
   .group-placement-ghost {
     border-style: dashed;
-    background: rgb(143 181 115 / 8%);
+    background: rgb(185 189 195 / 8%);
   }
   .placement-status {
     position: absolute;
@@ -478,8 +478,8 @@ function handleLineChange(request: LineChangeRequest): void {
     inset: -4000px;
     pointer-events: auto;
     background:
-      radial-gradient(circle at 1px 1px, #222920 1px, transparent 0) 0 0 / 24px 24px,
-      #10130f;
+      radial-gradient(circle at 1px 1px, #292c30 1px, transparent 0) 0 0 / 24px 24px,
+      var(--ui-canvas);
   }
   .add-node-menu {
     position: absolute;
@@ -493,19 +493,19 @@ function handleLineChange(request: LineChangeRequest): void {
     align-items: center;
     gap: 6px;
     padding: 7px 9px;
-    border-color: #53624b;
-    background: rgb(28 34 26 / 96%);
+    border-color: var(--ui-border);
+    background: rgb(29 31 34 / 96%);
     box-shadow: 0 6px 18px rgb(0 0 0 / 28%);
     font-size: 11px;
   }
   .add-node-trigger > span:first-child {
-    color: #cbe3b0;
+    color: var(--ui-text-secondary);
     font-size: 15px;
     line-height: 1;
   }
   .menu-caret {
     margin-left: auto;
-    color: #8fa083;
+    color: var(--ui-text-muted);
   }
   .add-node-popover {
     display: grid;
@@ -516,10 +516,10 @@ function handleLineChange(request: LineChangeRequest): void {
     margin-top: 6px;
     padding: 8px;
     overflow: auto;
-    color: #dce3d2;
-    border: 1px solid #45523f;
+    color: var(--ui-text-primary);
+    border: 1px solid var(--ui-border);
     border-radius: 9px;
-    background: rgb(20 24 19 / 97%);
+    background: rgb(20 21 23 / 97%);
     box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
     backdrop-filter: blur(9px);
   }
@@ -529,7 +529,7 @@ function handleLineChange(request: LineChangeRequest): void {
   }
   .add-node-popover h3 {
     margin: 0 0 5px;
-    color: #9eaf94;
+    color: var(--ui-text-muted);
     font-size: 9px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -549,7 +549,7 @@ function handleLineChange(request: LineChangeRequest): void {
     white-space: nowrap;
   }
   .add-node-items button:hover {
-    border-color: #53624b;
+    border-color: var(--ui-border);
   }
   @media (max-width: 980px) {
     .add-node-popover {

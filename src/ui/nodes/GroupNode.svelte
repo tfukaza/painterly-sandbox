@@ -119,21 +119,21 @@ const nodeCallbacks = {
   :global(.graph-group) {
     /* Behind the connector lines (z-index: 1) and nodes (z-index: 2). */
     z-index: 0;
-    border: 1px solid #4a5a3c;
+    border: 1px solid var(--ui-border);
     border-radius: 9px;
-    background: rgb(60 74 48 / 14%);
+    background: rgb(60 63 68 / 14%);
   }
   :global(.graph-group[data-selected='true']) {
-    border-color: #8fb573;
-    box-shadow: 0 0 0 1px #8fb573;
+    border-color: var(--ui-focus);
+    box-shadow: 0 0 0 1px var(--ui-focus);
   }
   :global(.graph-group .snapline-group-header) {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 6px 10px;
-    color: #c3d1b2;
-    background: rgb(60 74 48 / 40%);
+    color: var(--ui-text-secondary);
+    background: rgb(60 63 68 / 40%);
     border-radius: 9px 9px 0 0;
     font-size: 11px;
     font-weight: 800;
@@ -149,7 +149,7 @@ const nodeCallbacks = {
     user-select: none;
   }
   .group-title:focus-visible {
-    outline: 1px solid #8fb573;
+    outline: 1px solid var(--ui-focus);
     outline-offset: 2px;
   }
   .group-title-input {
@@ -157,11 +157,11 @@ const nodeCallbacks = {
     width: calc(100% - 28px);
     min-width: 0;
     padding: 1px 4px;
-    color: #eef6e5;
-    border: 1px solid #8fb573;
+    color: var(--ui-text-primary);
+    border: 1px solid var(--ui-focus);
     border-radius: 3px;
     outline: none;
-    background: #20291b;
+    background: var(--ui-control-selected);
     font: inherit;
     font-weight: inherit;
     letter-spacing: inherit;
@@ -173,7 +173,7 @@ const nodeCallbacks = {
     top: 5px;
     right: 8px;
     padding: 0 6px;
-    color: #98a48f;
+    color: var(--ui-text-muted);
     font-size: 11px;
     line-height: 1.4;
     background: none;

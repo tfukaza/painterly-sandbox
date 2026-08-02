@@ -93,18 +93,18 @@ const nodeCallbacks = {
     display: flex;
     flex-direction: column;
     width: 250px;
-    border: 1px solid #3c4737;
+    border: 1px solid var(--ui-border);
     border-radius: 7px;
-    background: #171b16;
+    background: var(--ui-panel);
     box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
-    color: #dce3d2;
+    color: var(--ui-text-primary);
     /* Above the connector lines (z-index: 1), so lines never cross a node. */
     z-index: 2;
   }
   :global(.graph-node[data-selected='true']) {
-    border-color: #8fb573;
+    border-color: var(--ui-focus);
     box-shadow:
-      0 0 0 1px #8fb573,
+      0 0 0 1px var(--ui-focus),
       0 4px 14px rgb(0 0 0 / 45%);
   }
   .graph-node-header {
@@ -112,8 +112,8 @@ const nodeCallbacks = {
     align-items: center;
     justify-content: space-between;
     padding: 7px 10px;
-    border-bottom: 1px solid #30392c;
-    background: #1e241c;
+    border-bottom: 1px solid var(--ui-border-subtle);
+    background: var(--ui-panel-raised);
     border-radius: 7px 7px 0 0;
     cursor: grab;
   }
@@ -126,7 +126,7 @@ const nodeCallbacks = {
   }
   .delete-node {
     padding: 1px 6px;
-    color: #98a48f;
+    color: var(--ui-text-muted);
     font-size: 10px;
     line-height: 1.4;
   }
@@ -136,6 +136,6 @@ const nodeCallbacks = {
   .graph-node-body {
     padding: 8px 10px;
     font-size: 11px;
-    color: #aebaa2;
+    color: var(--ui-text-secondary);
   }
 </style>

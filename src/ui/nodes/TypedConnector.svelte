@@ -70,7 +70,7 @@ export function object(): TypedConnectorMirror {
   :global(.connector) {
     width: 13px;
     height: 13px;
-    border: 2px solid #dce3d2;
+    border: 2px solid var(--ui-text-primary);
     border-radius: 999px;
     cursor: crosshair;
     pointer-events: auto;

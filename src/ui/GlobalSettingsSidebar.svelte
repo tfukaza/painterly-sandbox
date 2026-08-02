@@ -527,14 +527,14 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     height: 34px;
     padding: 7px;
     place-items: center;
-    border-color: #53624b;
-    background: rgb(28 34 26 / 96%);
+    border-color: var(--ui-border);
+    background: rgb(29 31 34 / 96%);
   }
   .sidebar-toggle svg {
     width: 18px;
     height: 18px;
-    fill: #10130f;
-    stroke: #cfe2bb;
+    fill: var(--ui-canvas);
+    stroke: var(--ui-text-secondary);
     stroke-linecap: round;
     stroke-width: 1.7;
   }
@@ -547,11 +547,11 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     width: min(320px, calc(100vw - 40px));
     max-height: calc(100vh - 166px);
     overflow: hidden;
-    border: 1px solid #45523f;
+    border: 1px solid var(--ui-border);
     border-radius: 9px;
-    background: rgb(20 24 19 / 96%);
+    background: rgb(20 21 23 / 96%);
     box-shadow: 0 10px 30px rgb(0 0 0 / 45%);
-    color: #dce3d2;
+    color: var(--ui-text-primary);
     backdrop-filter: blur(9px);
   }
   .global-sidebar > header {
@@ -559,8 +559,8 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     align-items: center;
     justify-content: space-between;
     padding: 9px 10px;
-    border-bottom: 1px solid #30392c;
-    background: #1d231b;
+    border-bottom: 1px solid var(--ui-border-subtle);
+    background: var(--ui-panel-raised);
   }
   .global-sidebar header div {
     display: flex;
@@ -573,12 +573,12 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     text-transform: uppercase;
   }
   .global-sidebar header small {
-    color: #8f9c87;
+    color: var(--ui-text-muted);
     font-size: 9px;
   }
   .global-sidebar header button {
     padding: 1px 7px;
-    color: #aebaa2;
+    color: var(--ui-text-secondary);
     font-size: 18px;
     line-height: 1.2;
   }
@@ -587,18 +587,18 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     grid-template-columns: repeat(6, 1fr);
     gap: 2px;
     padding: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
   }
   .sidebar-tabs button {
     padding: 5px 2px;
-    color: #98a48f;
+    color: var(--ui-text-muted);
     border-color: transparent;
     font-size: 9px;
   }
   .sidebar-tabs button.active {
-    color: #e2efd4;
-    border-color: #617454;
-    background: #2b3527;
+    color: var(--ui-text-primary);
+    border-color: var(--ui-border-strong);
+    background: var(--ui-control-selected);
   }
   .sidebar-content {
     padding: 8px 10px 12px;
@@ -626,18 +626,18 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
   section + section {
     margin-top: 13px;
     padding-top: 10px;
-    border-top: 1px solid #30392c;
+    border-top: 1px solid var(--ui-border-subtle);
   }
   h3 {
     margin: 0 0 7px;
-    color: #bed0ad;
+    color: var(--ui-text-secondary);
     font-size: 9px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
   .section-hint {
     margin: -2px 0 6px;
-    color: #8f9c87;
+    color: var(--ui-text-muted);
     font-size: 9px;
     line-height: 1.35;
   }
@@ -648,7 +648,7 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     gap: 8px;
     align-items: center;
     min-height: 26px;
-    color: #aebaa2;
+    color: var(--ui-text-secondary);
     font-size: 10px;
   }
   .simple-row input[type='number'] {
@@ -680,12 +680,12 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
   .credit-entry {
     display: grid;
     gap: 3px;
-    color: #aebaa2;
+    color: var(--ui-text-secondary);
     font-size: 10px;
     line-height: 1.45;
   }
   .credit-entry > a {
-    color: #d9eac9;
+    color: var(--ui-text-primary);
   }
   .credit-entry a {
     text-underline-offset: 0.16em;
@@ -697,9 +697,9 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
   }
   .sound-category {
     overflow: hidden;
-    border: 1px solid #30392c;
+    border: 1px solid var(--ui-border-subtle);
     border-radius: 5px;
-    background: #181d17;
+    background: var(--ui-panel);
   }
   .sound-category-toggle {
     display: flex;
@@ -707,23 +707,23 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     align-items: center;
     justify-content: space-between;
     padding: 7px 8px;
-    color: #cfe2bb;
+    color: var(--ui-text-secondary);
     font-size: 10px;
   }
   .sound-category-toggle span {
-    color: #8f9c87;
+    color: var(--ui-text-muted);
     font-size: 8px;
   }
   .sound-category-body {
     display: grid;
     gap: 6px;
     padding: 7px;
-    border-top: 1px solid #30392c;
+    border-top: 1px solid var(--ui-border-subtle);
   }
   .sound-row {
     padding: 6px;
     border-radius: 4px;
-    background: #111510;
+    background: var(--ui-canvas-deep);
   }
   .sound-row-heading {
     display: flex;
@@ -741,7 +741,7 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     font-size: 10px;
   }
   .sound-row-heading small {
-    color: #8f9c87;
+    color: var(--ui-text-muted);
     font-size: 8px;
   }
   .sound-row-heading button {
@@ -760,19 +760,19 @@ async function chooseEnvironmentPreset(id: string): Promise<void> {
     justify-content: space-between;
   }
   .sound-heading small {
-    color: #91ad7d;
+    color: var(--ui-text-muted);
     font-size: 9px;
     text-transform: uppercase;
   }
   .sound-credit {
     margin: 10px 0 0;
     padding-top: 9px;
-    border-top: 1px solid #30392c;
-    color: #8f9c87;
+    border-top: 1px solid var(--ui-border-subtle);
+    color: var(--ui-text-muted);
     font-size: 9px;
     line-height: 1.45;
   }
   .sound-credit a {
-    color: #b9d59f;
+    color: var(--ui-text-secondary);
   }
 </style>

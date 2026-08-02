@@ -47,7 +47,7 @@ const geometrySchema = $derived(FOLIAGE_GEOMETRY_SCHEMA[node.params.model] ?? FO
   .output-row {
     justify-content: flex-end;
     padding-bottom: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
 </style>

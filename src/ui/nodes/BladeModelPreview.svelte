@@ -201,8 +201,8 @@ onDestroy(() => {
   canvas {
     width: 156px;
     height: 132px;
-    border: 1px solid #30392c;
+    border: 1px solid var(--ui-border-subtle);
     border-radius: 4px;
-    background: #10130f;
+    background: var(--ui-canvas);
   }
 </style>

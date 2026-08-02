@@ -263,7 +263,7 @@ const layerSortConfig = {
     width: 13px;
     flex: 0 0 13px;
     place-items: center;
-    color: #7f8d76;
+    color: var(--ui-text-dim);
     cursor: grab;
     user-select: none;
   }
@@ -279,7 +279,7 @@ const layerSortConfig = {
   .ground-normal-params {
     padding-bottom: 5px;
     margin-bottom: 5px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
   }
   .ground-normal-input {
     margin-bottom: 3px;
@@ -291,7 +291,7 @@ const layerSortConfig = {
   }
   .remove-input {
     padding: 1px 5px;
-    color: #98a48f;
+    color: var(--ui-text-muted);
     font-size: 10px;
   }
   .remove-input:hover:not(:disabled) {

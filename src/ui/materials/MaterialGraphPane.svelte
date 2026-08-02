@@ -167,21 +167,21 @@ function removeAsset(): void {
 {/if}
 
 <style>
-  .material-graph { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #10130f; }
+  .material-graph { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--ui-canvas); }
   .material-graph :global(#material-node-canvas) { position: absolute; inset: 0; }
   .node-layer { position: absolute; inset: 0; pointer-events: none; }
   .node-layer :global(.node) { pointer-events: auto; }
-  .node-layer :global(#select-container) { z-index: 3; background: rgb(143 181 115 / 16%) !important; border: 1px solid rgb(143 181 115 / 70%); }
-  .node-layer-background { position: absolute; inset: -4000px; pointer-events: auto; background: radial-gradient(circle at 1px 1px, #222920 1px, transparent 0) 0 0 / 24px 24px, #10130f; }
+  .node-layer :global(#select-container) { z-index: 3; background: rgb(185 189 195 / 16%) !important; border: 1px solid rgb(185 189 195 / 70%); }
+  .node-layer-background { position: absolute; inset: -4000px; pointer-events: auto; background: radial-gradient(circle at 1px 1px, #292c30 1px, transparent 0) 0 0 / 24px 24px, var(--ui-canvas); }
   .material-graph-toolbar { position: absolute; z-index: 1100; top: 10px; left: 12px; display: flex; align-items: end; gap: 5px; }
-  .material-graph-toolbar button, .texture-import { min-height: 30px; padding: 6px 9px; border: 1px solid #53624b; border-radius: 5px; color: #dce3d2; background: rgb(28 34 26 / 96%); font: inherit; font-size: 10px; cursor: pointer; }
-  .material-name { display: grid; gap: 2px; color: #8fa083; font-size: 8px; text-transform: uppercase; }
+  .material-graph-toolbar button, .texture-import { min-height: 30px; padding: 6px 9px; border: 1px solid var(--ui-border); border-radius: 5px; color: var(--ui-text-primary); background: rgb(29 31 34 / 96%); font: inherit; font-size: 10px; cursor: pointer; }
+  .material-name { display: grid; gap: 2px; color: var(--ui-text-muted); font-size: 8px; text-transform: uppercase; }
   .material-name input { width: 170px; min-height: 30px; }
-  .add-node-popover { position: absolute; top: 45px; left: 178px; display: grid; width: 180px; gap: 3px; padding: 8px; border: 1px solid #45523f; border-radius: 8px; background: rgb(20 24 19 / 98%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
+  .add-node-popover { position: absolute; top: 45px; left: 178px; display: grid; width: 180px; gap: 3px; padding: 8px; border: 1px solid var(--ui-border); border-radius: 8px; background: rgb(20 21 23 / 98%); box-shadow: 0 12px 32px rgb(0 0 0 / 45%); }
   .add-node-popover button { min-height: 26px; border-color: transparent; background: transparent; text-align: left; }
-  .texture-library { position: absolute; z-index: 1000; top: 10px; right: 12px; width: 190px; max-height: calc(100% - 20px); padding: 9px; overflow: auto; border: 1px solid #3c4737; border-radius: 7px; color: #dce3d2; background: rgb(23 27 22 / 94%); box-shadow: 0 4px 14px rgb(0 0 0 / 45%); }
-  .texture-library > span { color: #8fa083; font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-  .texture-library p { color: #819078; font-size: 9px; line-height: 1.35; }
-  .texture-library div { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 6px 0; border-top: 1px solid #30392c; font-size: 9px; }
-  .texture-library small { color: #819078; }
+  .texture-library { position: absolute; z-index: 1000; top: 10px; right: 12px; width: 190px; max-height: calc(100% - 20px); padding: 9px; overflow: auto; border: 1px solid var(--ui-border); border-radius: 7px; color: var(--ui-text-primary); background: rgb(24 25 27 / 94%); box-shadow: 0 4px 14px rgb(0 0 0 / 45%); }
+  .texture-library > span { color: var(--ui-text-muted); font-size: 8px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+  .texture-library p { color: var(--ui-text-dim); font-size: 9px; line-height: 1.35; }
+  .texture-library div { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 6px 0; border-top: 1px solid var(--ui-border-subtle); font-size: 9px; }
+  .texture-library small { color: var(--ui-text-dim); }
 </style>

@@ -66,3 +66,12 @@ named library assets and every vegetation placement path samples the authored
 heightfield; dense scenes reproject explicitly after sculpt passes so brush
 input never triggers a blocking full-graph rebuild. The camera section persists named views, keyframe tracks, still
 settings, and WebM export settings.
+
+## Post-phase UI/UX overhaul track
+
+The original product systems are implemented, but the persistent four-region
+shell no longer matches the desired scenery-builder workflow. The subsequent
+UI/UX architecture migration is specified in
+[`ui-ux-overhaul-plan.md`](ui-ux-overhaul-plan.md). It preserves the frozen
+phase history above while delivering contextual Build, Terrain, Scatter,
+Materials, and Output workspaces around the live Scene viewport.

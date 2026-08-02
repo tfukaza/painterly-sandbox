@@ -83,14 +83,14 @@ function paramValue(key: string): number | string | boolean {
   .output-row {
     justify-content: flex-end;
     padding-bottom: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
   .swatch {
     width: 18px;
     height: 13px;
     border-radius: 3px;
-    border: 1px solid #30392c;
+    border: 1px solid var(--ui-border-subtle);
     margin-right: auto;
   }
   .swatch + .swatch {
@@ -100,7 +100,7 @@ function paramValue(key: string): number | string | boolean {
     padding: 0 0 4px 21px;
   }
   details {
-    border-top: 1px solid #30392c;
+    border-top: 1px solid var(--ui-border-subtle);
     padding: 4px 0;
   }
   summary {
@@ -109,7 +109,7 @@ function paramValue(key: string): number | string | boolean {
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #8fa17e;
+    color: var(--ui-text-muted);
     padding: 3px 0;
   }
 </style>

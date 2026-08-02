@@ -94,13 +94,13 @@ const gradientCss = $derived.by(() => {
   .output-row {
     justify-content: flex-end;
     padding-bottom: 6px;
-    border-bottom: 1px solid #30392c;
+    border-bottom: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
   .gradient-strip {
     height: 14px;
     border-radius: 4px;
-    border: 1px solid #30392c;
+    border: 1px solid var(--ui-border-subtle);
     margin-bottom: 6px;
   }
   .stop-row {
@@ -112,7 +112,7 @@ const gradientCss = $derived.by(() => {
   }
   .stop-row input[type='range'] {
     width: 100%;
-    accent-color: #9eb976;
+    accent-color: var(--ui-accent);
   }
   .stop-row input[type='color'] {
     width: 100%;

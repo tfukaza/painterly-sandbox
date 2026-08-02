@@ -89,7 +89,7 @@ function changeNumber(event: Event): void {
     gap: 6px;
     align-items: center;
     min-height: 22px;
-    color: #aebaa2;
+    color: var(--ui-text-secondary);
     font-size: 10px;
   }
   .param-row:has(input[type='color']),
@@ -115,7 +115,7 @@ function changeNumber(event: Event): void {
   }
   input[type='range'] {
     width: 100%;
-    accent-color: #9eb976;
+    accent-color: var(--ui-accent);
   }
   input[type='number'] {
     width: 100%;

@@ -184,14 +184,14 @@ const uvDescriptors: Array<[string, 'scale' | 'offset', 0 | 1]> = [
   .port-row label { display: grid; flex: 1; grid-template-columns: 1fr 74px; align-items: center; gap: 7px; text-transform: capitalize; }
   input, select { min-width: 0; width: 100%; font-size: 10px; }
   input[type='color'] { width: 44px; height: 24px; padding: 1px; }
-  .surface-badge { margin-bottom: 5px; color: #8fa17e; font-size: 9px; }
-  .surface-parameters { margin-top: 7px; padding-top: 6px; border-top: 1px solid #30392c; }
-  .surface-parameters summary { color: #c4d3b9; cursor: pointer; font-size: 9px; }
+  .surface-badge { margin-bottom: 5px; color: var(--ui-text-muted); font-size: 9px; }
+  .surface-parameters { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--ui-border-subtle); }
+  .surface-parameters summary { color: var(--ui-text-secondary); cursor: pointer; font-size: 9px; }
   .parameter-list { display: grid; gap: 5px; max-height: 250px; margin-top: 7px; overflow: auto; }
   .parameter-list label, .node-field { display: grid; grid-template-columns: minmax(0, 1fr) 86px; align-items: center; gap: 6px; font-size: 9px; }
   .parameter-list span { overflow: hidden; text-overflow: ellipsis; }
   .boolean-param input { width: auto; justify-self: end; }
-  .texture-preview, .texture-empty { display: block; width: 100%; height: 92px; margin: 5px 0 8px; border: 1px solid #30392c; border-radius: 4px; object-fit: cover; background: #0d100c; }
-  .texture-empty { display: grid; place-items: center; color: #718068; font-size: 9px; }
+  .texture-preview, .texture-empty { display: block; width: 100%; height: 92px; margin: 5px 0 8px; border: 1px solid var(--ui-border-subtle); border-radius: 4px; object-fit: cover; background: var(--ui-canvas-deep); }
+  .texture-empty { display: grid; place-items: center; color: var(--ui-text-dim); font-size: 9px; }
   .node-field { margin: 4px 0; }
 </style>

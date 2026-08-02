@@ -21,7 +21,7 @@ const portType = connectorMetadata(line.start)?.portType ?? 'layer';
   }
   :global(.graph-line) {
     fill: none;
-    stroke: #56634c;
+    stroke: var(--ui-border-strong);
     stroke-width: 3;
     stroke-linecap: round;
     stroke-linejoin: round;
