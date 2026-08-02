@@ -1,4 +1,4 @@
-import { writable, get, type Readable } from 'svelte/store';
+import { readable, type Readable } from 'svelte/store';
 import {
   defaultBladeMaterialParams,
   defaultBladeModelParams,
@@ -11,41 +11,86 @@ import {
   type TerrainStageKey,
 } from '../../generator/config.js';
 import { defaultUvMapColors, FOLIAGE_CATALOG } from '../../generator/foliage-catalog.js';
+import {
+  projectChange,
+  projectChangeTouches,
+  type GraphChangeClass,
+} from '../../project/change.js';
+import {
+  currentProject,
+  mutateProjectSlice,
+  onProjectChange,
+} from '../../project/store.js';
+import {
+  replaceActiveGraph,
+  selectActiveGraph,
+} from '../../project/selectors.js';
 import { createDefaultGraph } from './default-graph.js';
-import { clearStoredGraph, loadStoredGraph, saveGraphDebounced } from './persist.js';
 import { loadNodePreset } from './presets.js';
 import type { GraphEdge, GraphNode, MeadowGraphDoc, NodeKind } from './types.js';
 
-// The graph store is the single authority on the document. Snapline objects
-// mirror it (edges are reported back through connector callbacks), and every
-// mutation is classified so the app can schedule cheap uniform pushes on rAF
-// and expensive instance rebuilds behind a debounce.
-export type GraphChangeClass = 'live' | 'rebuild' | 'layout';
+// ProjectStore owns the document. This module preserves the graph API used by
+// Snapline and carries GraphChangeClass through to the renderer scheduler.
+export type { GraphChangeClass } from '../../project/change.js';
 
 type ChangeListener = (changeClass: GraphChangeClass) => void;
 
-const graphWritable = writable<MeadowGraphDoc>(loadStoredGraph() ?? createDefaultGraph());
-export const graph: Readable<MeadowGraphDoc> = { subscribe: graphWritable.subscribe };
-
-const listeners = new Set<ChangeListener>();
+export const graph: Readable<MeadowGraphDoc> = readable(
+  selectActiveGraph(currentProject()),
+  (set) =>
+    onProjectChange((change, project) => {
+      if (projectChangeTouches(change, 'scatter'))
+        set(selectActiveGraph(project));
+    }),
+);
 
 export function onGraphChange(listener: ChangeListener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return onProjectChange((change) => {
+    if (!projectChangeTouches(change, 'scatter')) return;
+    listener(change.graphChangeClass ?? 'rebuild');
+  });
 }
 
 export function currentGraph(): MeadowGraphDoc {
-  return get(graphWritable);
+  return selectActiveGraph(currentProject());
 }
 
-function mutate(changeClass: GraphChangeClass, edit: (doc: MeadowGraphDoc) => void): void {
-  graphWritable.update((doc) => {
-    const next = structuredClone(doc);
-    edit(next);
-    return next;
-  });
-  saveGraphDebounced(get(graphWritable));
-  for (const listener of listeners) listener(changeClass);
+interface GraphMutationOptions {
+  label?: string;
+  coalesceKey?: string;
+  recordHistory?: boolean;
+}
+
+function mutate(
+  changeClass: GraphChangeClass,
+  edit: (doc: MeadowGraphDoc) => void,
+  options: GraphMutationOptions = {},
+): void {
+  mutateProjectSlice(
+    {
+      label: options.label ?? 'Edit scatter graph',
+      change: projectChange('scatter', changeClass),
+      select: selectActiveGraph,
+      replace: replaceActiveGraph,
+      mutate: edit,
+      ...(options.coalesceKey === undefined
+        ? {}
+        : { coalesceKey: options.coalesceKey }),
+    },
+    options.recordHistory ?? true,
+  );
+}
+
+function replaceGraphDocument(
+  target: MeadowGraphDoc,
+  replacement: MeadowGraphDoc,
+): void {
+  const snapshot = structuredClone(replacement);
+  target.version = snapshot.version;
+  target.nextId = snapshot.nextId;
+  target.nodes = snapshot.nodes;
+  target.edges = snapshot.edges;
+  target.globals = snapshot.globals;
 }
 
 export function moveNode(id: string, x: number, y: number): void {
@@ -55,7 +100,7 @@ export function moveNode(id: string, x: number, y: number): void {
       node.x = x;
       node.y = y;
     }
-  });
+  }, { label: 'Move node', coalesceKey: `graph:node-position:${id}` });
 }
 
 /**
@@ -73,6 +118,9 @@ export function moveNodes(updates: readonly { id: string; x: number; y: number }
         node.y = update.y;
       }
     }
+  }, {
+    label: 'Move nodes',
+    coalesceKey: `graph:node-positions:${updates.map((update) => update.id).sort().join(',')}`,
   });
 }
 
@@ -84,7 +132,7 @@ export function setGroupSize(id: string, width: number, height: number): void {
       node.params.width = width;
       node.params.height = height;
     }
-  });
+  }, { label: 'Resize group', coalesceKey: `graph:group-bounds:${id}` });
 }
 
 /** Persists the complete box after a north/west resize shifts its origin. */
@@ -103,7 +151,7 @@ export function setGroupBounds(
       node.params.width = width;
       node.params.height = height;
     }
-  });
+  }, { label: 'Resize group', coalesceKey: `graph:group-bounds:${id}` });
 }
 
 /** Group names are editor-only document metadata and never trigger a rebuild. */
@@ -260,9 +308,11 @@ export function setKindLadder(selected: TerrainStageKey | 'base'): void {
 export async function applyNodePreset(id: string): Promise<boolean> {
   const preset = await loadNodePreset(id);
   if (!preset) return false;
-  graphWritable.set(preset.nodeConfig);
-  saveGraphDebounced(preset.nodeConfig);
-  for (const listener of listeners) listener('rebuild');
+  mutate(
+    'rebuild',
+    (doc) => replaceGraphDocument(doc, preset.nodeConfig),
+    { label: `Apply ${id} scatter preset` },
+  );
   return true;
 }
 
@@ -272,6 +322,9 @@ export function setUvMapColor(id: string, regionId: string, color: string): void
     const node = doc.nodes.find((candidate) => candidate.id === id);
     if (!node || node.kind !== 'uv-map') return;
     node.params.colors[regionId] = color;
+  }, {
+    label: 'Set UV map color',
+    coalesceKey: `graph:uv-color:${id}:${regionId}`,
   });
 }
 
@@ -282,6 +335,9 @@ export function setRampStop(id: string, index: number, stop: { t: number; color:
     if (!node || node.kind !== 'color-ramp') return;
     if (index < 0 || index >= node.params.stops.length) return;
     node.params.stops[index] = { t: Math.max(0, Math.min(1, stop.t)), color: stop.color };
+  }, {
+    label: 'Edit color ramp',
+    coalesceKey: `graph:ramp-stop:${id}:${index}`,
   });
 }
 
@@ -310,11 +366,18 @@ export function setNodeParam(
   value: number | string | boolean,
   changeClass: GraphChangeClass,
 ): void {
-  mutate(changeClass, (doc) => {
-    const node = doc.nodes.find((candidate) => candidate.id === id);
-    if (!node) return;
-    (node.params as unknown as Record<string, number | string | boolean>)[key] = value;
-  });
+  mutate(
+    changeClass,
+    (doc) => {
+      const node = doc.nodes.find((candidate) => candidate.id === id);
+      if (!node) return;
+      (node.params as unknown as Record<string, number | string | boolean>)[key] = value;
+    },
+    {
+      label: `Set ${key}`,
+      coalesceKey: `graph:node-param:${id}:${key}`,
+    },
+  );
 }
 
 /**
@@ -483,7 +546,7 @@ export function removeNodes(ids: readonly string[]): void {
 export function setFieldSize(value: number): void {
   mutate('rebuild', (doc) => {
     doc.globals.fieldSize = Math.max(10, Math.min(256, value));
-  });
+  }, { label: 'Set field size', coalesceKey: 'graph:field-size' });
 }
 
 /** Updates one persisted meadow-wide setting from the global inspector. */
@@ -493,16 +556,25 @@ export function setGlobalParam(
   value: number | string | boolean,
   changeClass: GraphChangeClass = 'live',
 ): void {
-  mutate(changeClass, (doc) => {
-    if (section === 'root') {
-      if (key === 'seed' && typeof value === 'number') doc.globals.seed = Math.max(0, Math.round(value));
-      return;
-    }
-  });
+  mutate(
+    changeClass,
+    (doc) => {
+      if (section === 'root') {
+        if (key === 'seed' && typeof value === 'number') doc.globals.seed = Math.max(0, Math.round(value));
+        return;
+      }
+    },
+    {
+      label: `Set ${key}`,
+      coalesceKey: `graph:global:${section}:${key}`,
+    },
+  );
 }
 
 export function resetGraph(): void {
-  clearStoredGraph();
-  graphWritable.set(createDefaultGraph());
-  for (const listener of listeners) listener('rebuild');
+  mutate(
+    'rebuild',
+    (doc) => replaceGraphDocument(doc, createDefaultGraph()),
+    { label: 'Reset scatter graph' },
+  );
 }

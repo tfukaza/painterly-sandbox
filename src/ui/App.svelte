@@ -1,5 +1,6 @@
 <script lang="ts">
 import { onMount } from 'svelte';
+import { get } from 'svelte/store';
 import { type TerrainDebugView, type CompiledMeadow } from '../generator/config.js';
 import type { ShowcaseEffectsDebugView } from '../generator/showcase-effects-pipeline.js';
 import type {
@@ -24,7 +25,6 @@ import {
   currentGraph,
   graph,
   onGraphChange,
-  resetGraph,
   type GraphChangeClass,
 } from './graph/store.js';
 import ViewportPane from './ViewportPane.svelte';
@@ -33,19 +33,15 @@ import MaterialEditorPane from './MaterialEditorPane.svelte';
 import {
   currentEnvironment,
   onEnvironmentChange,
-  resetEnvironment,
   setEnvironmentSound,
 } from './environment/store.js';
 import {
-  clearStoredWorldEditorState,
   createDefaultWorldEditorState,
-  loadStoredWorldEditorState,
   normalizeWorldEditorState,
-  saveWorldEditorStateDebounced,
   type EditorCubeTool,
   type EditorVector3,
   type WorldEditorState,
-} from './world-editor-state.js';
+} from '../generator/world-editor.js';
 import {
   initialAppMode,
   initialViewMode,
@@ -61,15 +57,36 @@ import {
 } from './tour/illustration-tour.js';
 import type { TourScrollState } from './tour/tour-scroll.js';
 import {
-  clearStoredShowcaseMaterialState,
-  createDefaultShowcaseMaterialState,
-  loadStoredShowcaseMaterialState,
   normalizeShowcaseMaterialState,
-  saveShowcaseMaterialStateDebounced,
   type ShowcaseMaterialState,
   type ShowcaseObjectId,
   type ShowcasePreviewMode,
-} from './showcase-material-state.js';
+} from '../generator/showcase-material.js';
+import {
+  applyShowcaseMaterialStateToSlice,
+  applyWorldEditorStateToScene,
+  replaceShowcaseCompatibilitySlice,
+  selectShowcaseCompatibilitySlice,
+  selectShowcaseMaterialState,
+  selectWorldEditorState,
+} from '../project/compatibility.js';
+import {
+  projectChange,
+  projectChangeTouches,
+  wholeProjectChange,
+} from '../project/change.js';
+import { createDefaultProject } from '../project/default-project.js';
+import {
+  currentProject,
+  flushProjectRecovery,
+  mutateProjectSlice,
+  onProjectChange,
+  projectHistory,
+  projectStatus,
+  redoProject,
+  replaceCurrentProject,
+  undoProject,
+} from '../project/store.js';
 
 const emptyDiagnostics: PainterlyShaderDiagnostics = {
   fps: 0,
@@ -141,7 +158,8 @@ let referenceMode = false;
 let autoFlyby = false;
 let captureLabel = 'Capture PNG';
 let diagnostics = emptyDiagnostics;
-let errorMessage = '';
+const initialProjectStatus = get(projectStatus);
+let errorMessage = initialProjectStatus.message ?? '';
 let copyNodesLabel = 'Copy Nodes';
 let copyEnvironmentLabel = 'Copy Environment';
 const appMode: AppMode = initialAppMode(window.location.search);
@@ -164,14 +182,25 @@ let profileResult: PainterlyShaderProfileSuite | null = null;
 let soakStatus: 'idle' | 'running' | 'complete' | 'failed' = 'idle';
 let soakResult: PainterlyShaderStutterSoak | null = null;
 let soakCopyLabel = 'Copy soak JSON';
-const storedWorldEditorState = loadStoredWorldEditorState();
-let worldEditorState = storedWorldEditorState ?? createDefaultWorldEditorState();
+let worldEditorState = selectWorldEditorState(currentProject());
 let cubeSelected = worldEditorState.cube.visible;
-const storedShowcaseMaterialState = loadStoredShowcaseMaterialState();
-let showcaseMaterialState =
-  storedShowcaseMaterialState ?? createDefaultShowcaseMaterialState();
+let showcaseMaterialState = selectShowcaseMaterialState(currentProject());
 let selectedShowcaseObject: ShowcaseObjectId | null = null;
 let showcasePreviewMode: ShowcasePreviewMode = 'composite';
+let applyingProjectRendererState = false;
+const groundInitialCube =
+  initialProjectStatus.source === 'default' ||
+  initialProjectStatus.defaultedLegacyDomains.includes('worldEditor');
+
+function synchronizeProjectRenderer<Result>(operation: () => Result): Result {
+  const previous = applyingProjectRendererState;
+  applyingProjectRendererState = true;
+  try {
+    return operation();
+  } finally {
+    applyingProjectRendererState = previous;
+  }
+}
 $: entryPhase =
   appMode === 'dev'
     ? 'editor'
@@ -194,7 +223,7 @@ $: previewLayers = compiled.layers.map((layer) => ({
 }));
 $: if (previewState.layerId && !compiled.layers.some((layer) => layer.id === previewState.layerId)) {
   previewState = { ...previewState, layerId: null };
-  renderer?.setPreviewState(previewState);
+  synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
 }
 
 let rafHandle: number | null = null;
@@ -202,7 +231,9 @@ let debounceHandle: number | null = null;
 
 function applyCompiled(): void {
   if (tourActive) return;
-  renderer?.apply(compiled, debugView, referenceMode);
+  synchronizeProjectRenderer(() =>
+    renderer?.apply(compiled, debugView, referenceMode),
+  );
   soundscape?.apply(soundConfig, soundEnvironment(compiled));
 }
 
@@ -262,35 +293,44 @@ onMount(() => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
       if (disposed) return;
-      renderer = new PainterlyShaderScene(
+      renderer = synchronizeProjectRenderer(() => new PainterlyShaderScene(
         canvas,
         compiled,
         (message) => (errorMessage = message),
         {
           initialWorldEditorState: worldEditorState,
           onWorldEditorChange: (state, selected) => {
-            if (applyingTourRendererState) return;
-            worldEditorState = state;
+            if (applyingTourRendererState || applyingProjectRendererState) return;
             cubeSelected = selected;
-            saveWorldEditorStateDebounced(state);
+            commitWorldEditorState(state, {
+              label: 'Transform scene object',
+              coalesceKey: 'scene:world-editor:gizmo',
+              selectCube: selected,
+            });
           },
-          groundInitialCube: storedWorldEditorState === null,
+          groundInitialCube,
           initialShowcaseMaterialState: showcaseMaterialState,
           onShowcaseMaterialChange: (state) => {
-            showcaseMaterialState = state;
-            saveShowcaseMaterialStateDebounced(state);
+            if (applyingProjectRendererState) return;
+            commitShowcaseMaterialState(state, {
+              label: 'Move showcase object',
+              coalesceKey: 'scene:showcase-position',
+            });
           },
           onShowcaseSelectionChange: (objectId) => {
             selectedShowcaseObject = objectId;
           },
         },
-      );
+      ));
       // Replay UI state the user may have changed while the chunk loaded;
       // renderer?.* calls during that window were silent no-ops.
-      renderer.setPreviewState(previewState);
+      synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
       if (appMode === 'dev' && showcaseEffectsDebugView !== null)
         renderer.setShowcaseEffectsDebugView(showcaseEffectsDebugView);
-      if (debugView !== 'final' || referenceMode) renderer.apply(compiled, debugView, referenceMode);
+      if (debugView !== 'final' || referenceMode)
+        synchronizeProjectRenderer(() =>
+          renderer?.apply(compiled, debugView, referenceMode),
+        );
       readyPoll = window.setInterval(() => {
         if (renderer && renderer.getDiagnostics().ready) {
           sceneReady = true;
@@ -314,10 +354,57 @@ onMount(() => {
     soundConfig = environmentConfig.sound;
     compiled = compileGraph(currentGraph(), environmentConfig).compiled;
     if (!tourActive) {
-      renderer?.applyEnvironment(compiled);
+      synchronizeProjectRenderer(() => renderer?.applyEnvironment(compiled));
       soundscape?.apply(soundConfig, soundEnvironment(compiled));
     }
   });
+  const unsubscribeProjectState = onProjectChange((change, project) => {
+    if (projectChangeTouches(change, 'scene')) {
+      worldEditorState = selectWorldEditorState(project);
+      cubeSelected = cubeSelected && worldEditorState.cube.visible;
+      if (!tourActive && renderer) {
+        synchronizeProjectRenderer(() =>
+          renderer?.setWorldEditorState(worldEditorState, cubeSelected),
+        );
+      }
+    }
+    if (
+      projectChangeTouches(change, 'scene') ||
+      projectChangeTouches(change, 'materials')
+    ) {
+      showcaseMaterialState = selectShowcaseMaterialState(project);
+      if (!tourActive && renderer) {
+        synchronizeProjectRenderer(() =>
+          renderer?.setShowcaseMaterialState(showcaseMaterialState),
+        );
+      }
+    }
+  });
+  const unsubscribeProjectStatus = projectStatus.subscribe((status) => {
+    if (status.message) errorMessage = status.message;
+  });
+  const editableTarget = (target: EventTarget | null): boolean =>
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable);
+  const handleProjectHistoryKeydown = (event: KeyboardEvent): void => {
+    if (editableTarget(event.target) || event.altKey) return;
+    const modifier = event.metaKey || event.ctrlKey;
+    if (!modifier) return;
+    const key = event.key.toLowerCase();
+    const redo =
+      (key === 'z' && event.shiftKey) ||
+      (key === 'y' && event.ctrlKey && !event.metaKey);
+    if (key !== 'z' && !redo) return;
+    const changed = redo ? redoProject() : undoProject();
+    if (changed) event.preventDefault();
+  };
+  const flushRecovery = (): void => {
+    void flushProjectRecovery();
+  };
+  window.addEventListener('keydown', handleProjectHistoryKeydown);
+  window.addEventListener('beforeunload', flushRecovery);
   const activateSound = (event: Event): void => {
     // pointerdown/keydown reaches window before a tour button's click handler
     // can set tourLoading. Never interpret that initiating gesture as a request
@@ -365,10 +452,15 @@ onMount(() => {
     if (readyPoll !== null) window.clearInterval(readyPoll);
     unsubscribeGraph();
     unsubscribeEnvironment();
+    unsubscribeProjectState();
+    unsubscribeProjectStatus();
     if (rafHandle !== null) cancelAnimationFrame(rafHandle);
     if (debounceHandle !== null) window.clearTimeout(debounceHandle);
     window.removeEventListener('pointerdown', activateSound);
     window.removeEventListener('keydown', activateSound);
+    window.removeEventListener('keydown', handleProjectHistoryKeydown);
+    window.removeEventListener('beforeunload', flushRecovery);
+    flushRecovery();
     window.clearInterval(interval);
     if (idleId !== null) {
       if (idleUsesCallback) window.cancelIdleCallback(idleId);
@@ -451,10 +543,13 @@ function restoreEditorRendererState(): void {
   renderer.cancelCameraTransition();
   renderer.finishTour();
   applyingTourRendererState = true;
-  renderer.setPreviewState(previewState);
-  renderer.setWorldEditorState(worldEditorState, cubeSelected);
-  applyingTourRendererState = false;
-  renderer.apply(compiled, debugView, referenceMode);
+  try {
+    renderer.setPreviewState(previewState);
+    renderer.setWorldEditorState(worldEditorState, cubeSelected);
+    renderer.apply(compiled, debugView, referenceMode);
+  } finally {
+    applyingTourRendererState = false;
+  }
   tourSoundEnabled = false;
   soundscape?.apply(soundConfig, soundEnvironment(compiled));
   if (savedTourCamera) renderer.restoreCameraState(savedTourCamera, 0);
@@ -485,7 +580,6 @@ async function startTour(): Promise<string | null> {
     applyingTourRendererState = true;
     renderer.setSelectedShowcaseObject(null);
     renderer.setWorldEditorState(createDefaultWorldEditorState(), false);
-    applyingTourRendererState = false;
     const finalChapter = tourDefinition.chapters.at(-1);
     if (!finalChapter) throw new Error('The tour has no chapters.');
     await renderer.prepareTour(finalChapter.config);
@@ -501,6 +595,7 @@ async function startTour(): Promise<string | null> {
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
+    applyingTourRendererState = false;
     return null;
   } catch (error) {
     applyingTourRendererState = false;
@@ -524,7 +619,7 @@ function exitTour(): void {
 function chooseDebugView(event: Event): void {
   debugView = (event.currentTarget as HTMLSelectElement).value as TerrainDebugView;
   referenceMode = false;
-  renderer?.apply(compiled, debugView, false);
+  synchronizeProjectRenderer(() => renderer?.apply(compiled, debugView, false));
 }
 
 function chooseShowcaseEffectsDebugView(event: Event): void {
@@ -537,7 +632,7 @@ function chooseShowcaseEffectsDebugView(event: Event): void {
 function choosePreviewLayer(event: Event): void {
   const layerId = (event.currentTarget as HTMLSelectElement).value || null;
   previewState = { ...previewState, layerId };
-  renderer?.setPreviewState(previewState);
+  synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
 }
 
 function togglePreviewMotion(kind: 'wind' | 'viewFacing', enabled: boolean): void {
@@ -545,7 +640,7 @@ function togglePreviewMotion(kind: 'wind' | 'viewFacing', enabled: boolean): voi
     ...previewState,
     [kind === 'wind' ? 'windEnabled' : 'viewFacingEnabled']: enabled,
   };
-  renderer?.setPreviewState(previewState);
+  synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
 }
 
 function setPreviewNormalDebug(mode: TerrainPreviewState['normalDebugMode']): void {
@@ -560,22 +655,68 @@ function setPreviewNormalDebug(mode: TerrainPreviewState['normalDebugMode']): vo
     // when intentionally testing view-facing deformation.
     viewFacingEnabled: mode === 'off' ? previewState.viewFacingEnabled : false,
   };
-  renderer?.setPreviewState(previewState);
+  synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
 }
 
-function applyWorldEditorState(next: WorldEditorState, selectCube = cubeSelected): void {
+interface WorldEditorCommitOptions {
+  label: string;
+  coalesceKey?: string;
+  recordHistory?: boolean;
+  selectCube?: boolean;
+}
+
+function commitWorldEditorState(
+  next: WorldEditorState,
+  options: WorldEditorCommitOptions,
+): void {
   const normalized = normalizeWorldEditorState(next);
   if (!normalized) return;
-  worldEditorState = normalized;
-  cubeSelected = selectCube && normalized.cube.visible;
-  saveWorldEditorStateDebounced(normalized);
-  renderer?.setWorldEditorState(normalized, cubeSelected);
+  cubeSelected = (options.selectCube ?? cubeSelected) && normalized.cube.visible;
+  mutateProjectSlice(
+    {
+      label: options.label,
+      change: projectChange('scene'),
+      select: (project) => project.scene,
+      replace: (project, scene) => {
+        project.scene = scene;
+      },
+      mutate: (scene) => applyWorldEditorStateToScene(scene, normalized),
+      ...(options.coalesceKey === undefined
+        ? {}
+        : { coalesceKey: options.coalesceKey }),
+    },
+    options.recordHistory ?? true,
+  );
+}
+
+interface ShowcaseMaterialCommitOptions {
+  label: string;
+  coalesceKey?: string;
+}
+
+function commitShowcaseMaterialState(
+  next: ShowcaseMaterialState,
+  options: ShowcaseMaterialCommitOptions,
+): void {
+  const normalized = normalizeShowcaseMaterialState(next);
+  mutateProjectSlice({
+    label: options.label,
+    change: projectChange(['scene', 'materials']),
+    select: selectShowcaseCompatibilitySlice,
+    replace: replaceShowcaseCompatibilitySlice,
+    mutate: (slice) =>
+      applyShowcaseMaterialStateToSlice(slice, normalized),
+    ...(options.coalesceKey === undefined
+      ? {}
+      : { coalesceKey: options.coalesceKey }),
+  });
 }
 
 function applyShowcaseMaterialState(next: ShowcaseMaterialState): void {
-  showcaseMaterialState = normalizeShowcaseMaterialState(next);
-  saveShowcaseMaterialStateDebounced(showcaseMaterialState);
-  renderer?.setShowcaseMaterialState(showcaseMaterialState);
+  commitShowcaseMaterialState(next, {
+    label: 'Edit showcase material',
+    coalesceKey: 'materials:showcase-editor',
+  });
 }
 
 function selectShowcaseObject(objectId: ShowcaseObjectId): void {
@@ -594,51 +735,67 @@ function deselectShowcaseObject(): void {
 }
 
 function chooseCubeTool(tool: EditorCubeTool): void {
-  applyWorldEditorState(
+  commitWorldEditorState(
     {
       ...structuredClone(worldEditorState),
       cube: { ...structuredClone(worldEditorState.cube), tool },
     },
-    true,
+    {
+      label: 'Choose transform tool',
+      recordHistory: false,
+      selectCube: true,
+    },
   );
 }
 
 function toggleCubeVisibility(visible: boolean): void {
-  applyWorldEditorState(
+  commitWorldEditorState(
     {
       ...structuredClone(worldEditorState),
       cube: { ...structuredClone(worldEditorState.cube), visible },
     },
-    visible,
+    { label: 'Toggle cube visibility', selectCube: visible },
   );
 }
 
 function toggleRustedCarVisibility(visible: boolean): void {
-  applyWorldEditorState({
-    ...structuredClone(worldEditorState),
-    rustedCarVisible: visible,
-  });
+  commitWorldEditorState(
+    {
+      ...structuredClone(worldEditorState),
+      rustedCarVisible: visible,
+    },
+    { label: 'Toggle rusting relic visibility' },
+  );
 }
 
 function toggleStopSignVisibility(visible: boolean): void {
-  applyWorldEditorState({
-    ...structuredClone(worldEditorState),
-    stopSignVisible: visible,
-  });
+  commitWorldEditorState(
+    {
+      ...structuredClone(worldEditorState),
+      stopSignVisible: visible,
+    },
+    { label: 'Toggle stop sign visibility' },
+  );
 }
 
 function toggleInteractionSphereVisibility(visible: boolean): void {
-  applyWorldEditorState({
-    ...structuredClone(worldEditorState),
-    interactionSphereVisible: visible,
-  });
+  commitWorldEditorState(
+    {
+      ...structuredClone(worldEditorState),
+      interactionSphereVisible: visible,
+    },
+    { label: 'Toggle interaction sphere visibility' },
+  );
 }
 
 function toggleShowcaseObjectsVisibility(visible: boolean): void {
-  applyWorldEditorState({
-    ...structuredClone(worldEditorState),
-    showcaseObjectsVisible: visible,
-  });
+  commitWorldEditorState(
+    {
+      ...structuredClone(worldEditorState),
+      showcaseObjectsVisible: visible,
+    },
+    { label: 'Toggle showcase object visibility' },
+  );
 }
 
 function setCubeVector(
@@ -651,7 +808,11 @@ function setCubeVector(
   const vector = [...next.cube[kind]] as EditorVector3;
   vector[axis] = value;
   next.cube[kind] = vector;
-  applyWorldEditorState(next, true);
+  commitWorldEditorState(next, {
+    label: `Set cube ${kind}`,
+    coalesceKey: `scene:cube:${kind}:${axis}`,
+    selectCube: true,
+  });
 }
 
 function placeCubeOnGround(): void {
@@ -676,15 +837,14 @@ function resetAll(): void {
     viewFacingEnabled: true,
     normalDebugMode: 'off',
   };
-  renderer?.setPreviewState(previewState);
-  resetGraph();
-  resetEnvironment();
-  clearStoredWorldEditorState();
-  clearStoredShowcaseMaterialState();
-  renderer?.resetWorldEditor();
-  showcaseMaterialState = createDefaultShowcaseMaterialState();
+  synchronizeProjectRenderer(() => renderer?.setPreviewState(previewState));
+  const current = currentProject();
+  replaceCurrentProject(
+    createDefaultProject({ id: current.id, name: current.name }),
+    { label: 'Reset project', change: wholeProjectChange() },
+  );
+  cubeSelected = false;
   showcasePreviewMode = 'composite';
-  renderer?.setShowcaseMaterialState(showcaseMaterialState);
   renderer?.setShowcasePreviewMode('composite');
   renderer?.setSelectedShowcaseObject(null);
   void soundscape?.activate();
@@ -785,7 +945,7 @@ async function copyEnvironment(): Promise<void> {
 }
 </script>
 
-<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled}>
+<main class="painterly-sandbox" data-app-mode={appMode} data-entry-phase={entryPhase} data-ready={diagnostics.ready} data-project-source={$projectStatus.source} data-project-persistence={$projectStatus.persistence} data-undo-depth={$projectHistory.undoDepth} data-undo-label={$projectHistory.undoLabel ?? ''} data-redo-depth={$projectHistory.redoDepth} data-shader-variant={diagnostics.shaderVariant} data-reference={referenceMode} data-post-dof={environmentConfig.postProcessing.depthOfFieldEnabled} data-post-bloom={environmentConfig.postProcessing.bloomEnabled} data-auto-flyby={autoFlyby} data-cover-instances={diagnostics.groundCoverInstances} data-blade-instances={diagnostics.bladeCoverInstances} data-flower-instances={diagnostics.flowerCoverInstances} data-leaf-instances={diagnostics.leafCoverInstances} data-shrub-instances={diagnostics.shrubCoverInstances} data-shrub-card-count={diagnostics.shrubCardCount} data-shrub-leaf-card-count={diagnostics.shrubLeafCardCount} data-shrub-visible-card-count={diagnostics.shrubVisibleCardCount} data-shrub-visible-leaf-count={diagnostics.shrubVisibleLeafCardCount} data-shrub-visible-core-triangles={diagnostics.shrubVisibleCoreTriangles} data-blade-rebuilds={diagnostics.bladeRebuilds} data-shrub-rebuilds={diagnostics.shrubRebuilds} data-ground-normal-strength={diagnostics.groundNormalStrength.toFixed(3)} data-ground-vertices={diagnostics.groundVertices} data-profile-status={profileStatus} data-soak-status={soakStatus} data-audio-status={soundStatus} data-wind-audio-active={windAudioActive} data-editor-cube-visible={worldEditorState.cube.visible} data-editor-cube-selected={cubeSelected} data-editor-cube-tool={worldEditorState.cube.tool} data-editor-cube-position={worldEditorState.cube.position.join(',')} data-editor-cube-size={worldEditorState.cube.size.join(',')} data-rusted-car-visible={worldEditorState.rustedCarVisible} data-stop-sign-visible={worldEditorState.stopSignVisible} data-interaction-sphere-visible={worldEditorState.interactionSphereVisible} data-showcase-objects-visible={worldEditorState.showcaseObjectsVisible} data-selected-showcase-object={selectedShowcaseObject ?? ''} data-showcase-preview-mode={showcasePreviewMode} data-specular-sphere-material={showcaseMaterialState.assignments['specular-sphere']} data-specular-sphere-position={showcaseMaterialState.positions['specular-sphere'].join(',')} data-specular-cube-material={showcaseMaterialState.assignments['specular-cube']} data-specular-cube-position={showcaseMaterialState.positions['specular-cube'].join(',')} data-specular-cylinder-vertical-material={showcaseMaterialState.assignments['specular-cylinder-vertical']} data-specular-cylinder-vertical-position={showcaseMaterialState.positions['specular-cylinder-vertical'].join(',')} data-specular-cylinder-horizontal-material={showcaseMaterialState.assignments['specular-cylinder-horizontal']} data-specular-cylinder-horizontal-position={showcaseMaterialState.positions['specular-cylinder-horizontal'].join(',')} data-specular-train-material={showcaseMaterialState.assignments['specular-train']} data-specular-train-position={showcaseMaterialState.positions['specular-train'].join(',')} data-tour-active={tourActive} data-tour-chapter={tourDefinition?.chapters[tourChapterIndex]?.id ?? ''} data-tour-progress={tourScrollProgress.toFixed(3)} data-tour-camera={tourCameraState} data-tour-sound-enabled={tourSoundEnabled}>
 
   {#if errorMessage}
     <div class="error-banner" role="alert">{errorMessage}</div>

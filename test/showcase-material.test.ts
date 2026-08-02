@@ -17,11 +17,13 @@ describe('showcase material library', () => {
     assert.equal(state.assignments['specular-cube'], 'painterly-specular');
     assert.equal(state.assignments['specular-cylinder-vertical'], 'painterly-specular');
     assert.equal(state.assignments['specular-cylinder-horizontal'], 'painterly-specular');
+    assert.equal(state.assignments['specular-train'], 'painterly-specular');
     assert.deepEqual(SHOWCASE_OBJECT_IDS, [
       'specular-sphere',
       'specular-cube',
       'specular-cylinder-vertical',
       'specular-cylinder-horizontal',
+      'specular-train',
     ]);
     assert.deepEqual(state.positions, {
       'specular-sphere': [0, 4.8, 0],
@@ -32,6 +34,7 @@ describe('showcase material library', () => {
         3.200000047683716,
         2,
       ],
+      'specular-train': [48, 0.03, 2],
     });
     assert.equal(state.materials['painterly-specular'].params.bevel, 0.3);
     assert.equal(state.materials['painterly-specular'].params.baseColor, '#ffffff');
@@ -53,6 +56,7 @@ describe('showcase material library', () => {
       'specular-cube',
       'specular-cylinder-vertical',
       'specular-cylinder-horizontal',
+      'specular-train',
     ]);
 
     state.materials['painterly-specular'].params.glossiness = 0.42;

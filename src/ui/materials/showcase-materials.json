@@ -6,13 +6,15 @@
       "specular-sphere": "painterly-specular",
       "specular-cube": "painterly-specular",
       "specular-cylinder-vertical": "painterly-specular",
-      "specular-cylinder-horizontal": "painterly-specular"
+      "specular-cylinder-horizontal": "painterly-specular",
+      "specular-train": "painterly-specular"
     },
     "positions": {
       "specular-sphere": [0, 4.8, 0],
       "specular-cube": [-14, 3.6, 2],
       "specular-cylinder-vertical": [14, 4.8, 2],
-      "specular-cylinder-horizontal": [29.554563522338867, 3.200000047683716, 2]
+      "specular-cylinder-horizontal": [29.554563522338867, 3.200000047683716, 2],
+      "specular-train": [48, 0.03, 2]
     },
     "materials": {
       "painterly-specular": {

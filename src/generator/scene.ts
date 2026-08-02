@@ -220,6 +220,7 @@ const STOP_SIGN_PROP = {
   z: -18,
   height: 21.45,
 } as const;
+const SHOWCASE_TRAIN_TARGET_LENGTH = 24;
 
 export { CAMERA_PRESETS };
 export type { CameraPreset };
@@ -4149,6 +4150,7 @@ export class PainterlyShaderScene {
   >();
   private showcaseProbeInvalidationTimer: number | null = null;
   private showcaseProbePendingInvalidations = new Set<ShowcaseObjectId>();
+  private showcaseTrainLoadStarted = false;
   private rustedCar: GroundedProp | null = null;
   private stopSign: GroundedProp | null = null;
   private relicReady = false;
@@ -5111,6 +5113,9 @@ export class PainterlyShaderScene {
       },
       this.scene,
     );
+    // Keep a stable mesh identity while the GLB loads so probes, selection,
+    // persistence, and the shared material pipeline can initialize once.
+    const train = new Mesh('terrain-specular-train', this.scene);
     horizontalCylinder.rotation.z = Math.PI / 2;
     sphere.name = 'terrain-specular-sphere';
     cube.name = 'terrain-specular-cube';
@@ -5119,6 +5124,7 @@ export class PainterlyShaderScene {
       'specular-cube': cube,
       'specular-cylinder-vertical': verticalCylinder,
       'specular-cylinder-horizontal': horizontalCylinder,
+      'specular-train': train,
     };
     this.applyShowcaseTransforms();
     for (const mesh of Object.values(this.showcaseMeshes)) {
@@ -5190,17 +5196,10 @@ export class PainterlyShaderScene {
     this.showcaseOutlineMaterial = createScreenSpaceOutlineMaterial(this.scene);
     this.showcaseOutlineMeshes = {} as Record<ShowcaseObjectId, Mesh>;
     for (const objectId of SHOWCASE_OBJECT_IDS) {
-      const source = this.showcaseMeshes[objectId];
-      const outline = source.clone(`terrain-${objectId}-screen-outline`, source, true);
-      outline.position.set(0, 0, 0);
-      outline.rotation.set(0, 0, 0);
-      outline.rotationQuaternion = null;
-      outline.scaling.setAll(1);
-      outline.material = this.showcaseOutlineMaterial;
-      outline.isPickable = false;
-      outline.receiveShadows = false;
-      outline.setEnabled(false);
-      this.showcaseOutlineMeshes[objectId] = outline;
+      this.showcaseOutlineMeshes[objectId] = this.createShowcaseOutlineMesh(
+        objectId,
+        this.showcaseMeshes[objectId],
+      );
     }
     this.showcaseProbeScheduler = new ShowcaseProbeScheduler(
       SHOWCASE_OBJECT_IDS,
@@ -5256,6 +5255,105 @@ export class PainterlyShaderScene {
         pointerStart = null;
       },
       pointerOptions,
+    );
+  }
+
+  private createShowcaseOutlineMesh(
+    objectId: ShowcaseObjectId,
+    source: Mesh,
+  ): Mesh {
+    if (!this.showcaseOutlineMaterial) {
+      throw new Error('Showcase outline material is not initialized');
+    }
+    const outline = source.clone(
+      `terrain-${objectId}-screen-outline`,
+      source,
+      true,
+    );
+    outline.position.set(0, 0, 0);
+    outline.rotation.set(0, 0, 0);
+    outline.rotationQuaternion = null;
+    outline.scaling.setAll(1);
+    outline.material = this.showcaseOutlineMaterial;
+    outline.isPickable = false;
+    outline.receiveShadows = false;
+    outline.setEnabled(false);
+    return outline;
+  }
+
+  private async loadShowcaseTrain(target: Mesh): Promise<void> {
+    const container = await LoadAssetContainerAsync(
+      experimentAssetUrl('models/terrain/train.glb'),
+      this.scene,
+    );
+    try {
+      const renderMeshes = container.meshes.filter(
+        (mesh): mesh is Mesh =>
+          mesh instanceof Mesh && mesh.getTotalVertices() > 0,
+      );
+      if (renderMeshes.length === 0) {
+        throw new Error('the GLB contains no renderable mesh');
+      }
+
+      const parts = renderMeshes.map((mesh) => {
+        const data = VertexData.ExtractFromMesh(mesh, true, true);
+        data.transform(mesh.computeWorldMatrix(true));
+        return data;
+      });
+      const geometry = parts.shift()!;
+      if (parts.length > 0) {
+        geometry.merge(parts, true, false, false, true);
+      }
+      const positions = geometry.positions;
+      if (!positions || positions.length === 0) {
+        throw new Error('the GLB contains no vertex positions');
+      }
+      let minimumX = Number.POSITIVE_INFINITY;
+      let minimumY = Number.POSITIVE_INFINITY;
+      let minimumZ = Number.POSITIVE_INFINITY;
+      let maximumX = Number.NEGATIVE_INFINITY;
+      let maximumZ = Number.NEGATIVE_INFINITY;
+      for (let index = 0; index < positions.length; index += 3) {
+        minimumX = Math.min(minimumX, positions[index]!);
+        minimumY = Math.min(minimumY, positions[index + 1]!);
+        minimumZ = Math.min(minimumZ, positions[index + 2]!);
+        maximumX = Math.max(maximumX, positions[index]!);
+        maximumZ = Math.max(maximumZ, positions[index + 2]!);
+      }
+      const horizontalSize = Math.max(maximumX - minimumX, maximumZ - minimumZ);
+      const scale = SHOWCASE_TRAIN_TARGET_LENGTH / Math.max(0.0001, horizontalSize);
+      const centerX = (minimumX + maximumX) * 0.5;
+      const centerZ = (minimumZ + maximumZ) * 0.5;
+      for (let index = 0; index < positions.length; index += 3) {
+        positions[index] = (positions[index]! - centerX) * scale;
+        positions[index + 1] = (positions[index + 1]! - minimumY) * scale;
+        positions[index + 2] = (positions[index + 2]! - centerZ) * scale;
+      }
+      geometry.applyToMesh(target, false);
+    } finally {
+      container.dispose();
+    }
+
+    if (this.showcaseOutlineMeshes) {
+      this.showcaseOutlineMeshes['specular-train'].dispose();
+      this.showcaseOutlineMeshes['specular-train'] =
+        this.createShowcaseOutlineMesh('specular-train', target);
+    }
+    target.computeWorldMatrix(true);
+    this.applyShowcaseMaterials();
+    this.invalidateShowcaseProbes(SHOWCASE_OBJECT_IDS, 0);
+  }
+
+  private ensureShowcaseTrainLoaded(): void {
+    const train = this.showcaseMeshes?.['specular-train'];
+    if (this.showcaseTrainLoadStarted || !train || train.getTotalVertices() > 0) {
+      return;
+    }
+    this.showcaseTrainLoadStarted = true;
+    void this.loadShowcaseTrain(train).catch((error: unknown) =>
+      this.onError(
+        `Specular train failed: ${error instanceof Error ? error.message : String(error)}`,
+      ),
     );
   }
 
@@ -5798,6 +5896,7 @@ export class PainterlyShaderScene {
         available && this.worldEditorState.showcaseObjectsVisible;
       for (const mesh of Object.values(this.showcaseMeshes))
         mesh.setEnabled(showcaseVisible);
+      if (showcaseVisible) this.ensureShowcaseTrainLoaded();
       if (!showcaseVisible) this.setSelectedShowcaseObject(null);
       this.applyShowcaseMaterials();
     }

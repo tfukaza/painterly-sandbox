@@ -1,0 +1,146 @@
+import {
+  PROJECT_CAMERAS_VERSION,
+  PROJECT_DOCUMENT_VERSION,
+  PROJECT_ENVIRONMENT_VERSION,
+  PROJECT_MATERIALS_VERSION,
+  PROJECT_SCATTER_VERSION,
+  PROJECT_SCENE_VERSION,
+  PROJECT_TERRAIN_VERSION,
+  type ProjectDocument,
+} from './types.js';
+import { validateProjectDocument } from './validate.js';
+
+export type ProjectMigrationErrorCode =
+  | 'invalid-root'
+  | 'unsupported-future-version'
+  | 'missing-migration'
+  | 'migration-failed'
+  | 'invalid-document';
+
+export type ProjectMigrationResult =
+  | {
+      ok: true;
+      project: ProjectDocument;
+      migratedFrom: number | null;
+    }
+  | {
+      ok: false;
+      code: ProjectMigrationErrorCode;
+      message: string;
+      issues?: string[];
+      sourceVersion?: number;
+    };
+
+type ProjectMigration = (candidate: Record<string, unknown>) => unknown;
+
+function object(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function addSectionVersion(
+  candidate: Record<string, unknown>,
+  key: string,
+  version: number,
+): void {
+  const section = object(candidate[key]);
+  if (section && section.version === undefined) section.version = version;
+}
+
+// Version 0 was the pre-release project-document draft: it had the same
+// section contents but no independent section versions. Keeping this small
+// migration exercises the forward-only registry before a user-authored v1
+// project exists in the wild.
+const migrateV0ToV1: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  addSectionVersion(candidate, 'scene', PROJECT_SCENE_VERSION);
+  addSectionVersion(candidate, 'terrain', PROJECT_TERRAIN_VERSION);
+  addSectionVersion(candidate, 'materials', PROJECT_MATERIALS_VERSION);
+  addSectionVersion(candidate, 'scatter', PROJECT_SCATTER_VERSION);
+  addSectionVersion(candidate, 'environment', PROJECT_ENVIRONMENT_VERSION);
+  addSectionVersion(candidate, 'cameras', PROJECT_CAMERAS_VERSION);
+  candidate.formatVersion = 1;
+  return candidate;
+};
+
+const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
+  [0, migrateV0ToV1],
+]);
+
+export function migrateProjectDocument(
+  source: unknown,
+): ProjectMigrationResult {
+  const root = object(source);
+  if (!root || !Number.isInteger(root.formatVersion)) {
+    return {
+      ok: false,
+      code: 'invalid-root',
+      message: 'Project data has no valid integer formatVersion.',
+    };
+  }
+  const sourceVersion = root.formatVersion as number;
+  if (sourceVersion > PROJECT_DOCUMENT_VERSION) {
+    return {
+      ok: false,
+      code: 'unsupported-future-version',
+      message: `Project format v${sourceVersion} is newer than supported v${PROJECT_DOCUMENT_VERSION}.`,
+      sourceVersion,
+    };
+  }
+  if (sourceVersion < 0) {
+    return {
+      ok: false,
+      code: 'invalid-root',
+      message: `Project format v${sourceVersion} is invalid.`,
+      sourceVersion,
+    };
+  }
+
+  let candidate: unknown;
+  try {
+    candidate = structuredClone(source);
+    for (
+      let version = sourceVersion;
+      version < PROJECT_DOCUMENT_VERSION;
+      version++
+    ) {
+      const migration = PROJECT_MIGRATIONS.get(version);
+      if (!migration) {
+        return {
+          ok: false,
+          code: 'missing-migration',
+          message: `No project migration exists from v${version} to v${version + 1}.`,
+          sourceVersion,
+        };
+      }
+      const current = object(candidate);
+      if (!current) throw new Error(`Migration v${version} produced a non-object.`);
+      candidate = migration(current);
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'migration-failed',
+      message: error instanceof Error ? error.message : String(error),
+      sourceVersion,
+    };
+  }
+
+  const validation = validateProjectDocument(candidate);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      code: 'invalid-document',
+      message: 'Project validation failed after migration.',
+      issues: validation.issues,
+      sourceVersion,
+    };
+  }
+  return {
+    ok: true,
+    project: validation.project,
+    migratedFrom:
+      sourceVersion === PROJECT_DOCUMENT_VERSION ? null : sourceVersion,
+  };
+}

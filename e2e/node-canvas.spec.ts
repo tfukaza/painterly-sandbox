@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { readRecoveryGraph, replaceRecoveryGraph } from './project-recovery.js';
 
 const meadowPreset = JSON.parse(
   readFileSync(new URL('../src/ui/graph/presets/meadow.json', import.meta.url), 'utf8'),
@@ -230,9 +231,7 @@ test('meadow graph edits foliage layers and persists across reloads', async ({ p
 test('output layers sort on drop while connected lines follow the live drag', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
-  await page.evaluate((document) => {
-    localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
-  }, sortableOutputGraph);
+  await replaceRecoveryGraph(page, sortableOutputGraph);
   await page.reload();
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
@@ -487,20 +486,18 @@ test('dropping onto an occupied input replaces its persisted source', async ({ p
   await expect(lines).toHaveCount(lineCount);
   await expect
     .poll(
-      () =>
-        page.evaluate(() => {
-          const raw = localStorage.getItem('painterly-shader:nodes:v2');
-          if (!raw) return null;
-          const doc = JSON.parse(raw) as {
-            nodes: Array<{ id: string; kind: string; label: string }>;
-            edges: Array<{ from: { node: string }; to: { node: string; port: string } }>;
-          };
-          const sourceId = doc.edges.find(
-            (edge) => edge.to.node === 'grass' && edge.to.port === 'model',
-          )?.from.node;
-          const source = doc.nodes.find((node) => node.id === sourceId);
-          return source ? { kind: source.kind, label: source.label } : null;
-        }),
+      async () => {
+        const doc = await readRecoveryGraph<{
+          nodes: Array<{ id: string; kind: string; label: string }>;
+          edges: Array<{ from: { node: string }; to: { node: string; port: string } }>;
+        }>(page);
+        if (!doc) return null;
+        const sourceId = doc.edges.find(
+          (edge) => edge.to.node === 'grass' && edge.to.port === 'model',
+        )?.from.node;
+        const source = doc.nodes.find((node) => node.id === sourceId);
+        return source ? { kind: source.kind, label: source.label } : null;
+      },
       { timeout: 10_000 },
     )
     .toEqual({ kind: 'blade-model', label: expect.stringMatching(/^Blade model \d+$/) });
@@ -868,9 +865,7 @@ test('rubber-band selects multiple nodes and moves them together, persisting', a
     if (message.type() === 'error') consoleErrors.push(message.text());
   });
   await page.goto('/?dev=true');
-  await page.evaluate((document) => {
-    localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
-  }, outputOnlyGraph);
+  await replaceRecoveryGraph(page, outputOnlyGraph);
   await page.reload();
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
@@ -928,9 +923,7 @@ test('the app maps Shift to toggle/add selection and Delete removes the selectio
   test.setTimeout(60_000);
   await page.goto('/?dev=true');
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
-  await page.evaluate((document) => {
-    localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
-  }, outputOnlyGraph);
+  await replaceRecoveryGraph(page, outputOnlyGraph);
   await page.reload();
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Collapse configuration' }).click();

@@ -15,6 +15,7 @@ export const SHOWCASE_OBJECT_IDS = [
   'specular-cube',
   'specular-cylinder-vertical',
   'specular-cylinder-horizontal',
+  'specular-train',
 ] as const;
 export const SHOWCASE_MATERIAL_IDS = ['painterly-specular', 'matte-pbr'] as const;
 export const SHOWCASE_PREVIEW_MODES = [
@@ -63,6 +64,7 @@ export const SHOWCASE_DEFAULT_POSITIONS: Record<
     3.200000047683716,
     2,
   ],
+  'specular-train': [48, 0.03, 2],
 };
 
 export interface ShowcaseGeometryParams {
@@ -120,6 +122,7 @@ export function createDefaultShowcaseMaterialState(): ShowcaseMaterialState {
       'specular-cube': 'painterly-specular',
       'specular-cylinder-vertical': 'painterly-specular',
       'specular-cylinder-horizontal': 'painterly-specular',
+      'specular-train': 'painterly-specular',
     },
     positions: structuredClone(SHOWCASE_DEFAULT_POSITIONS),
     materials: {
@@ -273,6 +276,10 @@ export function normalizeShowcaseMaterialState(candidate: unknown): ShowcaseMate
         source.assignments?.['specular-cylinder-horizontal'],
         fallback.assignments['specular-cylinder-horizontal'],
       ),
+      'specular-train': validAssignment(
+        source.assignments?.['specular-train'],
+        fallback.assignments['specular-train'],
+      ),
     },
     positions: {
       'specular-sphere': normalizePosition(
@@ -290,6 +297,10 @@ export function normalizeShowcaseMaterialState(candidate: unknown): ShowcaseMate
       'specular-cylinder-horizontal': normalizePosition(
         source.positions?.['specular-cylinder-horizontal'],
         fallback.positions['specular-cylinder-horizontal'],
+      ),
+      'specular-train': normalizePosition(
+        source.positions?.['specular-train'],
+        fallback.positions['specular-train'],
       ),
     },
     materials: {

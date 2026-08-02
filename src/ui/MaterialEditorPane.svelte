@@ -26,6 +26,7 @@ const objectLabels: Record<ShowcaseObjectId, string> = {
   'specular-cube': 'Specular cube',
   'specular-cylinder-vertical': 'Vertical cylinder',
   'specular-cylinder-horizontal': 'Horizontal cylinder',
+  'specular-train': 'Train',
 };
 const previewOptions: ReadonlyArray<{ mode: ShowcasePreviewMode; label: string }> = [
   { mode: 'composite', label: 'Composite' },
@@ -179,6 +180,7 @@ async function saveJsonFile(): Promise<void> {
           <option value="specular-cube">Specular cube</option>
           <option value="specular-cylinder-vertical">Vertical cylinder</option>
           <option value="specular-cylinder-horizontal">Horizontal cylinder</option>
+          <option value="specular-train">Train</option>
         </select>
       </label>
       <label>

@@ -258,7 +258,7 @@ describe('showcase auxiliary object ids', () => {
     assert.equal(new Set(encoded).size, SHOWCASE_OBJECT_IDS.length);
     assert.deepEqual(
       encoded.map((value) => Math.round(value * SHOWCASE_OBJECT_ID_CHANNEL_MAX)),
-      [1, 2, 3, 4],
+      [1, 2, 3, 4, 5],
     );
   });
 });

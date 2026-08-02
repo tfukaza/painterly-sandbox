@@ -1,0 +1,333 @@
+import { validateEnvironmentConfig } from '../ui/environment/persist.js';
+import { validateGraph } from '../ui/graph/persist.js';
+import { isRuntimeId } from './ids.js';
+import {
+  BUILTIN_SCENE_OBJECT_KINDS,
+  PROJECT_CAMERAS_VERSION,
+  PROJECT_DOCUMENT_VERSION,
+  PROJECT_ENVIRONMENT_VERSION,
+  PROJECT_MATERIALS_VERSION,
+  PROJECT_SCATTER_VERSION,
+  PROJECT_SCENE_VERSION,
+  PROJECT_TERRAIN_VERSION,
+  type ProjectDocument,
+  type ProjectSceneObjectV1,
+  type ProjectVector3,
+} from './types.js';
+
+export type ProjectValidationResult =
+  | { ok: true; project: ProjectDocument }
+  | { ok: false; issues: string[] };
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function vector3(value: unknown): value is ProjectVector3 {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every(finiteNumber)
+  );
+}
+
+function finiteJsonValue(value: unknown): boolean {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return true;
+  }
+  if (finiteNumber(value)) return true;
+  if (Array.isArray(value)) return value.every(finiteJsonValue);
+  const object = record(value);
+  return object !== null && Object.values(object).every(finiteJsonValue);
+}
+
+function validateMaterialDefinition(
+  value: unknown,
+  path: string,
+  issues: string[],
+): void {
+  const definition = record(value);
+  if (!definition) {
+    issues.push(`${path} must be an object.`);
+    return;
+  }
+  if (
+    definition.kind !== 'painterly-reflection' &&
+    definition.kind !== 'pbr'
+  ) {
+    issues.push(`${path}.kind is unsupported.`);
+    return;
+  }
+  if (typeof definition.name !== 'string' || !definition.name.trim()) {
+    issues.push(`${path}.name must be a non-empty string.`);
+  }
+  const params = record(definition.params);
+  if (!params || !finiteJsonValue(params)) {
+    issues.push(`${path}.params must contain finite JSON values.`);
+    return;
+  }
+  if (definition.kind === 'pbr') {
+    if (typeof params.baseColor !== 'string')
+      issues.push(`${path}.params.baseColor must be a string.`);
+    for (const key of ['metallic', 'roughness', 'bevel']) {
+      if (!finiteNumber(params[key]))
+        issues.push(`${path}.params.${key} must be finite.`);
+    }
+  } else if (!finiteNumber(params.bevel)) {
+    issues.push(`${path}.params.bevel must be finite.`);
+  }
+}
+
+function validateSceneObject(
+  value: unknown,
+  key: string,
+  materialIds: Set<string>,
+  issues: string[],
+): ProjectSceneObjectV1 | null {
+  const object = record(value);
+  const path = `scene.objects.${key}`;
+  if (!object) {
+    issues.push(`${path} must be an object.`);
+    return null;
+  }
+  if (!isRuntimeId(object.id, 'object')) {
+    issues.push(`${path}.id is invalid.`);
+    return null;
+  }
+  if (object.id !== key) issues.push(`${path}.id must match its record key.`);
+  if (typeof object.name !== 'string' || !object.name.trim())
+    issues.push(`${path}.name must be a non-empty string.`);
+  if (
+    object.parentId !== null &&
+    !isRuntimeId(object.parentId, 'object')
+  ) {
+    issues.push(`${path}.parentId is invalid.`);
+  }
+  if (typeof object.visible !== 'boolean')
+    issues.push(`${path}.visible must be boolean.`);
+  const source = record(object.source);
+  if (
+    !source ||
+    source.kind !== 'builtin' ||
+    !BUILTIN_SCENE_OBJECT_KINDS.includes(
+      source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
+    )
+  ) {
+    issues.push(`${path}.source is invalid.`);
+  }
+  const transform = record(object.transform);
+  if (
+    !transform ||
+    !vector3(transform.position) ||
+    !vector3(transform.rotation) ||
+    !vector3(transform.scale)
+  ) {
+    issues.push(`${path}.transform must contain finite position, rotation, and scale vectors.`);
+  }
+  if (!Array.isArray(object.materialSlots)) {
+    issues.push(`${path}.materialSlots must be an array.`);
+  } else {
+    const slots = new Set<number>();
+    for (const [index, candidate] of object.materialSlots.entries()) {
+      const slot = record(candidate);
+      if (
+        !slot ||
+        !Number.isInteger(slot.slot) ||
+        (slot.slot as number) < 0 ||
+        !isRuntimeId(slot.materialId, 'material')
+      ) {
+        issues.push(`${path}.materialSlots.${index} is invalid.`);
+        continue;
+      }
+      if (slots.has(slot.slot as number))
+        issues.push(`${path} has duplicate material slot ${String(slot.slot)}.`);
+      slots.add(slot.slot as number);
+      if (!materialIds.has(slot.materialId))
+        issues.push(`${path} references missing material ${slot.materialId}.`);
+    }
+  }
+  return object as unknown as ProjectSceneObjectV1;
+}
+
+function validateVersions(document: Record<string, unknown>, issues: string[]): void {
+  const versions = [
+    ['scene', PROJECT_SCENE_VERSION],
+    ['terrain', PROJECT_TERRAIN_VERSION],
+    ['materials', PROJECT_MATERIALS_VERSION],
+    ['scatter', PROJECT_SCATTER_VERSION],
+    ['environment', PROJECT_ENVIRONMENT_VERSION],
+    ['cameras', PROJECT_CAMERAS_VERSION],
+  ] as const;
+  for (const [key, version] of versions) {
+    const section = record(document[key]);
+    if (!section) issues.push(`${key} must be an object.`);
+    else if (section.version !== version)
+      issues.push(`${key}.version must be ${version}.`);
+  }
+}
+
+export function validateProjectDocument(
+  candidate: unknown,
+): ProjectValidationResult {
+  const issues: string[] = [];
+  const document = record(candidate);
+  if (!document) return { ok: false, issues: ['Project document must be an object.'] };
+  if (document.formatVersion !== PROJECT_DOCUMENT_VERSION)
+    issues.push(`formatVersion must be ${PROJECT_DOCUMENT_VERSION}.`);
+  if (!isRuntimeId(document.id, 'project')) issues.push('id is invalid.');
+  if (typeof document.name !== 'string' || !document.name.trim())
+    issues.push('name must be a non-empty string.');
+  validateVersions(document, issues);
+
+  const materials = record(document.materials);
+  const materialAssets = materials ? record(materials.assets) : null;
+  const materialIds = new Set<string>();
+  if (!materialAssets) {
+    issues.push('materials.assets must be an object.');
+  } else {
+    for (const [key, value] of Object.entries(materialAssets)) {
+      const asset = record(value);
+      const path = `materials.assets.${key}`;
+      if (!asset || !isRuntimeId(asset.id, 'material')) {
+        issues.push(`${path}.id is invalid.`);
+        continue;
+      }
+      if (asset.id !== key) issues.push(`${path}.id must match its record key.`);
+      materialIds.add(asset.id);
+      validateMaterialDefinition(asset.definition, `${path}.definition`, issues);
+    }
+  }
+
+  const scene = record(document.scene);
+  const sceneObjects = scene ? record(scene.objects) : null;
+  const objects = new Map<string, ProjectSceneObjectV1>();
+  if (!sceneObjects) {
+    issues.push('scene.objects must be an object.');
+  } else {
+    for (const [key, value] of Object.entries(sceneObjects)) {
+      const object = validateSceneObject(value, key, materialIds, issues);
+      if (object) objects.set(key, object);
+    }
+  }
+  const roots = scene?.rootObjectIds;
+  if (!Array.isArray(roots) || !roots.every((id) => isRuntimeId(id, 'object'))) {
+    issues.push('scene.rootObjectIds must contain object ids.');
+  } else {
+    const rootSet = new Set(roots);
+    if (rootSet.size !== roots.length)
+      issues.push('scene.rootObjectIds must not contain duplicates.');
+    for (const rootId of rootSet) {
+      const object = objects.get(rootId);
+      if (!object) issues.push(`scene root ${rootId} does not exist.`);
+      else if (object.parentId !== null)
+        issues.push(`scene root ${rootId} must not have a parent.`);
+    }
+    for (const object of objects.values()) {
+      if (object.parentId === null && !rootSet.has(object.id))
+        issues.push(`root object ${object.id} is missing from rootObjectIds.`);
+      if (object.parentId !== null && !objects.has(object.parentId))
+        issues.push(`object ${object.id} references missing parent ${object.parentId}.`);
+      const ancestors = new Set<string>([object.id]);
+      let parentId = object.parentId;
+      while (parentId !== null) {
+        if (ancestors.has(parentId)) {
+          issues.push(`scene hierarchy contains a cycle through ${object.id}.`);
+          break;
+        }
+        ancestors.add(parentId);
+        parentId = objects.get(parentId)?.parentId ?? null;
+      }
+    }
+  }
+  if (scene && scene.transformTool !== 'move' && scene.transformTool !== 'scale')
+    issues.push('scene.transformTool is invalid.');
+
+  const terrain = record(document.terrain);
+  if (terrain) {
+    if (terrain.kind !== 'flat') issues.push('terrain.kind is unsupported.');
+    if (
+      !Array.isArray(terrain.size) ||
+      terrain.size.length !== 2 ||
+      !terrain.size.every((value) => finiteNumber(value) && value > 0)
+    ) {
+      issues.push('terrain.size must contain two positive finite values.');
+    }
+    if (!finiteNumber(terrain.height)) issues.push('terrain.height must be finite.');
+  }
+
+  const scatter = record(document.scatter);
+  const scatterAssets = scatter ? record(scatter.assets) : null;
+  if (!scatterAssets) {
+    issues.push('scatter.assets must be an object.');
+  } else {
+    for (const [key, value] of Object.entries(scatterAssets)) {
+      const asset = record(value);
+      const path = `scatter.assets.${key}`;
+      if (!asset || !isRuntimeId(asset.id, 'scatter')) {
+        issues.push(`${path}.id is invalid.`);
+        continue;
+      }
+      if (asset.id !== key) issues.push(`${path}.id must match its record key.`);
+      if (typeof asset.name !== 'string' || !asset.name.trim())
+        issues.push(`${path}.name must be a non-empty string.`);
+      if (!validateGraph(asset.graph)) issues.push(`${path}.graph is invalid.`);
+    }
+    if (
+      !isRuntimeId(scatter?.activeAssetId, 'scatter') ||
+      !(scatter.activeAssetId in scatterAssets)
+    ) {
+      issues.push('scatter.activeAssetId must reference an existing asset.');
+    }
+  }
+
+  const environment = record(document.environment);
+  if (environment && !validateEnvironmentConfig(environment.config))
+    issues.push('environment.config is invalid.');
+
+  const cameras = record(document.cameras);
+  const cameraRecords = cameras ? record(cameras.cameras) : null;
+  if (!cameraRecords) {
+    issues.push('cameras.cameras must be an object.');
+  } else {
+    for (const [key, value] of Object.entries(cameraRecords)) {
+      const camera = record(value);
+      const path = `cameras.cameras.${key}`;
+      if (!camera || !isRuntimeId(camera.id, 'camera')) {
+        issues.push(`${path}.id is invalid.`);
+        continue;
+      }
+      if (camera.id !== key) issues.push(`${path}.id must match its record key.`);
+      if (typeof camera.name !== 'string' || !camera.name.trim())
+        issues.push(`${path}.name must be a non-empty string.`);
+      for (const property of ['alpha', 'beta', 'radius']) {
+        if (!finiteNumber(camera[property]))
+          issues.push(`${path}.${property} must be finite.`);
+      }
+      if (finiteNumber(camera.radius) && camera.radius <= 0)
+        issues.push(`${path}.radius must be positive.`);
+      if (!vector3(camera.target)) issues.push(`${path}.target is invalid.`);
+    }
+    if (
+      !isRuntimeId(cameras?.activeCameraId, 'camera') ||
+      !(cameras.activeCameraId in cameraRecords)
+    ) {
+      issues.push('cameras.activeCameraId must reference an existing camera.');
+    }
+  }
+
+  if (issues.length > 0) return { ok: false, issues };
+  return {
+    ok: true,
+    project: structuredClone(candidate as ProjectDocument),
+  };
+}

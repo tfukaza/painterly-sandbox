@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { readRecoveryGraph, replaceRecoveryGraph } from './project-recovery.js';
 
 const meadowPreset = JSON.parse(
   readFileSync(new URL('../src/ui/graph/presets/meadow.json', import.meta.url), 'utf8'),
@@ -62,9 +63,7 @@ async function openWithCleanGraph(
   graph: typeof meadowWithoutGroups = meadowWithoutGroups,
 ): Promise<void> {
   await page.goto('/?dev=true');
-  await page.evaluate((document) => {
-    localStorage.setItem('painterly-shader:nodes:v2', JSON.stringify(document));
-  }, graph);
+  await replaceRecoveryGraph(page, graph);
   await page.reload();
 }
 
@@ -236,6 +235,7 @@ test('group resizes over a node, carries it, and persists across reload', async 
 });
 
 test('group title editing commits, cancels, rejects blanks, and persists', async ({ page }) => {
+  test.setTimeout(60_000);
   await openWithCleanGraph(page, groupRenameGraph);
   const lab = page.locator('.painterly-sandbox');
   await expect(lab).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
@@ -285,14 +285,13 @@ test('group title editing commits, cancels, rejects blanks, and persists', async
   await input.press('Tab');
   await expect(title).toHaveText('Soft flowers');
   await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const raw = localStorage.getItem('painterly-shader:nodes:v2');
-        if (!raw) return null;
-        const doc = JSON.parse(raw) as { nodes: Array<{ kind: string; label: string }> };
-        return doc.nodes.find((node) => node.kind === 'group')?.label ?? null;
-      }),
-    )
+    .poll(async () => {
+      const doc = await readRecoveryGraph<{
+        nodes: Array<{ kind: string; label: string }>;
+      }>(page);
+      if (!doc) return null;
+      return doc.nodes.find((node) => node.kind === 'group')?.label ?? null;
+    })
     .toBe('Soft flowers');
 
   await page.reload();

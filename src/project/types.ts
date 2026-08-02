@@ -1,0 +1,129 @@
+import type { ShowcaseMaterialDefinition } from '../generator/showcase-material.js';
+import type { MeadowEnvironmentConfig } from '../ui/environment/types.js';
+import type { MeadowGraphDoc } from '../ui/graph/types.js';
+import type {
+  CameraId,
+  MaterialAssetId,
+  ProjectId,
+  ScatterAssetId,
+  SceneObjectId,
+} from './ids.js';
+
+export const PROJECT_DOCUMENT_VERSION = 1 as const;
+export const PROJECT_SCENE_VERSION = 1 as const;
+export const PROJECT_TERRAIN_VERSION = 1 as const;
+export const PROJECT_MATERIALS_VERSION = 1 as const;
+export const PROJECT_SCATTER_VERSION = 1 as const;
+export const PROJECT_ENVIRONMENT_VERSION = 1 as const;
+export const PROJECT_CAMERAS_VERSION = 1 as const;
+
+export type ProjectVector3 = [number, number, number];
+
+export interface ProjectTransformV1 {
+  position: ProjectVector3;
+  rotation: ProjectVector3;
+  scale: ProjectVector3;
+}
+
+export const BUILTIN_SCENE_OBJECT_KINDS = [
+  'editor-cube',
+  'rusting-relic',
+  'rusty-stop-sign',
+  'interaction-sphere',
+  'specular-sphere',
+  'specular-cube',
+  'specular-cylinder-vertical',
+  'specular-cylinder-horizontal',
+  'specular-train',
+] as const;
+
+export type BuiltinSceneObjectKind =
+  (typeof BUILTIN_SCENE_OBJECT_KINDS)[number];
+
+export interface ProjectMaterialSlotV1 {
+  slot: number;
+  materialId: MaterialAssetId;
+}
+
+export interface ProjectSceneObjectV1 {
+  id: SceneObjectId;
+  name: string;
+  parentId: SceneObjectId | null;
+  visible: boolean;
+  source: {
+    kind: 'builtin';
+    builtin: BuiltinSceneObjectKind;
+  };
+  transform: ProjectTransformV1;
+  materialSlots: ProjectMaterialSlotV1[];
+}
+
+export interface ProjectSceneV1 {
+  version: typeof PROJECT_SCENE_VERSION;
+  rootObjectIds: SceneObjectId[];
+  objects: Record<string, ProjectSceneObjectV1>;
+  transformTool: 'move' | 'scale';
+}
+
+export interface ProjectTerrainV1 {
+  version: typeof PROJECT_TERRAIN_VERSION;
+  kind: 'flat';
+  size: [number, number];
+  height: number;
+}
+
+export interface ProjectMaterialAssetV1 {
+  id: MaterialAssetId;
+  definition: ShowcaseMaterialDefinition;
+}
+
+export interface ProjectMaterialsV1 {
+  version: typeof PROJECT_MATERIALS_VERSION;
+  assets: Record<string, ProjectMaterialAssetV1>;
+}
+
+export interface ProjectScatterAssetV1 {
+  id: ScatterAssetId;
+  name: string;
+  graph: MeadowGraphDoc;
+}
+
+export interface ProjectScatterV1 {
+  version: typeof PROJECT_SCATTER_VERSION;
+  activeAssetId: ScatterAssetId;
+  assets: Record<string, ProjectScatterAssetV1>;
+}
+
+export interface ProjectEnvironmentV1 {
+  version: typeof PROJECT_ENVIRONMENT_VERSION;
+  config: MeadowEnvironmentConfig;
+}
+
+export interface ProjectCameraV1 {
+  id: CameraId;
+  name: string;
+  alpha: number;
+  beta: number;
+  radius: number;
+  target: ProjectVector3;
+}
+
+export interface ProjectCamerasV1 {
+  version: typeof PROJECT_CAMERAS_VERSION;
+  activeCameraId: CameraId;
+  cameras: Record<string, ProjectCameraV1>;
+}
+
+export interface ProjectDocumentV1 {
+  formatVersion: typeof PROJECT_DOCUMENT_VERSION;
+  id: ProjectId;
+  name: string;
+  scene: ProjectSceneV1;
+  terrain: ProjectTerrainV1;
+  materials: ProjectMaterialsV1;
+  scatter: ProjectScatterV1;
+  environment: ProjectEnvironmentV1;
+  cameras: ProjectCamerasV1;
+}
+
+export type ProjectDocument = ProjectDocumentV1;

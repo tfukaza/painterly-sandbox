@@ -100,6 +100,10 @@ test('showcase objects open a shared material editor and persist assignments', a
     'data-specular-cylinder-horizontal-material',
     'painterly-specular',
   );
+  await expect(lab).toHaveAttribute(
+    'data-specular-train-material',
+    'painterly-specular',
+  );
 
   await page.getByRole('button', { name: 'Debug tools' }).click();
   const effectsDebugView = page.getByRole('combobox', {
@@ -144,7 +148,7 @@ test('showcase objects open a shared material editor and persist assignments', a
   await expect(editor).toBeVisible();
   await expect(
     editor.getByRole('combobox', { name: 'Selected material object' }).locator('option'),
-  ).toHaveCount(4);
+  ).toHaveCount(5);
   await expect(editor.getByRole('button', { name: 'Save JSON file' })).toBeVisible();
   const reflectionBrightness = editor.getByRole('slider', { name: 'Reflection brightness' });
   const specularStrength = editor.getByRole('slider', { name: 'Specular strength' });
@@ -204,6 +208,7 @@ test('showcase objects open a shared material editor and persist assignments', a
         'specular-sphere': 'painterly-specular',
         'specular-cylinder-vertical': 'painterly-specular',
         'specular-cylinder-horizontal': 'painterly-specular',
+        'specular-train': 'painterly-specular',
       },
       materials: {
         'painterly-specular': {
@@ -358,6 +363,7 @@ test('screen-space border width survives camera zoom and device scaling', async 
       'specular-cube',
       'specular-cylinder-vertical',
       'specular-cylinder-horizontal',
+      'specular-train',
     ]) {
       await editor
         .getByRole('combobox', { name: 'Selected material object' })
