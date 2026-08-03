@@ -138,15 +138,16 @@ import {
   textureReferences,
 } from '../project/references.js';
 import { fingerprintProject } from '../project/fingerprint.js';
-import type {
-  ProjectPlaceableSceneSourceV1,
-  ProjectReflectionProbeSourceV1,
-  BuiltinPrimitiveMeshKind,
-  ProjectSceneV1,
-  ProjectTransformV1,
-  ProjectTerrainV1,
-  ProjectCamerasV1,
-  ProjectDocument,
+import {
+  DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
+  type ProjectPlaceableSceneSourceV1,
+  type ProjectReflectionProbeSourceV1,
+  type BuiltinPrimitiveMeshKind,
+  type ProjectSceneV1,
+  type ProjectTransformV1,
+  type ProjectTerrainV1,
+  type ProjectCamerasV1,
+  type ProjectDocument,
 } from '../project/types.js';
 
 import {
@@ -1376,7 +1377,7 @@ function addReflectionProbe(shape: 'sphere' | 'planar'): void {
     ? {
         kind: 'reflection-probe',
         shape: 'sphere',
-        radius: Math.max(currentProject().terrain.size[0], currentProject().terrain.size[1]) * 0.55,
+        radius: DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
         resolution: 256,
         priority: 0,
       }

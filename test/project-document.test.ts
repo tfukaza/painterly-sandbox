@@ -16,6 +16,7 @@ import {
 } from '../src/project/ids.js';
 import { migrateProjectDocument } from '../src/project/migrations.js';
 import {
+  DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
   PROJECT_DOCUMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
   PROJECT_SCENE_VERSION,
@@ -125,7 +126,7 @@ describe('versioned project document', () => {
       {
         kind: 'reflection-probe',
         shape: 'sphere',
-        radius: Math.hypot(128, 128) * 1.1,
+        radius: DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
         resolution: 256,
         priority: 0,
       },
@@ -205,7 +206,40 @@ describe('versioned project document', () => {
     if (!rejected.ok) assert.equal(rejected.code, 'unsupported-future-version');
   });
 
-  it('migrates v10 objects to automatic reflection selection and adds a terrain-sized probe', () => {
+  it('shrinks only the legacy terrain-sized default reflection probe', () => {
+    const legacy = createDefaultProject({ id: TEST_PROJECT_ID });
+    legacy.formatVersion = 15 as never;
+    const legacyProbe = legacy.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]!;
+    assert.equal(legacyProbe.source.kind, 'reflection-probe');
+    if (legacyProbe.source.kind !== 'reflection-probe' || legacyProbe.source.shape !== 'sphere') return;
+    legacyProbe.source.radius = Math.hypot(legacy.terrain.size[0] * 0.5, legacy.terrain.size[1] * 0.5) * 1.1;
+
+    const migrated = migrateProjectDocument(legacy);
+    assert.equal(migrated.ok, true);
+    if (!migrated.ok) return;
+    const migratedProbe = migrated.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]!;
+    assert.equal(migratedProbe.source.kind, 'reflection-probe');
+    if (migratedProbe.source.kind === 'reflection-probe' && migratedProbe.source.shape === 'sphere') {
+      assert.equal(migratedProbe.source.radius, DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS);
+    }
+
+    const custom = createDefaultProject({ id: TEST_PROJECT_ID });
+    custom.formatVersion = 15 as never;
+    const customProbe = custom.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]!;
+    assert.equal(customProbe.source.kind, 'reflection-probe');
+    if (customProbe.source.kind !== 'reflection-probe' || customProbe.source.shape !== 'sphere') return;
+    customProbe.source.radius = 42;
+    const preserved = migrateProjectDocument(custom);
+    assert.equal(preserved.ok, true);
+    if (!preserved.ok) return;
+    const preservedProbe = preserved.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]!;
+    assert.equal(preservedProbe.source.kind, 'reflection-probe');
+    if (preservedProbe.source.kind === 'reflection-probe' && preservedProbe.source.shape === 'sphere') {
+      assert.equal(preservedProbe.source.radius, 42);
+    }
+  });
+
+  it('migrates v10 objects to automatic reflection selection and adds a local probe', () => {
     const current = createDefaultProject({ id: TEST_PROJECT_ID });
     sculptTerrain(
       current.terrain,
@@ -244,7 +278,7 @@ describe('versioned project document', () => {
     assert.deepEqual(probe.source, {
       kind: 'reflection-probe',
       shape: 'sphere',
-      radius: Math.hypot(50, (maximumHeight - minimumHeight) * 0.5, 100) * 1.1,
+      radius: DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
       resolution: 256,
       priority: 0,
     });

@@ -9,6 +9,7 @@ import {
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
   PROJECT_TEXTURES_VERSION,
+  DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
   type ProjectDocument,
   type ProjectTerrainV1,
 } from './types.js';
@@ -639,6 +640,63 @@ const migrateV14ToV15: ProjectMigration = (source) => {
   return candidate;
 };
 
+function legacyDefaultProbeRadii(candidate: Record<string, unknown>): number[] {
+  const terrain = object(candidate.terrain);
+  const size = Array.isArray(terrain?.size) ? terrain.size : null;
+  if (!size || size.length !== 2) return [];
+  const width = size[0];
+  const depth = size[1];
+  if (
+    typeof width !== 'number' || !Number.isFinite(width) || width <= 0 ||
+    typeof depth !== 'number' || !Number.isFinite(depth) || depth <= 0
+  ) return [];
+
+  const radii = [Math.hypot(width * 0.5, depth * 0.5) * 1.1];
+  try {
+    const heights = terrainHeights(terrain as unknown as ProjectTerrainV1);
+    if (heights.length > 0) {
+      let minimumHeight = heights[0]!;
+      let maximumHeight = heights[0]!;
+      for (const height of heights) {
+        minimumHeight = Math.min(minimumHeight, height);
+        maximumHeight = Math.max(maximumHeight, height);
+      }
+      radii.push(Math.hypot(
+        width * 0.5,
+        (maximumHeight - minimumHeight) * 0.5,
+        depth * 0.5,
+      ) * 1.1);
+    }
+  } catch {
+    // Malformed terrain is preserved for validation; the flat legacy radius
+    // can still be recognized without decoding its heightfield.
+  }
+  return radii;
+}
+
+const migrateV15ToV16: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const objects = object(object(candidate.scene)?.objects);
+  const defaultProbe = objects
+    ? object(objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe])
+    : null;
+  const probeSource = object(defaultProbe?.source);
+  const radius = probeSource?.radius;
+  if (
+    probeSource?.kind === 'reflection-probe' &&
+    probeSource.shape === 'sphere' &&
+    typeof radius === 'number' &&
+    Number.isFinite(radius)
+  ) {
+    const wasGeneratedFromTerrain = legacyDefaultProbeRadii(candidate).some((legacyRadius) =>
+      Math.abs(radius - legacyRadius) <= Math.max(1e-6, legacyRadius * 1e-9)
+    );
+    if (wasGeneratedFromTerrain) probeSource.radius = DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS;
+  }
+  candidate.formatVersion = 16;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -655,6 +713,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [12, migrateV12ToV13],
   [13, migrateV13ToV14],
   [14, migrateV14ToV15],
+  [15, migrateV15ToV16],
 ]);
 
 export function migrateProjectDocument(

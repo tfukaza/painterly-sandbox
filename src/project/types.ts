@@ -14,7 +14,7 @@ import type {
   WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 15 as const;
+export const PROJECT_DOCUMENT_VERSION = 16 as const;
 export const PROJECT_SCENE_VERSION = 6 as const;
 export const PROJECT_TERRAIN_VERSION = 3 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;
@@ -64,6 +64,9 @@ export type ReflectionProbeResolution =
 export const PLANAR_REFLECTION_RESOLUTION_SCALES = [0.25, 0.5, 1] as const;
 export type PlanarReflectionResolutionScale =
   (typeof PLANAR_REFLECTION_RESOLUTION_SCALES)[number];
+
+/** Local default sized for the one-unit starter primitives, not the whole terrain. */
+export const DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS = 8;
 
 export type ProjectReflectionProbeSourceV1 =
   | {

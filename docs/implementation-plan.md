@@ -57,7 +57,7 @@ normal/ORM material channels and reusable subgraphs; multiple simultaneous
 particle instances; and offline deterministic rendering or additional output
 encoders.
 
-The current project format is v15. New projects represent the persisted
+The current project format is v16. New projects represent the persisted
 heightfield as a normal Terrain scene object alongside the default cube, while Cube, Sphere, and Cylinder are available as
 virtual built-in mesh assets with ordinary transform and material-slot behavior;
 the historical built-in scenery roster remains retired.
@@ -74,6 +74,9 @@ explicitly after sculpt passes so brush input never triggers a blocking
 full-graph rebuild. Small vegetation is calibrated against the one-unit starter
 primitives: grass blades are bounded to 0.125 world units and decorative ground
 cover to 0.1 world units, including migrated projects and growth variation. The
+default spherical reflection probe is an 8-unit local volume instead of a
+terrain-spanning fixture; legacy auto-generated defaults migrate without
+overwriting custom probe radii. The
 camera section persists named views, keyframe tracks, still
 settings, and WebM export settings.
 

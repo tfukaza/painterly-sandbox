@@ -29,6 +29,7 @@ import {
   PROJECT_MODELS_VERSION,
   PROJECT_SCATTER_VERSION,
   PROJECT_SCENE_VERSION,
+  DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
   type BuiltinSceneObjectKind,
   type ProjectDocument,
   type ProjectMaterialSlotV1,
@@ -70,7 +71,6 @@ function sceneObject(
 
 function createScene(
   worldEditor: WorldEditorState,
-  terrainSize: readonly [number, number],
 ): ProjectDocument['scene'] {
   const objects: Record<string, ProjectSceneObjectV1> = {};
   const add = (object: ProjectSceneObjectV1): void => {
@@ -122,7 +122,7 @@ function createScene(
     source: {
       kind: 'reflection-probe',
       shape: 'sphere',
-      radius: Math.hypot(terrainSize[0] * 0.5, terrainSize[1] * 0.5) * 1.1,
+      radius: DEFAULT_SPHERE_REFLECTION_PROBE_RADIUS,
       resolution: 256,
       priority: 0,
     },
@@ -165,7 +165,7 @@ export function createProjectFromCurrentState(
     formatVersion: PROJECT_DOCUMENT_VERSION,
     id: projectId,
     name: options.name?.trim() || 'Illustration Meadow',
-    scene: createScene(state.worldEditor, terrain.size),
+    scene: createScene(state.worldEditor),
     terrain,
     models: {
       version: PROJECT_MODELS_VERSION,
