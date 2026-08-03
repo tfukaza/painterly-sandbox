@@ -47,7 +47,7 @@ describe('meadow soundscape', () => {
   it('starts with a timeless, restrained category and per-sound mix', () => {
     assert.deepEqual(createDefaultMeadowSoundConfig(), {
       version: 2,
-      enabled: true,
+      enabled: false,
       masterVolume: 0.65,
       categories: {
         atmosphere: {

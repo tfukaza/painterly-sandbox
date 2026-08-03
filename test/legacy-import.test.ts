@@ -50,6 +50,8 @@ describe('legacy localStorage project import', () => {
   it('imports all four domains and converts material/scatter data to IBR', () => {
     const environment = createDefaultEnvironment();
     environment.lighting.sunAzimuth = 42;
+    environment.sound.enabled = true;
+    environment.sound.masterVolume = 0.43;
     const world = createDefaultWorldEditorState();
     world.cube.position = [3, 4, 5];
     const storage = new MemoryStorage({
@@ -69,6 +71,8 @@ describe('legacy localStorage project import', () => {
     ]);
     assert.equal(imported.project.scatter.assets[imported.project.scatter.activeAssetId]!.graph.version, 40);
     assert.equal(imported.project.environment.config.lighting.sunAzimuth, 42);
+    assert.equal(imported.project.environment.config.sound.enabled, false);
+    assert.equal(imported.project.environment.config.sound.masterVolume, 0.43);
     assert.deepEqual(imported.project.scene.objects['object:default-cube']!.transform.position, [3, 4, 5]);
     assert.equal(imported.project.materials.assets['material:ibr-glossy']!.name, 'Custom reflective paint');
     assert.equal(imported.project.materials.assets['material:ibr-diffuse']!.name, 'IBR Diffuse');

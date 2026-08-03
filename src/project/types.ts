@@ -14,7 +14,7 @@ import type {
   WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 16 as const;
+export const PROJECT_DOCUMENT_VERSION = 17 as const;
 export const PROJECT_SCENE_VERSION = 6 as const;
 export const PROJECT_TERRAIN_VERSION = 3 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;

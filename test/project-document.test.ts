@@ -239,6 +239,21 @@ describe('versioned project document', () => {
     }
   });
 
+  it('mutes migrated projects without clearing their authored sound mix', () => {
+    const legacy = createDefaultProject({ id: TEST_PROJECT_ID });
+    legacy.formatVersion = 16 as never;
+    legacy.environment.config.sound.enabled = true;
+    legacy.environment.config.sound.masterVolume = 0.37;
+    legacy.environment.config.sound.categories.wildlife.volume = 0.19;
+
+    const migrated = migrateProjectDocument(legacy);
+    assert.equal(migrated.ok, true);
+    if (!migrated.ok) return;
+    assert.equal(migrated.project.environment.config.sound.enabled, false);
+    assert.equal(migrated.project.environment.config.sound.masterVolume, 0.37);
+    assert.equal(migrated.project.environment.config.sound.categories.wildlife.volume, 0.19);
+  });
+
   it('migrates v10 objects to automatic reflection selection and adds a local probe', () => {
     const current = createDefaultProject({ id: TEST_PROJECT_ID });
     sculptTerrain(

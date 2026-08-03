@@ -697,6 +697,14 @@ const migrateV15ToV16: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV16ToV17: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const sound = object(object(object(candidate.environment)?.config)?.sound);
+  if (sound && typeof sound.enabled === 'boolean') sound.enabled = false;
+  candidate.formatVersion = 17;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -714,6 +722,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [13, migrateV13ToV14],
   [14, migrateV14ToV15],
   [15, migrateV15ToV16],
+  [16, migrateV16ToV17],
 ]);
 
 export function migrateProjectDocument(

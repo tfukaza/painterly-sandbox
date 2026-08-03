@@ -163,7 +163,7 @@ function level(volume: number, averageIntervalMinutes?: number): MeadowSoundLeve
 export function createDefaultMeadowSoundConfig(): MeadowSoundConfigV2 {
   return {
     version: 2,
-    enabled: true,
+    enabled: false,
     masterVolume: 0.65,
     categories: {
       atmosphere: { volume: 0.7, sounds: { meadow1: level(0.6), meadow2: level(0.19), wind: level(1) } },

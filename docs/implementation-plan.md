@@ -57,7 +57,7 @@ normal/ORM material channels and reusable subgraphs; multiple simultaneous
 particle instances; and offline deterministic rendering or additional output
 encoders.
 
-The current project format is v16. New projects represent the persisted
+The current project format is v17. New projects represent the persisted
 heightfield as a normal Terrain scene object alongside the default cube, while Cube, Sphere, and Cylinder are available as
 virtual built-in mesh assets with ordinary transform and material-slot behavior;
 the historical built-in scenery roster remains retired.
@@ -78,7 +78,8 @@ default spherical reflection probe is an 8-unit local volume instead of a
 terrain-spanning fixture; legacy auto-generated defaults migrate without
 overwriting custom probe radii. The
 camera section persists named views, keyframe tracks, still
-settings, and WebM export settings.
+settings, and WebM export settings. Audio is opt-in: new scenes, environment
+presets, and migrated projects begin muted while retaining their authored mix.
 
 ## Post-phase UI/UX overhaul track
 

@@ -125,7 +125,12 @@ export function importLegacyProjectState(
   const project = createProjectFromCurrentState(
     {
       graph: graph ?? createDefaultGraph(),
-      environment: environment ?? createDefaultEnvironment(),
+      environment: environment
+        ? {
+            ...environment,
+            sound: { ...environment.sound, enabled: false },
+          }
+        : createDefaultEnvironment(),
       worldEditor: worldEditor ?? createDefaultWorldEditorState(),
     },
     options,

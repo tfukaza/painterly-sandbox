@@ -50,7 +50,7 @@ test('Illustration Meadow tour is an isolated, cumulative fifteen-chapter story 
       ...Array(4).fill('finish'),
     ],
   );
-  assert.equal(tour.environment.sound.enabled, true);
+  assert.equal(tour.environment.sound.enabled, false);
   assert.equal(tour.chapters[0]?.title, 'Begin with a green plate');
   assert.equal(tour.chapters[0]?.kicker, '01 Foundation');
   assert.equal(

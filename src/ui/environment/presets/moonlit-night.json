@@ -43,7 +43,7 @@
     },
     "sound": {
       "version": 2,
-      "enabled": true,
+      "enabled": false,
       "masterVolume": 0.65,
       "categories": {
         "atmosphere": {
