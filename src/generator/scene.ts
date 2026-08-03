@@ -146,6 +146,8 @@ import {
   countForFieldDensity,
   flowerHeadHeight,
   foliagePlacementCounts,
+  MAX_GROUND_COVER_WORLD_HEIGHT,
+  scaleWithinWorldHeight,
   shaderVariantKey,
   type CompiledGrassLayer,
   type CompiledMeadow,
@@ -583,8 +585,13 @@ class PainterlyGroundCover {
       const x = config.cover.offsetX + (random() - 0.5) * config.cover.spread;
       const z = config.cover.offsetZ + (random() - 0.5) * config.cover.spread;
       const yaw = random() * Math.PI * 2;
-      const width = config.cover.width * scale;
-      const height = config.cover.height * scale;
+      const retainedScale = scaleWithinWorldHeight(
+        config.cover.height,
+        scale,
+        MAX_GROUND_COVER_WORLD_HEIGHT,
+      );
+      const width = config.cover.width * retainedScale;
+      const height = config.cover.height * retainedScale;
       const matrix = Matrix.Compose(
         new Vector3(width, height, width),
         Quaternion.FromEulerAngles(0, yaw, 0),

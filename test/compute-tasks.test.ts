@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import { computeOutputTransferables, executeComputeTask } from '../src/compute/tasks.js';
+import { MAX_GRASS_BLADE_WORLD_HEIGHT } from '../src/generator/config.js';
 import { compileGraph } from '../src/ui/graph/compile.js';
 import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 import { createDefaultEnvironment } from '../src/ui/environment/presets.js';
@@ -56,5 +58,13 @@ describe('compute worker tasks', () => {
     assert.equal(first.candidateCount, 16);
     assert.deepEqual(first.matrices, second.matrices);
     assert.equal(computeOutputTransferables(first).length, 6);
+    const scale = new Vector3();
+    for (let index = 0; index < first.accepted; index++) {
+      Matrix.FromArray(first.matrices, index * 16).decompose(scale);
+      assert.ok(
+        layer.models[0]!.params.height * scale.y <= MAX_GRASS_BLADE_WORLD_HEIGHT + 1e-6,
+        'blade growth must remain proportionate to one-unit starter primitives',
+      );
+    }
   });
 });

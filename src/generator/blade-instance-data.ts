@@ -5,7 +5,11 @@ import type {
   IllustrationGroundSettings,
   LightingSettings,
 } from './config.js';
-import { countForFieldDensity } from './config.js';
+import {
+  countForFieldDensity,
+  MAX_GRASS_BLADE_WORLD_HEIGHT,
+  scaleWithinWorldHeight,
+} from './config.js';
 import {
   bladeDensityProbability,
   bladeTiltRadians,
@@ -178,8 +182,18 @@ export function buildBladeInstanceData(input: BladeInstanceBuildInput): BladeIns
       : Math.atan2(tiltMap.r * 2 - 1, tiltMap.g * 2 - 1) + bladeDirectionJitter;
     const lean = specimen ? 0 : bladeTiltRadians(baseTilt, tiltMap.b, bladeTiltJitter);
     Quaternion.RotationYawPitchRollToRef(yaw, lean, 0, rotation);
-    const retainedHeightScale = Math.max(blade.growthMinimumHeightScale, scale * heightFactor);
-    scaleVector.set(scale, retainedHeightScale, scale);
+    const requestedHeightScale = Math.max(blade.growthMinimumHeightScale, scale * heightFactor);
+    const retainedHeightScale = scaleWithinWorldHeight(
+      model.height,
+      requestedHeightScale,
+      MAX_GRASS_BLADE_WORLD_HEIGHT,
+    );
+    const retainedWidthScale = scaleWithinWorldHeight(
+      model.height,
+      scale,
+      MAX_GRASS_BLADE_WORLD_HEIGHT,
+    );
+    scaleVector.set(retainedWidthScale, retainedHeightScale, retainedWidthScale);
     position.set(
       worldX,
       (specimen || !input.terrain ? 0 : sampleTerrainHeightfield(input.terrain, x, z)) + blade.groundOffset,

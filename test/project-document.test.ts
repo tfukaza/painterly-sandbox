@@ -33,6 +33,34 @@ import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 const TEST_PROJECT_ID = runtimeId('project', 'ibr-test');
 
 describe('versioned project document', () => {
+  it('migrates oversized small vegetation to the one-unit scene scale', () => {
+    const source = createDefaultProject({ id: TEST_PROJECT_ID }) as unknown as Record<string, any>;
+    source.formatVersion = 13;
+    const graph = source.scatter.assets[source.scatter.activeAssetId].graph;
+    const blade = graph.nodes.find((node: Record<string, any>) => node.kind === 'blade-model');
+    blade.params.height = 2;
+    blade.params.width = 0.2;
+    blade.params.topWidth = 0.02;
+    graph.globals.cover.height = 3;
+    graph.globals.cover.width = 6;
+    graph.globals.cover.groundOffset = -0.09;
+
+    const result = migrateProjectDocument(source);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    const migratedGraph = result.project.scatter.assets[result.project.scatter.activeAssetId]!.graph;
+    const migratedBlade = migratedGraph.nodes.find((node) => node.kind === 'blade-model');
+    assert.equal(migratedBlade?.kind, 'blade-model');
+    if (migratedBlade?.kind === 'blade-model') {
+      assert.equal(migratedBlade.params.height, 0.5);
+      assert.equal(migratedBlade.params.width, 0.05);
+      assert.equal(migratedBlade.params.topWidth, 0.005);
+    }
+    assert.equal(migratedGraph.globals.cover.height, 0.4);
+    assert.equal(migratedGraph.globals.cover.width, 0.8);
+    assert.ok(Math.abs(migratedGraph.globals.cover.groundOffset + 0.012) < 1e-9);
+  });
+
   it('migrates the previous default meadow color without overwriting custom paint colors', () => {
     const legacyDefault = createDefaultProject({ id: TEST_PROJECT_ID }) as unknown as Record<string, any>;
     legacyDefault.formatVersion = 12;

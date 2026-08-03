@@ -563,6 +563,47 @@ const migrateV12ToV13: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV13ToV14: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scatter = object(candidate.scatter);
+  const assets = scatter ? object(scatter.assets) : null;
+  if (assets) {
+    for (const assetValue of Object.values(assets)) {
+      const graph = object(object(assetValue)?.graph);
+      if (!graph) continue;
+      if (Array.isArray(graph.nodes)) {
+        for (const nodeValue of graph.nodes) {
+          const node = object(nodeValue);
+          const params = node?.kind === 'blade-model' ? object(node.params) : null;
+          if (!params) continue;
+          const authoredHeight = params?.height;
+          if (typeof authoredHeight !== 'number' || !Number.isFinite(authoredHeight) || authoredHeight <= 0.5)
+            continue;
+          const ratio = 0.5 / authoredHeight;
+          params.height = 0.5;
+          for (const key of ['width', 'topWidth']) {
+            const dimension = params[key];
+            if (typeof dimension === 'number' && Number.isFinite(dimension)) params[key] = dimension * ratio;
+          }
+        }
+      }
+      const cover = object(object(graph.globals)?.cover);
+      if (!cover) continue;
+      const coverHeight = cover?.height;
+      if (typeof coverHeight === 'number' && Number.isFinite(coverHeight) && coverHeight > 0.4) {
+        const ratio = 0.4 / coverHeight;
+        cover.height = 0.4;
+        for (const key of ['width', 'groundOffset']) {
+          const dimension = cover[key];
+          if (typeof dimension === 'number' && Number.isFinite(dimension)) cover[key] = dimension * ratio;
+        }
+      }
+    }
+  }
+  candidate.formatVersion = 14;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -577,6 +618,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [10, migrateV10ToV11],
   [11, migrateV11ToV12],
   [12, migrateV12ToV13],
+  [13, migrateV13ToV14],
 ]);
 
 export function migrateProjectDocument(
