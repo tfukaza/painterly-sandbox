@@ -7,6 +7,10 @@ import { Effect } from '@babylonjs/core/Materials/effect.js';
 import '@babylonjs/core/Shaders/ShadersInclude/instancesDeclaration.js';
 import '@babylonjs/core/Shaders/ShadersInclude/instancesVertex.js';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneFragment.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneFragmentDeclaration.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneVertex.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneVertexDeclaration.js';
 import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture.js';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
@@ -167,6 +171,7 @@ const SHRUB_CARD_CUTOUT = `
 
 const GROUND_VERTEX_SHADER = `
 precision highp float;
+#include<clipPlaneVertexDeclaration>
 attribute vec3 position;
 attribute vec2 uv;
 uniform mat4 world;
@@ -183,12 +188,14 @@ void main() {
   vWorldPos = worldPos.xyz;
   vUv = uv;
 ${PROP_SHADOW_VERTEX}
+  #include<clipPlaneVertex>
   gl_Position = worldViewProjection * vec4(position, 1.0);
 }
 `;
 
 const GROUND_FRAGMENT_SHADER = `
 precision highp float;
+#include<clipPlaneFragmentDeclaration>
 #include<${BAND_INCLUDE}>
 #include<${EDGE_BREAK_INCLUDE}>
 #include<${PROP_SHADOW_INCLUDE}>
@@ -209,6 +216,7 @@ uniform vec3 bandParams;
 uniform vec4 edgeBreakParams;
 uniform float illustrationDebugFactor;
 void main() {
+  #include<clipPlaneFragment>
   // The baked ground texture is stored in gamma space and this material skips
   // image processing, so the sampled paint is already display-ready.
   vec3 paint = texture2D(groundTexture, vUv).rgb;
@@ -240,6 +248,7 @@ void main() {
 
 const SHRUB_VERTEX_SHADER = `
 precision highp float;
+#include<clipPlaneVertexDeclaration>
 #include<${EDGE_BREAK_INCLUDE}>
 attribute vec3 position;
 attribute vec2 uv;
@@ -371,12 +380,14 @@ ${SHRUB_DENSITY_REJECT_VERTEX}
   vUv = uv;
   vCardRandom = shrubCardRandom;
 ${PROP_SHADOW_VERTEX}
+  #include<clipPlaneVertex>
   gl_Position = viewProjection * worldPos;
 }
 `;
 
 const SHRUB_FRAGMENT_SHADER = `
 precision highp float;
+#include<clipPlaneFragmentDeclaration>
 #include<${BAND_INCLUDE}>
 #include<${EDGE_BREAK_INCLUDE}>
 #include<${PROP_SHADOW_INCLUDE}>
@@ -401,6 +412,7 @@ uniform float propShadowStrength;
 // rgb: tint target, a: strength at tint-field white.
 uniform vec4 shrubTint;
 void main() {
+  #include<clipPlaneFragment>
   // Fluffy cutout: the wired card texture (1.0 neutral) times a radial
   // falloff from the dab center, bitten by the shared edge-break brush.
   // Each dab offsets the mask by its own random so no two repeat.
@@ -435,6 +447,7 @@ ${SHRUB_CARD_CUTOUT}
 // mask erosion as the camera orbits. Painted a flat bright highlight color.
 const SHRUB_LEAF_VERTEX_SHADER = `
 precision highp float;
+#include<clipPlaneVertexDeclaration>
 attribute vec3 position;
 attribute vec2 uv;
 attribute vec2 shrubCorner;
@@ -560,12 +573,14 @@ ${SHRUB_DENSITY_REJECT_VERTEX}
   vLeafRandom = shrubCardRandom;
   vLeafVisibility = vis;
 ${PROP_SHADOW_VERTEX}
+  #include<clipPlaneVertex>
   gl_Position = viewProjection * worldPos;
 }
 `;
 
 const SHRUB_LEAF_FRAGMENT_SHADER = `
 precision highp float;
+#include<clipPlaneFragmentDeclaration>
 #include<${PROP_SHADOW_INCLUDE}>
 varying vec2 vUv;
 varying float vLeafRandom;
@@ -578,6 +593,7 @@ uniform highp sampler2DShadow propShadowSampler;
 uniform vec2 propShadowMapSizeAndInverse;
 uniform float propShadowStrength;
 void main() {
+  #include<clipPlaneFragment>
   float vis = vLeafVisibility;
   // Independent leaf alpha field. Constant white is exactly neutral; noise
   // and authored masks can erode individual accents without affecting cards.
@@ -669,6 +685,7 @@ ${SHRUB_CARD_CUTOUT}
 
 const SHRUB_CORE_VERTEX_SHADER = `
 precision highp float;
+#include<clipPlaneVertexDeclaration>
 attribute vec3 position;
 attribute vec3 normal;
 attribute float shrubLobeIndex;
@@ -720,12 +737,14 @@ void main() {
   vShrubRoot = root;
   vLobeIndex = shrubLobeIndex;
 ${PROP_SHADOW_VERTEX}
+  #include<clipPlaneVertex>
   gl_Position = viewProjection * worldPos;
 }
 `;
 
 const SHRUB_CORE_FRAGMENT_SHADER = `
 precision highp float;
+#include<clipPlaneFragmentDeclaration>
 #include<${BAND_INCLUDE}>
 #include<${EDGE_BREAK_INCLUDE}>
 #include<${PROP_SHADOW_INCLUDE}>
@@ -760,6 +779,7 @@ uniform highp sampler2DShadow propShadowSampler;
 uniform vec2 propShadowMapSizeAndInverse;
 uniform float propShadowStrength;
 void main() {
+  #include<clipPlaneFragment>
   // The smooth normal is supplied by the resolved source mesh, so arbitrary
   // imported shapes and procedural capsules follow the same lighting path.
   // Lobe metadata remains responsible only for cluster-depth composition.
@@ -1165,8 +1185,13 @@ export class IllustrationGroundMaterial extends ShaderMaterial {
         'shadeNoiseTexture',
         PROP_SHADOW_SAMPLER,
       ],
+      useClipPlane: null,
     });
     this.setFloat('propShadowStrength', 1);
+    // Heightfield brushes can create slopes steeper than the current camera
+    // angle. Those triangles are still valid terrain, so do not cull them and
+    // expose the sky when their front face turns away from the camera.
+    this.backFaceCulling = false;
     this.setTexture('groundTexture', groundTexture);
     this.setTexture('terrainNormalTexture', terrainNormalTexture);
     this.setTexture('edgeBrushTexture', brushFallbackTexture(scene));
@@ -1245,6 +1270,7 @@ export class ShrubCoreMaterial extends ShaderMaterial {
         ...PROP_SHADOW_UNIFORMS,
       ],
       samplers: ['shrubGradientTexture', 'shadeNoiseTexture', PROP_SHADOW_SAMPLER],
+      useClipPlane: null,
     });
     this.setFloat('propShadowStrength', 1);
     this.setTexture('shrubGradientTexture', gradientTexture);
@@ -1369,6 +1395,7 @@ export class ShrubIllustrationMaterial extends ShaderMaterial {
         PROP_SHADOW_SAMPLER,
       ],
       needAlphaTesting: true,
+      useClipPlane: null,
     });
     this.setFloat('propShadowStrength', 1);
     this.backFaceCulling = false;
@@ -1602,6 +1629,7 @@ export class ShrubLeafMaterial extends ShaderMaterial {
       ],
       samplers: ['shrubLeafMaskTexture', PROP_SHADOW_SAMPLER],
       needAlphaTesting: true,
+      useClipPlane: null,
     });
     this.leafMaskFallback = whiteFallbackTexture(scene);
     this.setFloat('propShadowStrength', 1);

@@ -55,13 +55,18 @@ describe('runtime painterly object parity', () => {
     );
   });
 
-  it('wires imported runtime meshes through lazy probes and cleanup', () => {
+  it('wires runtime meshes through authored reflection sources and independent cleanup', () => {
     const scene = readFileSync('src/generator/scene.ts', 'utf8');
     assert.match(scene, /runtimePainterlyObjects = new Map/);
-    assert.match(scene, /new ReflectionProbe\([\s\S]*?256,[\s\S]*?probe\.attachToMesh\(anchor\)/);
+    assert.match(scene, /runtimeReflectionSources = new Map/);
+    assert.match(scene, /syncRuntimeReflectionSources[\s\S]*?new ReflectionProbe\(/);
+    assert.match(scene, /object\.source\.resolution,[\s\S]*?this\.scene/);
+    assert.doesNotMatch(scene, /probe\.attachToMesh\(/);
     assert.match(scene, /encodeSceneObjectIds\([\s\S]*?effectObjectIds/);
     assert.match(scene, /resources\.meshes\.set\(meshPlan\.mesh, bundle\)/);
     assert.match(scene, /registerMesh\([\s\S]*?bundle\.auxiliary[\s\S]*?bundle\.bloomSource/);
-    assert.match(scene, /removeObject\(objectId\)[\s\S]*?resources\.probe\.dispose\(\)/);
+    assert.match(scene, /disposeRuntimePainterlyObject[\s\S]*?source\.consumers\.delete\(objectId\)/);
+    assert.match(scene, /disposeRuntimeReflectionSource[\s\S]*?source\.probe\.dispose\(\)/);
+    assert.match(scene, /showcaseProbeRenderList[\s\S]*?source\.consumers[\s\S]*?excluded\.add\(mesh\)/);
   });
 });

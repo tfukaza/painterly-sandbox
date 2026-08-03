@@ -69,7 +69,7 @@ describe('legacy localStorage project import', () => {
     ]);
     assert.equal(imported.project.scatter.assets[imported.project.scatter.activeAssetId]!.graph.version, 40);
     assert.equal(imported.project.environment.config.lighting.sunAzimuth, 42);
-    assert.deepEqual(imported.project.scene.objects['object:editor-cube']!.transform.position, [3, 4, 5]);
+    assert.deepEqual(imported.project.scene.objects['object:default-cube']!.transform.position, [3, 4, 5]);
     assert.equal(imported.project.materials.assets['material:ibr-glossy']!.name, 'Custom reflective paint');
     assert.equal(imported.project.materials.assets['material:ibr-diffuse']!.name, 'IBR Diffuse');
     assert.ok(imported.project.materials.assets['material:ibr-specular']);

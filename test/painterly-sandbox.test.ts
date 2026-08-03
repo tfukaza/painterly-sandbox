@@ -285,7 +285,7 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.match(sceneSource, /clearGizmoOnEmptyPointerEvent = false/);
     assert.match(sceneSource, /makeHandleHoverObvious\(axis\.hoverMaterial\)/);
     assert.match(sceneSource, /emissiveColor = Color3\.FromHexString\('#fff000'\)/);
-    assert.match(sceneSource, /editorCubeGizmos\.isHovered \? 'grab' : ''/);
+    assert.match(sceneSource, /editorCubeGizmos\.isHovered \|\|\s*scalePlaneHandlesHovered/);
     assert.doesNotMatch(viewportSource, /pointerProbe|viewport-pointer-probe|data-pointer-/);
     assert.doesNotMatch(stylesSource, /\.viewport-pointer-probe\s*{/);
   });
@@ -477,6 +477,7 @@ describe('independent Painterly Sandbox experiment', () => {
   it('keeps segmented terrain-only deformation and wind in the IBR Grass shader', () => {
     const grassMaterial = fs.readFileSync('src/terrain/materials/ibr-grass-material.ts', 'utf8');
     const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+    const bladePlacement = fs.readFileSync('src/generator/blade-instance-data.ts', 'utf8');
     const viewportTools = fs.readFileSync('src/ui/ViewportToolRail.svelte', 'utf8');
     assert.match(grassMaterial, /export class IbrGrassMaterial extends ShaderMaterial/);
     assert.match(grassMaterial, /float segmentAngle = bladeBend\.x \* bladeSegmentAngleWeights/);
@@ -485,9 +486,12 @@ describe('independent Painterly Sandbox experiment', () => {
     assert.match(grassMaterial, /ilRotateAroundAxis/);
     assert.match(grassMaterial, /texture2D\(groundTexture, uv\)\.rgb/);
     assert.match(grassMaterial, /texture2D\(terrainNormalTexture, uv\)/);
+    assert.match(grassMaterial, /setGroundTexture\(texture: BaseTexture\)/);
+    assert.match(scene, /cover\.setGroundTexture\(this\.terrainSurfaceTexture\)/);
+    assert.match(scene, /this\.activeGroundPaintTexture\(\)/);
     assert.match(scene, /view-facing moves ribbon width but does/);
     assert.match(scene, /not rotate lighting normals/);
-    assert.match(scene, /seeded\(blade\.seed \^ 0x71d5e7 \^ layerSalt\)/);
+    assert.match(bladePlacement, /seeded\(blade\.seed \^ 0x71d5e7 \^ layerSalt\)/);
     assert.match(scene, /thinInstanceSetBuffer\('bladeBend', bendAndWind/);
     assert.match(scene, /setVerticesData\('bladeRowIndex'/);
     assert.match(scene, /CreateLineSystem\(\s*`blade-normal-debug:/);
@@ -504,14 +508,15 @@ describe('independent Painterly Sandbox experiment', () => {
 
   it('offers deterministic production specimens without persisting preview state', () => {
     const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+    const bladePlacement = fs.readFileSync('src/generator/blade-instance-data.ts', 'utf8');
     const app = fs.readFileSync('src/ui/App.svelte', 'utf8');
     const viewportTools = fs.readFileSync('src/ui/ViewportToolRail.svelte', 'utf8');
-    assert.match(scene, /const x = specimen \? 0/);
+    assert.match(bladePlacement, /const x = specimen \? 0/);
     assert.match(scene, /if \(specimen\) this\.placeSpecimen/);
-    assert.match(scene, /const yaw = specimen\s*\?\s*0/);
-    assert.match(scene, /const lean = specimen \? 0/);
-    assert.match(scene, /const heightFactor = specimen\s*\?\s*1/);
-    assert.match(scene, /bendAndWind\[bendAndWindOffset\] = specimen\s*\?\s*Math\.max\(0, Math\.min\(Math\.PI \/ 2, baseBend\)\)/);
+    assert.match(bladePlacement, /const yaw = specimen\s*\?\s*0/);
+    assert.match(bladePlacement, /const lean = specimen \? 0/);
+    assert.match(bladePlacement, /const heightFactor = specimen\s*\?\s*1/);
+    assert.match(bladePlacement, /bendAndWind\[bendAndWindOffset\] = specimen\s*\?\s*Math\.max\(0, Math\.min\(Math\.PI \/ 2, baseBend\)\)/);
     assert.match(scene, /this\.specimenViewFacing = specimen && viewFacingEnabled \? material\.viewFacing : 0/);
     assert.match(scene, /this\.camera\.alpha = layer\.kind === 'blades' \? -Math\.PI \/ 4/);
     assert.match(scene, /this\.camera\.beta = layer\.kind === 'blades' \? 1\.25/);
@@ -527,10 +532,12 @@ describe('independent Painterly Sandbox experiment', () => {
 
   it('uses only the node-authored ground expression without ground image or emission paths', () => {
     const scene = fs.readFileSync('src/generator/scene.ts', 'utf8');
+    const material = fs.readFileSync('src/generator/illustration-material.ts', 'utf8');
     assert.equal(fs.existsSync('src/generator/assets/terrain'), false);
     assert.equal(fs.existsSync('src/generator/terrain-plugin.ts'), false);
     assert.doesNotMatch(scene, /assets\/terrain|textureById|groundBounce/);
     assert.match(scene, /new IllustrationGroundMaterial/);
+    assert.match(material, /export class IllustrationGroundMaterial[\s\S]*?this\.backFaceCulling = false/);
   });
 
   it('keeps the viewport inside a persistent four-region editor shell', () => {

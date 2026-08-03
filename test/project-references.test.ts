@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createDefaultProject } from '../src/project/default-project.js';
-import { runtimeId } from '../src/project/ids.js';
+import { BUILTIN_SCENE_OBJECT_IDS, runtimeId } from '../src/project/ids.js';
 import { buildProjectAssetReferenceIndex } from '../src/project/references.js';
 
 describe('project asset references', () => {
@@ -10,7 +10,7 @@ describe('project asset references', () => {
     const materialId = runtimeId('material', 'paint');
     const modelId = runtimeId('model', 'tree');
     const textureId = runtimeId('texture', 'bark');
-    const cube = Object.values(project.scene.objects)[0]!;
+    const cube = project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!;
     cube.source = { kind: 'model', assetId: modelId };
     cube.materialSlots = [{ slot: 0, name: 'Bark', materialId }];
     project.materials.assets[materialId] = structuredClone(Object.values(project.materials.assets)[0]!);

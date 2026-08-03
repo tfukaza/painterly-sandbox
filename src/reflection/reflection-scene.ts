@@ -16,6 +16,11 @@ import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder.js';
 import { ReflectionProbe } from '@babylonjs/core/Probes/reflectionProbe.js';
 import { Scene } from '@babylonjs/core/scene.js';
 import { MEADOW_SKYBOX_CATALOG } from '../generator/skybox.js';
+import {
+  EDITOR_CAMERA_MAX_RADIUS,
+  EDITOR_CAMERA_VERTICAL_FOV,
+  cameraClipRangeForRadius,
+} from '../generator/camera-navigation.js';
 import { createIbrMaterialDefinition } from '../materials/ibr/presets.js';
 import {
   applyPainterlyBevelNormal,
@@ -81,14 +86,23 @@ export class ReflectionTestScene {
       new Vector3(0, SPHERE_DIAMETER / 2, 0),
       this.scene,
     );
+    camera.fov = EDITOR_CAMERA_VERTICAL_FOV;
+    const initialCameraClip = cameraClipRangeForRadius(camera.radius);
+    camera.minZ = initialCameraClip.near;
+    camera.maxZ = initialCameraClip.far;
     camera.lowerRadiusLimit = 8;
-    camera.upperRadiusLimit = 520;
+    camera.upperRadiusLimit = EDITOR_CAMERA_MAX_RADIUS;
     camera.lowerBetaLimit = 0.06;
     camera.upperBetaLimit = Math.PI / 2 - 0.015;
     camera.wheelPrecision = 1.8;
     camera.panningSensibility = 75;
     camera.attachControl(canvas, true);
     this.camera = camera;
+    this.scene.onBeforeRenderObservable.add(() => {
+      const cameraClip = cameraClipRangeForRadius(camera.radius);
+      camera.minZ = cameraClip.near;
+      camera.maxZ = cameraClip.far;
+    });
 
     const ambient = new HemisphericLight('ibr-reflection-lab-ambient', new Vector3(0, 1, 0), this.scene);
     ambient.intensity = AMBIENT_INTENSITY;

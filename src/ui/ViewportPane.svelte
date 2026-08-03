@@ -11,6 +11,13 @@ import type {
 import ViewportToolRail from './ViewportToolRail.svelte';
 import type { CameraId } from '../project/ids.js';
 import type { ProjectCamerasV1 } from '../project/types.js';
+import {
+  projectAssetDragKind,
+  readProjectAssetDrag,
+  type ProjectAssetDragPayload,
+} from './assets/drag.js';
+
+type TransformTool = 'select' | 'move' | 'rotate' | 'scale';
 
 export let canvas: HTMLCanvasElement;
 export let diagnostics: PainterlyShaderDiagnostics;
@@ -51,13 +58,63 @@ export let onKeyframeAdd: (time: number) => void;
 export let onKeyframeDelete: (id: string) => void;
 export let onRenderSettings: (update: Partial<ProjectCamerasV1['render']>) => void;
 export let onVideoExport: () => void;
+export let toolMode: TransformTool = 'select';
+export let transformToolsEnabled = false;
+export let onTransformTool: (tool: TransformTool) => void;
+export let onProjectAssetDrop: (
+  payload: ProjectAssetDragPayload,
+  clientX: number,
+  clientY: number,
+) => string;
+
+let assetDropKind: 'mesh' | 'material' | null = null;
+let assetDropMessage = '';
+let assetDropMessageTimer: number | null = null;
+
+function handleAssetDragOver(event: DragEvent): void {
+  const kind = projectAssetDragKind(event.dataTransfer);
+  if (kind !== 'builtin' && kind !== 'model' && kind !== 'material') return;
+  event.preventDefault();
+  assetDropKind = kind === 'material' ? 'material' : 'mesh';
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+}
+
+function handleAssetDragLeave(event: DragEvent): void {
+  if (event.relatedTarget instanceof Node && event.currentTarget instanceof Node &&
+    event.currentTarget.contains(event.relatedTarget)) return;
+  assetDropKind = null;
+}
+
+function handleAssetDrop(event: DragEvent): void {
+  const payload = readProjectAssetDrag(event.dataTransfer);
+  assetDropKind = null;
+  if (!payload || (payload.kind !== 'builtin' && payload.kind !== 'model' && payload.kind !== 'material'))
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  assetDropMessage = onProjectAssetDrop(payload, event.clientX, event.clientY);
+  if (assetDropMessageTimer !== null) window.clearTimeout(assetDropMessageTimer);
+  assetDropMessageTimer = window.setTimeout(() => (assetDropMessage = ''), 2600);
+}
 </script>
 
-<section class="viewport" aria-label="Terrain preview">
+<section class:asset-drop-active={assetDropKind !== null} class="viewport" aria-label="Terrain preview" on:dragover={handleAssetDragOver} on:dragleave={handleAssetDragLeave} on:drop={handleAssetDrop}>
   <canvas
     bind:this={canvas}
     aria-label="Rendered terrain preview"
+    aria-describedby="viewport-camera-help"
+    aria-keyshortcuts="F Home"
+    tabindex="0"
   ></canvas>
+  {#if assetDropKind}
+    <div class="viewport-asset-drop" aria-hidden="true">
+      <strong>{assetDropKind === 'material' ? 'Apply material' : 'Place mesh'}</strong>
+      <span>{assetDropKind === 'material' ? 'Drop directly on an object' : 'Drop anywhere on the terrain'}</span>
+    </div>
+  {/if}
+  {#if assetDropMessage}
+    <p class="viewport-drop-message" role="status">{assetDropMessage}</p>
+  {/if}
   {#if !tourMode}
     <ViewportToolRail
     {diagnostics}
@@ -86,6 +143,9 @@ export let onVideoExport: () => void;
     {onRunProfiler}
     {onToggleSoak}
     {onCopySoak}
+    {toolMode}
+    {transformToolsEnabled}
+    {onTransformTool}
     {cameras}
     {videoLabel}
     {onCameraCreate}
@@ -98,6 +158,6 @@ export let onVideoExport: () => void;
     {onRenderSettings}
     {onVideoExport}
     />
-    <p class="viewport-help">{previewState.layerId ? 'Specimen · Drag to orbit · Scroll to inspect the production mesh and shader' : 'Drag to rotate · Scroll to zoom'}</p>
+    <p id="viewport-camera-help" class="viewport-help">L-drag orbit · M-drag / Shift+drag pan · Wheel zoom · RMB+WASD/QE fly · F focus · Home frame all</p>
   {/if}
 </section>

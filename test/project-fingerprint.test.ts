@@ -9,7 +9,7 @@ describe('project durable-state fingerprint', () => {
     const project = createDefaultProject();
     const baseline = fingerprintProject(project);
     assert.equal(fingerprintProject(structuredClone(project)), baseline);
-    const cube = project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!;
+    const cube = project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!;
     const originalX = cube.transform.position[0];
     cube.transform.position[0] = originalX + 4;
     assert.notEqual(fingerprintProject(project), baseline);

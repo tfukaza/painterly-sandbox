@@ -10,10 +10,16 @@ import {
   PROJECT_TERRAIN_VERSION,
   PROJECT_TEXTURES_VERSION,
   type ProjectDocument,
+  type ProjectTerrainV1,
 } from './types.js';
 import { createMaterialGraph } from '../materials/graph.js';
 import { validateProjectDocument } from './validate.js';
-import { createDefaultTerrain } from '../terrain/heightfield.js';
+import {
+  DEFAULT_MEADOW_SURFACE_COLOR,
+  createDefaultTerrain,
+  terrainHeights,
+} from '../terrain/heightfield.js';
+import { BUILTIN_SCENE_OBJECT_IDS, DEFAULT_TERRAIN_LAYER_IDS } from './ids.js';
 import {
   migrateLegacyMaterialDefinition,
   migrateLegacyMaterialGraph,
@@ -341,6 +347,222 @@ const migrateV8ToV9: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV9ToV10: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scene = object(candidate.scene);
+  const objects = scene ? object(scene.objects) : null;
+  if (scene && objects) {
+    const idChanges = new Map<string, string>();
+    for (const [id, value] of Object.entries(objects)) {
+      const sceneObject = object(value);
+      const sourceValue = sceneObject ? object(sceneObject.source) : null;
+      if (!sceneObject || sourceValue?.kind !== 'builtin' || sourceValue.builtin !== 'editor-cube')
+        continue;
+
+      sourceValue.builtin = 'cube';
+      if (!Array.isArray(sceneObject.materialSlots) || sceneObject.materialSlots.length === 0) {
+        sceneObject.materialSlots = [{
+          slot: 0,
+          name: 'Material',
+          materialId: 'material:ibr-diffuse',
+        }];
+      }
+      if (id !== 'object:editor-cube') continue;
+      let targetId = 'object:default-cube';
+      let suffix = 2;
+      while (objects[targetId] && targetId !== id) targetId = `object:default-cube-${suffix++}`;
+      sceneObject.id = targetId;
+      idChanges.set(id, targetId);
+    }
+
+    for (const [sourceId, targetId] of idChanges) {
+      objects[targetId] = objects[sourceId];
+      delete objects[sourceId];
+    }
+    for (const value of Object.values(objects)) {
+      const sceneObject = object(value);
+      if (sceneObject && typeof sceneObject.parentId === 'string')
+        sceneObject.parentId = idChanges.get(sceneObject.parentId) ?? sceneObject.parentId;
+    }
+    if (Array.isArray(scene.rootObjectIds)) {
+      scene.rootObjectIds = scene.rootObjectIds.map((id) =>
+        typeof id === 'string' ? idChanges.get(id) ?? id : id,
+      );
+    }
+  }
+  candidate.formatVersion = 10;
+  return candidate;
+};
+
+const migrateV10ToV11: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scene = object(candidate.scene);
+  const objects = scene ? object(scene.objects) : null;
+  if (scene) scene.version = PROJECT_SCENE_VERSION;
+  if (scene && objects) {
+    for (const value of Object.values(objects)) {
+      const sceneObject = object(value);
+      if (sceneObject) sceneObject.reflectionSourceId = null;
+    }
+
+    const hasReflectionProbe = Object.values(objects).some((value) => {
+      const sourceValue = object(object(value)?.source);
+      return sourceValue?.kind === 'reflection-probe';
+    });
+    if (!hasReflectionProbe) {
+      const terrain = object(candidate.terrain);
+      const size = Array.isArray(terrain?.size) ? terrain.size : [];
+      const width = typeof size[0] === 'number' && Number.isFinite(size[0]) && size[0] > 0
+        ? size[0]
+        : 256;
+      const depth = typeof size[1] === 'number' && Number.isFinite(size[1]) && size[1] > 0
+        ? size[1]
+        : 256;
+      let minimumHeight = 0;
+      let maximumHeight = 0;
+      try {
+        const heights = terrainHeights(terrain as unknown as ProjectTerrainV1);
+        if (heights.length > 0) {
+          minimumHeight = heights[0]!;
+          maximumHeight = heights[0]!;
+          for (const height of heights) {
+            minimumHeight = Math.min(minimumHeight, height);
+            maximumHeight = Math.max(maximumHeight, height);
+          }
+        }
+      } catch {
+        // The final validator will report malformed terrain storage. Bounds use
+        // the flat-terrain fallback so migration itself remains forward-only.
+      }
+      const centerHeight = (minimumHeight + maximumHeight) * 0.5;
+      const halfHeight = (maximumHeight - minimumHeight) * 0.5;
+      let id = BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe as string;
+      let suffix = 2;
+      while (objects[id]) id = `object:default-reflection-probe-${suffix++}`;
+      const rootIds = Array.isArray(scene.rootObjectIds) ? scene.rootObjectIds : [];
+      objects[id] = {
+        id,
+        name: 'Reflection Probe',
+        parentId: null,
+        order: rootIds.length,
+        visible: true,
+        source: {
+          kind: 'reflection-probe',
+          shape: 'sphere',
+          radius: Math.hypot(width * 0.5, halfHeight, depth * 0.5) * 1.1,
+          resolution: 256,
+          priority: 0,
+        },
+        reflectionSourceId: null,
+        transform: {
+          position: [0, centerHeight, 0],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+        },
+        materialSlots: [],
+      };
+      rootIds.push(id);
+      scene.rootObjectIds = rootIds;
+    }
+  }
+  candidate.formatVersion = 11;
+  return candidate;
+};
+
+const migrateV11ToV12: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const terrain = object(candidate.terrain);
+  const terrainSize = Array.isArray(terrain?.size) ? terrain.size : [256, 256];
+  const terrainWidth = typeof terrainSize[0] === 'number' && Number.isFinite(terrainSize[0])
+    ? Math.max(0.01, terrainSize[0])
+    : 256;
+  if (terrain) {
+    terrain.version = PROJECT_TERRAIN_VERSION;
+    if (Array.isArray(terrain.surfaceLayers)) {
+      for (const value of terrain.surfaceLayers) {
+        const layer = object(value);
+        if (!layer) continue;
+        const legacyRepeats = typeof layer.uvScale === 'number' && Number.isFinite(layer.uvScale)
+          ? Math.max(0.1, layer.uvScale)
+          : 10;
+        if (typeof layer.tileSize !== 'number' || !Number.isFinite(layer.tileSize))
+          layer.tileSize = terrainWidth / legacyRepeats;
+        if (layer.purpose !== 'grass' && layer.purpose !== 'shrubs') layer.purpose = 'surface';
+        delete layer.uvScale;
+      }
+    }
+  }
+
+  const scene = object(candidate.scene);
+  const objects = scene ? object(scene.objects) : null;
+  if (scene) scene.version = PROJECT_SCENE_VERSION;
+  if (scene && objects) {
+    const terrainIds = Object.entries(objects)
+      .filter(([, value]) => object(object(value)?.source)?.kind === 'terrain')
+      .map(([id]) => id);
+    if (terrainIds.length === 0) {
+      const id = BUILTIN_SCENE_OBJECT_IDS.terrain;
+      objects[id] = {
+        id,
+        name: 'Terrain',
+        parentId: null,
+        order: 0,
+        visible: true,
+        source: { kind: 'terrain' },
+        reflectionSourceId: null,
+        transform: {
+          position: [0, 0, 0],
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+        },
+        materialSlots: [],
+      };
+      terrainIds.push(id);
+    }
+    const rootIds = Array.isArray(scene.rootObjectIds)
+      ? scene.rootObjectIds.filter((id): id is string => typeof id === 'string' && Boolean(objects[id]))
+      : [];
+    for (const id of terrainIds) {
+      const terrainObject = object(objects[id]);
+      if (terrainObject) {
+        terrainObject.parentId = null;
+        terrainObject.reflectionSourceId = null;
+        terrainObject.materialSlots = [];
+      }
+    }
+    const terrainSet = new Set(terrainIds);
+    scene.rootObjectIds = [
+      ...terrainIds,
+      ...rootIds.filter((id) => !terrainSet.has(id)),
+    ];
+    (scene.rootObjectIds as string[]).forEach((rootId, order) => {
+      const rootObjectRecord = object(objects[rootId]);
+      if (rootObjectRecord) rootObjectRecord.order = order;
+    });
+  }
+  candidate.formatVersion = 12;
+  return candidate;
+};
+
+const migrateV12ToV13: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const terrain = object(candidate.terrain);
+  if (terrain && Array.isArray(terrain.surfaceLayers)) {
+    for (const value of terrain.surfaceLayers) {
+      const layer = object(value);
+      if (
+        layer?.id === DEFAULT_TERRAIN_LAYER_IDS.meadow &&
+        typeof layer.color === 'string' &&
+        layer.color.toLowerCase() === '#668b45'
+      ) {
+        layer.color = DEFAULT_MEADOW_SURFACE_COLOR;
+      }
+    }
+  }
+  candidate.formatVersion = 13;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -351,6 +573,10 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [6, migrateV6ToV7],
   [7, migrateV7ToV8],
   [8, migrateV8ToV9],
+  [9, migrateV9ToV10],
+  [10, migrateV10ToV11],
+  [11, migrateV11ToV12],
+  [12, migrateV12ToV13],
 ]);
 
 export function migrateProjectDocument(

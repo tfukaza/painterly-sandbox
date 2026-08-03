@@ -6,10 +6,7 @@ import {
   type ProjectSceneV1,
 } from '../project/types.js';
 import { childObjectIds } from '../project/scene-operations.js';
-import {
-  TERRAIN_SELECTION_ID,
-  type WorkspaceSelectionId,
-} from './workspace/store.js';
+import type { WorkspaceSelectionId } from './workspace/store.js';
 import Icon from './Icon.svelte';
 
 interface OutlinerRow {
@@ -29,6 +26,8 @@ export let onGroup: () => void;
 export let onUngroup: () => void;
 export let onMove: (direction: -1 | 1) => void;
 export let onReparent: (parentId: SceneObjectId | null) => void;
+export let onAddReflectionProbe: (shape: 'sphere' | 'planar') => void;
+export let onFrame: (target: WorkspaceSelectionId | null) => void;
 
 let collapsedIds = new Set<SceneObjectId>();
 let contextMenu: { objectId: SceneObjectId; x: number; y: number } | null = null;
@@ -61,11 +60,17 @@ function toggleExpanded(id: SceneObjectId): void {
 
 function objectKind(object: ProjectSceneObjectV1): string {
   if (object.source.kind === 'group') return 'group';
+  if (object.source.kind === 'terrain') return 'heightfield';
+  if (object.source.kind === 'reflection-probe')
+    return object.source.shape === 'sphere' ? 'reflection probe' : 'planar reflection';
   return object.source.kind === 'builtin' ? object.source.builtin : 'model';
 }
 
-function objectIcon(object: ProjectSceneObjectV1): 'folder-open' | 'box' {
+function objectIcon(object: ProjectSceneObjectV1): 'folder-open' | 'box' | 'terrain' | 'circle' | 'material' {
   if (object.source.kind === 'group') return 'folder-open';
+  if (object.source.kind === 'terrain') return 'terrain';
+  if (object.source.kind === 'reflection-probe')
+    return object.source.shape === 'sphere' ? 'circle' : 'material';
   return 'box';
 }
 
@@ -83,7 +88,7 @@ async function openContextMenu(event: MouseEvent, objectId: SceneObjectId): Prom
   contextMenu = {
     objectId,
     x: Math.max(8, Math.min(event.clientX, window.innerWidth - 208)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 258)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 292)),
   };
   await tick();
   contextMenuElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
@@ -116,6 +121,10 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 
 <aside class="editor-panel outliner-pane" aria-label="Outliner">
   <h2 class="visually-hidden">Scene</h2>
+  <div class="outliner-add-row" aria-label="Add scene reflection source">
+    <button title="Add sphere reflection probe" on:click={() => onAddReflectionProbe('sphere')}><Icon name="circle" /> Sphere Probe</button>
+    <button title="Add planar reflection" on:click={() => onAddReflectionProbe('planar')}><Icon name="material" /> Planar Mirror</button>
+  </div>
   <div
     class="outliner-tree"
     role="tree"
@@ -128,19 +137,6 @@ function handleWindowKeydown(event: KeyboardEvent): void {
       onReparent(null);
     }}
   >
-    <button
-      class:selected={selectedIds.includes(TERRAIN_SELECTION_ID)}
-      class="outliner-row terrain-row"
-      role="treeitem"
-      aria-label="Terrain"
-      aria-selected={selectedIds.includes(TERRAIN_SELECTION_ID)}
-      on:click={(event) => onSelect(TERRAIN_SELECTION_ID, event)}
-    >
-      <span class="outliner-disclosure" aria-hidden="true"><Icon name="terrain" /></span>
-      <span class="outliner-name">Terrain</span>
-      <span class="outliner-kind">heightfield</span>
-    </button>
-
     {#each rows as row (row.object.id)}
       <div
         class:selected={selectedIds.includes(row.object.id)}
@@ -152,6 +148,7 @@ function handleWindowKeydown(event: KeyboardEvent): void {
         aria-level={row.depth + 1}
         aria-expanded={row.hasChildren ? row.expanded : undefined}
         aria-selected={selectedIds.includes(row.object.id)}
+        aria-keyshortcuts="F"
         style={`--outliner-depth: ${row.depth}`}
         draggable="true"
         on:dragstart={(event) => {
@@ -169,6 +166,7 @@ function handleWindowKeydown(event: KeyboardEvent): void {
           onReparent(row.object.id);
         }}
         on:click={(event) => onSelect(row.object.id, event)}
+        on:dblclick={() => onFrame(row.object.id)}
         on:contextmenu={(event) => void openContextMenu(event, row.object.id)}
         on:keydown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -206,6 +204,8 @@ function handleWindowKeydown(event: KeyboardEvent): void {
     aria-label={`${scene.objects[contextMenu.objectId]?.name ?? 'Scene object'} actions`}
     style={`left: ${contextMenu.x}px; top: ${contextMenu.y}px`}
   >
+    <button role="menuitem" on:click={() => runContextAction(() => onFrame(null))}><Icon name="camera" /><span>Frame selection</span><kbd>F</kbd></button>
+    <div class="editor-context-menu-separator" role="separator"></div>
     <button role="menuitem" on:click={() => runContextAction(onDuplicate)}><Icon name="copy" /><span>Duplicate</span><kbd>⌘D</kbd></button>
     <button role="menuitem" on:click={() => runContextAction(onGroup)}><Icon name="group" /><span>Group selection</span><kbd>⌘G</kbd></button>
     <button role="menuitem" disabled={!canUngroup} on:click={() => runContextAction(onUngroup)}><Icon name="ungroup" /><span>Ungroup</span></button>

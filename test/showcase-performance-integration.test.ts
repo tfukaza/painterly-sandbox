@@ -30,15 +30,16 @@ describe('runtime painterly performance integration', () => {
     assert.doesNotMatch(sceneSource, /SHOWCASE_OBJECT_IDS|showcaseMeshes\[/);
   });
 
-  it('allocates and disposes probes only for imported painterly objects', () => {
+  it('allocates authored probe targets independently from painterly consumers', () => {
     assert.match(
       sceneSource,
-      /ensureRuntimePainterlyObject[\s\S]*?new ReflectionProbe/,
+      /syncRuntimeReflectionSources[\s\S]*?new ReflectionProbe/,
     );
     assert.match(
       sceneSource,
-      /disposeRuntimePainterlyObject[\s\S]*?resources\.probe\.dispose\(\)/,
+      /disposeRuntimeReflectionSource[\s\S]*?source\.probe\.dispose\(\)/,
     );
+    assert.doesNotMatch(sceneSource, /probe\.attachToMesh\(/);
     assert.match(
       sceneSource,
       /this\.showcaseProbeScheduler\?\.tick\(\);\s*this\.scene\.render\(\)/,

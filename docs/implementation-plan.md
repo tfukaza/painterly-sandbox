@@ -57,17 +57,21 @@ normal/ORM material channels and reusable subgraphs; multiple simultaneous
 particle instances; and offline deterministic rendering or additional output
 encoders.
 
-The current project format is v9. New projects keep the terrain
-and lightweight editor cube, while Cube, Sphere, and Cylinder are available as
+The current project format is v12. New projects represent the persisted
+heightfield as a normal Terrain scene object alongside the default cube, while Cube, Sphere, and Cylinder are available as
 virtual built-in mesh assets with ordinary transform and material-slot behavior;
 the historical built-in scenery roster remains retired.
 reusable example GLBs are source-only inputs that must be imported into a
 project before placement. Terrain uses a 129² persisted heightfield
 split into 32-cell render chunks, with byte splat/hole fields, textured surface
-layers, three-level mesh LOD, and regional water bodies. Particle graphs are
-named library assets and every vegetation placement path samples the authored
-heightfield; dense scenes reproject explicitly after sculpt passes so brush
-input never triggers a blocking full-graph rebuild. The camera section persists named views, keyframe tracks, still
+paints, three-level mesh LOD, and regional water bodies. Its scene transform
+moves and scales the rendered chunks without changing paint texture size:
+terrain textures are tiled in world-space meters. Paint masks can drive the
+surface alone or gate grass and shrub placement, and the editor supports both
+brush strokes and persisted box stamps. Particle density follows effective
+terrain area so resizing does not thin out vegetation. Dense scenes reproject
+explicitly after sculpt passes so brush input never triggers a blocking
+full-graph rebuild. The camera section persists named views, keyframe tracks, still
 settings, and WebM export settings.
 
 ## Post-phase UI/UX overhaul track

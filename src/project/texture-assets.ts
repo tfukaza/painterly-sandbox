@@ -32,6 +32,33 @@ function validateMagic(bytes: Uint8Array, mimeType: ProjectTextureAssetV1['mimeT
   }
 }
 
+export function createTextureAssetFromBytes(
+  fileName: string,
+  mimeType: ProjectTextureAssetV1['mimeType'],
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+  options: { idFactory?: () => TextureAssetId; existingNames?: readonly string[] } = {},
+): ProjectTextureAssetV1 {
+  if (!TEXTURE_MIME_TYPES.includes(mimeType))
+    throw new Error('Choose a PNG, JPEG, or WebP texture.');
+  if (bytes.byteLength > MAX_IMPORTED_TEXTURE_BYTES)
+    throw new Error('Textures must be 32 MB or smaller.');
+  if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0)
+    throw new Error('Texture dimensions must be positive integers.');
+  validateMagic(bytes, mimeType);
+  return {
+    id: (options.idFactory ?? createTextureAssetId)(),
+    name: uniqueName(textureName(fileName), options.existingNames ?? []),
+    fileName: fileName.split(/[\\/]/).at(-1) || 'texture',
+    mimeType,
+    byteLength: bytes.byteLength,
+    width,
+    height,
+    contentBase64: bytesToBase64(bytes),
+  };
+}
+
 export function validateStoredTextureAsset(asset: ProjectTextureAssetV1): void {
   if (!TEXTURE_MIME_TYPES.includes(asset.mimeType)) throw new Error('Texture MIME type is unsupported.');
   const bytes = base64ToBytes(asset.contentBase64);
@@ -52,18 +79,15 @@ export async function createTextureAssetFromFile(
   }
   if (file.size > MAX_IMPORTED_TEXTURE_BYTES) throw new Error('Textures must be 32 MB or smaller.');
   const bytes = new Uint8Array(await file.arrayBuffer());
-  validateMagic(bytes, file.type as ProjectTextureAssetV1['mimeType']);
   const bitmap = await createImageBitmap(file);
-  const asset: ProjectTextureAssetV1 = {
-    id: (options.idFactory ?? createTextureAssetId)(),
-    name: uniqueName(textureName(file.name), options.existingNames ?? []),
-    fileName: file.name.split(/[\\/]/).at(-1) || 'texture',
-    mimeType: file.type as ProjectTextureAssetV1['mimeType'],
-    byteLength: bytes.byteLength,
-    width: bitmap.width,
-    height: bitmap.height,
-    contentBase64: bytesToBase64(bytes),
-  };
+  const asset = createTextureAssetFromBytes(
+    file.name,
+    file.type as ProjectTextureAssetV1['mimeType'],
+    bytes,
+    bitmap.width,
+    bitmap.height,
+    options,
+  );
   bitmap.close();
   return asset;
 }

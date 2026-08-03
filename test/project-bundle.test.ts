@@ -11,6 +11,7 @@ import { createDefaultProject } from '../src/project/default-project.js';
 import { runtimeId } from '../src/project/ids.js';
 import { createModelAssetFromBytes } from '../src/project/model-assets.js';
 import { createModelSceneObject } from '../src/project/scene-operations.js';
+import { PROJECT_DOCUMENT_VERSION } from '../src/project/types.js';
 
 function glbBytes(byteLength = 4096): Uint8Array {
   const bytes = new Uint8Array(byteLength);
@@ -109,7 +110,7 @@ describe('portable Painterly project bundles', () => {
     });
     const decoded = decodeProjectBundle(legacy);
     assert.equal(decoded.migratedFrom, 7);
-    assert.equal(decoded.project.formatVersion, 9);
+    assert.equal(decoded.project.formatVersion, PROJECT_DOCUMENT_VERSION);
     assert.equal(decoded.project.materials.version, 3);
   });
 

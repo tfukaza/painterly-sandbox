@@ -109,7 +109,10 @@ export function createAssetFolderId(): AssetFolderId {
 }
 
 export const BUILTIN_SCENE_OBJECT_IDS = {
+  terrain: runtimeId('object', 'terrain'),
   editorCube: runtimeId('object', 'editor-cube'),
+  defaultCube: runtimeId('object', 'default-cube'),
+  defaultReflectionProbe: runtimeId('object', 'default-reflection-probe'),
   primitiveCubeTemplate: runtimeId('object', 'primitive-cube-template'),
   primitiveSphereTemplate: runtimeId('object', 'primitive-sphere-template'),
   primitiveCylinderTemplate: runtimeId('object', 'primitive-cylinder-template'),

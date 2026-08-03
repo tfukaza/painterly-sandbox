@@ -7,6 +7,7 @@ import { isIbrSurfaceKind } from '../materials/ibr/types.js';
 import { validateStoredTextureAsset } from './texture-assets.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
+  PLANAR_REFLECTION_RESOLUTION_SCALES,
   PROJECT_ASSET_LIBRARY_VERSION,
   PROJECT_CAMERAS_VERSION,
   PROJECT_DOCUMENT_VERSION,
@@ -17,6 +18,7 @@ import {
   PROJECT_SCENE_VERSION,
   PROJECT_TERRAIN_VERSION,
   PROJECT_TEXTURES_VERSION,
+  REFLECTION_PROBE_RESOLUTIONS,
   type ProjectDocument,
   type ProjectSceneObjectV1,
   type ProjectVector3,
@@ -136,18 +138,40 @@ function validateSceneObject(
   if (!Number.isInteger(object.order) || (object.order as number) < 0)
     issues.push(`${path}.order must be a non-negative integer.`);
   const source = record(object.source);
-  if (
-    !source ||
-    (source.kind !== 'group' &&
-      (source.kind === 'builtin'
-        ? !BUILTIN_SCENE_OBJECT_KINDS.includes(
-            source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
-          )
-        : source.kind !== 'model' || !isRuntimeId(source.assetId, 'model')))
-  ) {
+  const sourceIsValid = source?.kind === 'group' ||
+    source?.kind === 'terrain' ||
+    (source?.kind === 'builtin' && BUILTIN_SCENE_OBJECT_KINDS.includes(
+      source.builtin as (typeof BUILTIN_SCENE_OBJECT_KINDS)[number],
+    )) ||
+    (source?.kind === 'model' && isRuntimeId(source.assetId, 'model')) ||
+    (source?.kind === 'reflection-probe' && (
+      source.shape === 'sphere'
+        ? finiteNumber(source.radius) && source.radius > 0 &&
+          REFLECTION_PROBE_RESOLUTIONS.includes(
+            source.resolution as (typeof REFLECTION_PROBE_RESOLUTIONS)[number],
+          ) && finiteNumber(source.priority)
+        : source.shape === 'planar' &&
+          Array.isArray(source.size) && source.size.length === 2 &&
+          source.size.every((value) => finiteNumber(value) && value > 0) &&
+          PLANAR_REFLECTION_RESOLUTION_SCALES.includes(
+            source.resolutionScale as (typeof PLANAR_REFLECTION_RESOLUTION_SCALES)[number],
+          ) && finiteNumber(source.priority)
+    ));
+  if (!sourceIsValid) {
     issues.push(`${path}.source is invalid.`);
   } else if (source.kind === 'model' && !modelIds.has(source.assetId as string)) {
     issues.push(`${path} references missing model ${String(source.assetId)}.`);
+  }
+  if (
+    object.reflectionSourceId !== null &&
+    !isRuntimeId(object.reflectionSourceId, 'object')
+  ) {
+    issues.push(`${path}.reflectionSourceId is invalid.`);
+  } else if (
+    object.reflectionSourceId !== null &&
+    source?.kind !== 'builtin' && source?.kind !== 'model'
+  ) {
+    issues.push(`${path}.reflectionSourceId is only supported on renderable objects.`);
   }
   const transform = record(object.transform);
   if (
@@ -180,6 +204,8 @@ function validateSceneObject(
       if (slot.materialId !== null && !materialIds.has(slot.materialId))
         issues.push(`${path} references missing material ${slot.materialId}.`);
     }
+    if ((source?.kind === 'reflection-probe' || source?.kind === 'terrain') && object.materialSlots.length > 0)
+      issues.push(`${path}.materialSlots must be empty for terrain and reflection probes.`);
   }
   return object as unknown as ProjectSceneObjectV1;
 }
@@ -350,6 +376,18 @@ export function validateProjectDocument(
         issues.push(`root object ${object.id} is missing from rootObjectIds.`);
       if (object.parentId !== null && !objects.has(object.parentId))
         issues.push(`object ${object.id} references missing parent ${object.parentId}.`);
+      if (isRuntimeId(object.reflectionSourceId, 'object')) {
+        const reflectionSource = objects.get(object.reflectionSourceId);
+        if (!reflectionSource) {
+          issues.push(
+            `object ${object.id} references missing reflection probe ${object.reflectionSourceId}.`,
+          );
+        } else if (reflectionSource.source.kind !== 'reflection-probe') {
+          issues.push(
+            `object ${object.id} reflectionSourceId must reference a reflection probe.`,
+          );
+        }
+      }
       const ancestors = new Set<string>([object.id]);
       let parentId = object.parentId;
       while (parentId !== null) {
@@ -405,7 +443,8 @@ export function validateProjectDocument(
       if (!layer || typeof layer.color !== 'string') issues.push(`${path}.color is invalid.`);
       if (!layer || (layer.textureId !== null && !isRuntimeId(layer.textureId, 'texture'))) issues.push(`${path}.textureId is invalid.`);
       if (layer?.textureId !== null && !textureIds.has(String(layer?.textureId))) issues.push(`${path}.textureId references a missing texture.`);
-      if (!layer || !finiteNumber(layer.uvScale) || (layer.uvScale as number) <= 0) issues.push(`${path}.uvScale is invalid.`);
+      if (!layer || !finiteNumber(layer.tileSize) || (layer.tileSize as number) <= 0) issues.push(`${path}.tileSize is invalid.`);
+      if (!layer || (layer.purpose !== 'surface' && layer.purpose !== 'grass' && layer.purpose !== 'shrubs')) issues.push(`${path}.purpose is invalid.`);
       const splats = record(terrain.splatMaps);
       if (!layer || base64Bytes(splats?.[layer.id as string]) !== sampleCount) issues.push(`${path} has an invalid splat map.`);
     }

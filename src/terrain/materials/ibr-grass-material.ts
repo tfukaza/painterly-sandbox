@@ -1,5 +1,9 @@
 import { Effect } from '@babylonjs/core/Materials/effect.js';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneFragment.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneFragmentDeclaration.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneVertex.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneVertexDeclaration.js';
 import type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture.js';
 import { Vector2, Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector.js';
 import type { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator.js';
@@ -29,6 +33,7 @@ const PROP_SHADOW_VERTEX = `
 
 const IBR_GRASS_VERTEX_SHADER = `
 precision highp float;
+#include<clipPlaneVertexDeclaration>
 attribute vec3 position;
 attribute vec2 bladeBend;
 attribute float bladeRowIndex;
@@ -108,12 +113,14 @@ void main() {
     worldPos.xyz = vRootWorld + ilRotateAroundAxis(worldPos.xyz - vRootWorld, axis, angle);
   }
 ${PROP_SHADOW_VERTEX}
+  #include<clipPlaneVertex>
   gl_Position = viewProjection * worldPos;
 }
 `;
 
 const IBR_GRASS_FRAGMENT_SHADER = `
 precision highp float;
+#include<clipPlaneFragmentDeclaration>
 #include<illustrationBandFunctions>
 #include<illustrationEdgeBreakFunctions>
 #include<illustrationPropShadowFunctions>
@@ -137,6 +144,7 @@ uniform float bladeWorldSize;
 uniform float bladeTipLift;
 uniform vec3 bladeHighlightParams;
 void main() {
+  #include<clipPlaneFragment>
   vec2 uv = vRootWorld.xz / bladeWorldSize + 0.5;
   vec3 paint = texture2D(groundTexture, uv).rgb;
   vec3 tangentGroundNormal = texture2D(terrainNormalTexture, uv).rgb * 2.0 - 1.0;
@@ -230,6 +238,7 @@ export class IbrGrassMaterial extends ShaderMaterial {
         'shadeNoiseTexture',
         PROP_SHADOW_SAMPLER,
       ],
+      useClipPlane: null,
     });
     this.setFloat('propShadowStrength', 1);
     this.backFaceCulling = true;
@@ -253,6 +262,10 @@ export class IbrGrassMaterial extends ShaderMaterial {
 
   setAuthoredHeight(height: number): void {
     this.setFloat('bladeAuthoredHeight', Math.max(0.001, height));
+  }
+
+  setGroundTexture(texture: BaseTexture): void {
+    this.setTexture('groundTexture', texture);
   }
 
   setBendProfile(profile: BladeBendProfile): void {

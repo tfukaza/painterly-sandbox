@@ -14,6 +14,14 @@ function outputNode(graph: { nodes: unknown[] }): Record<string, unknown> {
 
 function legacyV7Project() {
   const project = createDefaultProject({ id: runtimeId('project', 'legacy-ibr') });
+  delete project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe];
+  const defaultCube = project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!;
+  delete project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube];
+  defaultCube.id = BUILTIN_SCENE_OBJECT_IDS.editorCube;
+  defaultCube.source = { kind: 'builtin', builtin: 'editor-cube' };
+  defaultCube.materialSlots = [];
+  project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube] = defaultCube;
+  project.scene.rootObjectIds = [BUILTIN_SCENE_OBJECT_IDS.editorCube];
   const glossy = structuredClone(project.materials.assets['material:ibr-glossy']!);
   glossy.id = runtimeId('material', 'painterly-specular');
   glossy.name = 'Painterly specular';
@@ -114,7 +122,7 @@ describe('IBR project migrations', () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.migratedFrom, 7);
-    assert.equal(result.project.formatVersion, 9);
+    assert.equal(result.project.formatVersion, PROJECT_DOCUMENT_VERSION);
     assert.deepEqual(result.project.assetLibrary, {
       version: 1,
       folders: {},
@@ -153,7 +161,7 @@ describe('IBR project migrations', () => {
     assert.equal(compileMaterialGraph(custom.name, custom.graph).definition.kind, 'ibr-glossy');
     assert.equal(result.project.materials.assets['material:custom-matte']!.name, 'Matte PBR');
     assert.equal(
-      result.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots[0]!.materialId,
+      result.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!.materialSlots[0]!.materialId,
       'material:ibr-glossy',
     );
 
@@ -170,7 +178,36 @@ describe('IBR project migrations', () => {
     }
   });
 
-  it('keeps the full v0-v9 migration chain live and rejects future data', () => {
+  it('replaces the v9 editor cube with a material-assignable built-in cube', () => {
+    const project = createDefaultProject({ id: runtimeId('project', 'legacy-editor-cube') });
+    delete project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe];
+    const cube = project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!;
+    delete project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube];
+    cube.id = BUILTIN_SCENE_OBJECT_IDS.editorCube;
+    cube.source = { kind: 'builtin', builtin: 'editor-cube' };
+    cube.materialSlots = [];
+    cube.transform.position = [7, 8, 9];
+    project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube] = cube;
+    project.scene.rootObjectIds = [BUILTIN_SCENE_OBJECT_IDS.editorCube];
+    project.formatVersion = 9 as never;
+
+    const result = migrateProjectDocument(project);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.migratedFrom, 9);
+    assert.equal(result.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube], undefined);
+    const migrated = result.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!;
+    assert.deepEqual(migrated.source, { kind: 'builtin', builtin: 'cube' });
+    assert.deepEqual(migrated.transform.position, [7, 8, 9]);
+    assert.equal(migrated.materialSlots[0]?.materialId, 'material:ibr-diffuse');
+    assert.deepEqual(result.project.scene.rootObjectIds, [
+      BUILTIN_SCENE_OBJECT_IDS.terrain,
+      BUILTIN_SCENE_OBJECT_IDS.defaultCube,
+      BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe,
+    ]);
+  });
+
+  it('keeps the full v0-v10 migration chain live and rejects future data', () => {
     for (let version = 0; version < PROJECT_DOCUMENT_VERSION; version++) {
       const source = createDefaultProject({ id: runtimeId('project', `migration-v${version}`) }) as unknown as Record<string, unknown>;
       source.formatVersion = version;

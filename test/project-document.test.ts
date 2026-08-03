@@ -19,18 +19,93 @@ import {
   PROJECT_DOCUMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
   PROJECT_SCENE_VERSION,
+  PROJECT_TERRAIN_VERSION,
 } from '../src/project/types.js';
 import { validateProjectDocument } from '../src/project/validate.js';
+import {
+  DEFAULT_MEADOW_SURFACE_COLOR,
+  sculptTerrain,
+  terrainHeights,
+} from '../src/terrain/heightfield.js';
 import { createDefaultEnvironment } from '../src/ui/environment/presets.js';
 import { createDefaultGraph } from '../src/ui/graph/default-graph.js';
 
 const TEST_PROJECT_ID = runtimeId('project', 'ibr-test');
 
 describe('versioned project document', () => {
+  it('migrates the previous default meadow color without overwriting custom paint colors', () => {
+    const legacyDefault = createDefaultProject({ id: TEST_PROJECT_ID }) as unknown as Record<string, any>;
+    legacyDefault.formatVersion = 12;
+    legacyDefault.terrain.surfaceLayers[0].color = '#668B45';
+    const migratedDefault = migrateProjectDocument(legacyDefault);
+    assert.equal(migratedDefault.ok, true);
+    if (migratedDefault.ok) {
+      assert.equal(
+        migratedDefault.project.terrain.surfaceLayers[0]?.color,
+        DEFAULT_MEADOW_SURFACE_COLOR,
+      );
+    }
+
+    const custom = createDefaultProject({ id: TEST_PROJECT_ID }) as unknown as Record<string, any>;
+    custom.formatVersion = 12;
+    custom.terrain.surfaceLayers[0].color = '#123456';
+    const migratedCustom = migrateProjectDocument(custom);
+    assert.equal(migratedCustom.ok, true);
+    if (migratedCustom.ok)
+      assert.equal(migratedCustom.project.terrain.surfaceLayers[0]?.color, '#123456');
+  });
+
+  it('migrates the terrain into the scene and converts UV repeats to meter-sized paint tiles', () => {
+    const source = createDefaultProject() as unknown as Record<string, any>;
+    source.formatVersion = 11;
+    source.scene.version = 5;
+    delete source.scene.objects[BUILTIN_SCENE_OBJECT_IDS.terrain];
+    source.scene.rootObjectIds = source.scene.rootObjectIds.filter((id: string) => id !== BUILTIN_SCENE_OBJECT_IDS.terrain);
+    source.terrain.version = 2;
+    for (const layer of source.terrain.surfaceLayers) {
+      layer.uvScale = source.terrain.size[0] / layer.tileSize;
+      delete layer.tileSize;
+      delete layer.purpose;
+    }
+    const result = migrateProjectDocument(source);
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.project.terrain.version, PROJECT_TERRAIN_VERSION);
+    assert.deepEqual(result.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.terrain]?.source, { kind: 'terrain' });
+    assert.equal(result.project.terrain.surfaceLayers[0]?.purpose, 'surface');
+    assert.ok((result.project.terrain.surfaceLayers[0]?.tileSize ?? 0) > 0);
+  });
+
   it('creates a blank scene with terrain, cube, and disabled scatter', () => {
     const project = createBlankProject({ id: TEST_PROJECT_ID });
     assert.equal(project.name, 'Untitled Scene');
-    assert.deepEqual(Object.keys(project.scene.objects), [BUILTIN_SCENE_OBJECT_IDS.editorCube]);
+    assert.deepEqual(Object.keys(project.scene.objects), [
+      BUILTIN_SCENE_OBJECT_IDS.terrain,
+      BUILTIN_SCENE_OBJECT_IDS.defaultCube,
+      BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe,
+    ]);
+    assert.deepEqual(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]?.source, {
+      kind: 'builtin',
+      builtin: 'cube',
+    });
+    assert.equal(
+      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]?.materialSlots[0]?.materialId,
+      BUILTIN_MATERIAL_ASSET_IDS.ibrDiffuse,
+    );
+    assert.deepEqual(
+      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]?.source,
+      {
+        kind: 'reflection-probe',
+        shape: 'sphere',
+        radius: Math.hypot(128, 128) * 1.1,
+        resolution: 256,
+        priority: 0,
+      },
+    );
+    assert.deepEqual(
+      project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]?.materialSlots,
+      [],
+    );
     const scatter = project.scatter.assets[project.scatter.activeAssetId]!;
     assert.equal(scatter.name, 'Empty Particles');
     assert.equal(scatter.graph.nodes.filter((node) => 'enabled' in node && node.enabled).length, 0);
@@ -71,7 +146,7 @@ describe('versioned project document', () => {
     );
     assert.equal(project.scatter.assets[DEFAULT_SCATTER_ASSET_ID]?.graph.nextId, graph.nextId);
     assert.equal(project.environment.config.lighting.sunAzimuth, 123);
-    assert.deepEqual(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]?.transform, {
+    assert.deepEqual(project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]?.transform, {
       position: [7, 8, 9],
       rotation: [0, 0, 0],
       scale: [3, 4, 5],
@@ -102,13 +177,61 @@ describe('versioned project document', () => {
     if (!rejected.ok) assert.equal(rejected.code, 'unsupported-future-version');
   });
 
+  it('migrates v10 objects to automatic reflection selection and adds a terrain-sized probe', () => {
+    const current = createDefaultProject({ id: TEST_PROJECT_ID });
+    sculptTerrain(
+      current.terrain,
+      0,
+      0,
+      { radius: 4, strength: 12, falloff: 1 },
+      'raise',
+    );
+    const heights = terrainHeights(current.terrain);
+    let minimumHeight = heights[0]!;
+    let maximumHeight = heights[0]!;
+    for (const height of heights) {
+      minimumHeight = Math.min(minimumHeight, height);
+      maximumHeight = Math.max(maximumHeight, height);
+    }
+    const legacy = structuredClone(current) as unknown as Record<string, unknown>;
+    legacy.formatVersion = 10;
+    const scene = legacy.scene as Record<string, unknown>;
+    scene.version = 4;
+    const objects = scene.objects as Record<string, Record<string, unknown>>;
+    delete objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe];
+    delete objects[BUILTIN_SCENE_OBJECT_IDS.terrain];
+    scene.rootObjectIds = [BUILTIN_SCENE_OBJECT_IDS.defaultCube];
+    for (const object of Object.values(objects)) delete object.reflectionSourceId;
+    (legacy.terrain as Record<string, unknown>).size = [100, 200];
+
+    const migrated = migrateProjectDocument(legacy);
+    assert.equal(migrated.ok, true);
+    if (!migrated.ok) return;
+    assert.equal(migrated.project.scene.version, PROJECT_SCENE_VERSION);
+    assert.equal(
+      migrated.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!.reflectionSourceId,
+      null,
+    );
+    const probe = migrated.project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe]!;
+    assert.deepEqual(probe.source, {
+      kind: 'reflection-probe',
+      shape: 'sphere',
+      radius: Math.hypot(50, (maximumHeight - minimumHeight) * 0.5, 100) * 1.1,
+      resolution: 256,
+      priority: 0,
+    });
+    assert.deepEqual(probe.transform.position, [
+      0,
+      (minimumHeight + maximumHeight) * 0.5,
+      0,
+    ]);
+    assert.deepEqual(probe.materialSlots, []);
+  });
+
   it('reports invalid references without normalizing them away', () => {
     const invalid = createDefaultProject({ id: TEST_PROJECT_ID });
-    invalid.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots.push({
-      slot: 0,
-      name: 'Invalid test slot',
-      materialId: runtimeId('material', 'missing'),
-    });
+    invalid.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!.materialSlots[0]!.materialId =
+      runtimeId('material', 'missing');
     const validation = validateProjectDocument(invalid);
     assert.equal(validation.ok, false);
     if (!validation.ok)

@@ -43,6 +43,7 @@ import OutputPane from './workspaces/OutputPane.svelte';
 import AssetContextPane from './workspaces/AssetContextPane.svelte';
 import { authoringSupportLevel } from './platform-support.js';
 import Icon from './Icon.svelte';
+import type { ProjectAssetDragPayload } from './assets/drag.js';
 import {
   currentEnvironment,
   onEnvironmentChange,
@@ -90,11 +91,13 @@ import {
   undoProject,
 } from '../project/store.js';
 import {
-  decodeProjectBundleFile,
-  encodeProjectBundle,
   PROJECT_BUNDLE_MIME_TYPE,
   projectBundleFileName,
 } from '../project/bundle.js';
+import {
+  decodeProjectBundleFileInWorker,
+  encodeProjectBundleInWorker,
+} from '../project/bundle-worker.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
   createAssetFolderId,
@@ -110,25 +113,40 @@ import {
   type TerrainLayerId,
   type WaterBodyId,
 } from '../project/ids.js';
-import { createModelAssetFromFile } from '../project/model-assets.js';
-import { createTextureAssetFromFile } from '../project/texture-assets.js';
 import {
+  createModelAssetFromFileInWorker,
+  createTextureAssetFromFileInWorker,
+} from '../project/asset-worker.js';
+import {
+  duplicateAssetLibraryItems,
+  moveAssetLibraryItems,
+  normalizeAssetLibrarySelection,
+  type AssetLibraryItemReference,
   assetFolderIsEmpty,
   createAssetFolder as createProjectAssetFolder,
   deleteEmptyAssetFolder,
+  moveAssetFolder as moveProjectAssetFolder,
   moveAssetToFolder,
   renameAssetFolder as renameProjectAssetFolder,
 } from '../project/asset-library.js';
 import { BUILTIN_MESH_DESCRIPTORS } from '../project/builtin-meshes.js';
-import { buildProjectAssetReferenceIndex, modelReferences, textureReferences } from '../project/references.js';
+import {
+  buildProjectAssetReferenceIndex,
+  materialReferences,
+  modelReferences,
+  scatterReferences,
+  textureReferences,
+} from '../project/references.js';
 import { fingerprintProject } from '../project/fingerprint.js';
 import type {
   ProjectPlaceableSceneSourceV1,
+  ProjectReflectionProbeSourceV1,
   BuiltinPrimitiveMeshKind,
   ProjectSceneV1,
   ProjectTransformV1,
   ProjectTerrainV1,
   ProjectCamerasV1,
+  ProjectDocument,
 } from '../project/types.js';
 
 import {
@@ -136,6 +154,7 @@ import {
   addWaterBody,
   paintTerrainHole,
   paintTerrainLayer,
+  paintTerrainLayerBox,
   sculptTerrain,
   type TerrainBrush,
   type TerrainSculptMode,
@@ -160,6 +179,8 @@ import {
 import {
   createModelSceneObject,
   createBuiltinMeshSceneObject,
+  createTerrainSceneObject,
+  createReflectionProbeSceneObject,
   deleteSceneObjects,
   duplicateSceneObjects,
   groupSceneObjects,
@@ -168,6 +189,7 @@ import {
   sceneDescendantIds,
   topLevelSceneSelection,
   ungroupSceneObject,
+  updateReflectionProbeSceneObject,
 } from '../project/scene-operations.js';
 import {
   TERRAIN_SELECTION_ID,
@@ -252,6 +274,8 @@ let previewState: TerrainPreviewState = {
 };
 let referenceMode = false;
 let autoFlyby = false;
+let cameraStatusMessage = '';
+let cameraStatusTimer: number | null = null;
 let captureLabel = 'Capture PNG';
 let videoLabel = 'Export video';
 let diagnostics = emptyDiagnostics;
@@ -285,6 +309,8 @@ let terrainBrush: TerrainBrush = { radius: 12, strength: 0.45, falloff: 1.4 };
 let terrainSculptMode: TerrainSculptMode = 'raise';
 let activeTerrainLayerId: TerrainLayerId | null = currentProject().terrain.surfaceLayers[0]?.id ?? null;
 let terrainHoleOpen = true;
+let terrainPaintShape: 'brush' | 'box' = 'brush';
+let terrainPaintBox = { centerX: 0, centerZ: 0, width: 24, depth: 24 };
 let projectFileStatus: 'ready' | 'modified' | 'saving' | 'exported' | 'saved' | 'opening' | 'opened' | 'error' = 'ready';
 let projectFileMessage = 'Recovery-backed working copy';
 let confirmedProjectFingerprint = fingerprintProject(currentProject());
@@ -336,10 +362,9 @@ function synchronizeProjectRenderer<Result>(operation: () => Result): Result {
 }
 
 function validWorkspaceSelectionIds(scene: ProjectSceneV1): Set<WorkspaceSelectionId> {
-  return new Set<WorkspaceSelectionId>([
-    TERRAIN_SELECTION_ID,
-    ...Object.values(scene.objects).map((object) => object.id),
-  ]);
+  return new Set<WorkspaceSelectionId>(
+    Object.values(scene.objects).map((object) => object.id),
+  );
 }
 
 function rendererToolMode(
@@ -469,7 +494,10 @@ onMount(() => {
               (scene) => {
                 for (const [id, transform] of Object.entries(transforms)) {
                   const object = scene.objects[id];
-                  if (object) object.transform = structuredClone(transform);
+                  if (object) {
+                    object.transform = structuredClone(transform);
+                    if (object.source.kind === 'terrain') object.transform.rotation = [0, 0, 0];
+                  }
                 }
               },
               'scene:gizmo',
@@ -481,6 +509,7 @@ onMount(() => {
             addPlacedSceneObject(source as AssetPlacementSource, position);
             finishPlacement();
           },
+          onAutoFlybyChange: (enabled) => (autoFlyby = enabled),
         },
       ));
       // Replay UI state the user may have changed while the chunk loaded;
@@ -603,7 +632,30 @@ onMount(() => {
     target instanceof HTMLSelectElement ||
     (target instanceof HTMLElement && target.isContentEditable);
   const handleProjectHistoryKeydown = (event: KeyboardEvent): void => {
-    if (editableTarget(event.target) || event.altKey) return;
+    if (event.defaultPrevented || editableTarget(event.target) || event.altKey) return;
+    const cameraShortcutTarget = event.target instanceof HTMLCanvasElement ||
+      (event.target instanceof HTMLElement && Boolean(event.target.closest('.outliner-tree')));
+    const cameraShortcutKey = event.key.toLowerCase();
+    if (
+      cameraShortcutTarget &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      cameraShortcutKey === 'f'
+    ) {
+      frameWorkspaceSelection();
+      event.preventDefault();
+      return;
+    }
+    if (
+      event.target instanceof HTMLCanvasElement &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      cameraShortcutKey === 'home'
+    ) {
+      frameAllSceneContent();
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape') {
       if (placingSource) cancelPlacement();
       else workspaceStore.cancelTool();
@@ -705,6 +757,7 @@ onMount(() => {
     unsubscribeProjectStatus();
     if (rafHandle !== null) cancelAnimationFrame(rafHandle);
     if (debounceHandle !== null) window.clearTimeout(debounceHandle);
+    if (cameraStatusTimer !== null) window.clearTimeout(cameraStatusTimer);
     window.removeEventListener('pointerdown', activateSound);
     window.removeEventListener('keydown', activateSound);
     window.removeEventListener('keydown', handleProjectHistoryKeydown);
@@ -949,8 +1002,9 @@ function commitWorldEditorState(
   );
 }
 
-function chooseTransformTool(tool: 'move' | 'rotate' | 'scale'): void {
+function chooseTransformTool(tool: 'select' | 'move' | 'rotate' | 'scale'): void {
   workspaceStore.setToolMode(tool);
+  if (tool === 'select') return;
   mutateProjectSlice(
     {
       label: 'Choose transform tool',
@@ -983,6 +1037,7 @@ function mutateTerrain(
 }
 
 function chooseTerrainTool(tool: 'sculpt' | 'paint' | 'hole', mode?: TerrainSculptMode): void {
+  if (!currentProject().scene.objects[TERRAIN_SELECTION_ID]) return;
   if (mode) terrainSculptMode = mode;
   workspaceStore.select(TERRAIN_SELECTION_ID);
   workspaceStore.setToolMode(tool);
@@ -1013,14 +1068,40 @@ function updateTerrainLayer(
     if (update.name?.trim()) layer.name = update.name.trim();
     if (update.color) layer.color = update.color;
     if (update.textureId !== undefined) layer.textureId = update.textureId;
-    if (update.uvScale !== undefined && Number.isFinite(update.uvScale)) layer.uvScale = Math.max(0.1, update.uvScale);
+    if (update.tileSize !== undefined && Number.isFinite(update.tileSize)) layer.tileSize = Math.max(0.1, update.tileSize);
+    if (update.purpose === 'surface' || update.purpose === 'grass' || update.purpose === 'shrubs') layer.purpose = update.purpose;
   }, `terrain:layer:${id}`);
 }
 
 function createTerrainSurfaceLayer(): void {
-  mutateTerrain('Create terrain surface layer', (terrain) => {
-    activeTerrainLayerId = addTerrainLayer(terrain, `Surface ${terrain.surfaceLayers.length + 1}`);
+  mutateTerrain('Create terrain paint', (terrain) => {
+    activeTerrainLayerId = addTerrainLayer(terrain, `Paint ${terrain.surfaceLayers.length + 1}`);
   });
+}
+
+function applyTerrainPaintBox(): void {
+  if (!activeTerrainLayerId) return;
+  mutateTerrain('Paint terrain box region', (terrain) => {
+    paintTerrainLayerBox(
+      terrain,
+      activeTerrainLayerId!,
+      terrainPaintBox.centerX,
+      terrainPaintBox.centerZ,
+      terrainPaintBox.width,
+      terrainPaintBox.depth,
+      terrainBrush.strength,
+    );
+  });
+}
+
+function placeTerrain(): void {
+  let nextSelection: SceneObjectId[] = [];
+  mutateScene('Place terrain', (scene) => {
+    nextSelection = createTerrainSceneObject(scene).selectedIds;
+  });
+  if (nextSelection.length) workspaceStore.selectMany(nextSelection);
+  workspaceStore.setActiveWorkspace('terrain');
+  workspaceStore.setToolMode('move');
 }
 
 function createWater(): void {
@@ -1173,6 +1254,71 @@ function selectedWorkspaceSceneIds(): SceneObjectId[] {
   );
 }
 
+function showCameraStatus(message: string): void {
+  cameraStatusMessage = message;
+  if (cameraStatusTimer !== null) window.clearTimeout(cameraStatusTimer);
+  cameraStatusTimer = window.setTimeout(() => {
+    cameraStatusMessage = '';
+    cameraStatusTimer = null;
+  }, 2400);
+}
+
+function frameWorkspaceSelection(): void {
+  if (!renderer) {
+    showCameraStatus('The scene is still loading.');
+    return;
+  }
+  const selection = workspaceStore.current().selectedIds;
+  const objectIds = selection.filter(
+    (id): id is SceneObjectId => id.startsWith('object:'),
+  );
+  const includeTerrain = selection.includes(TERRAIN_SELECTION_ID);
+  const includesTerrainObject = objectIds.some(
+    (id) => currentProject().scene.objects[id]?.source.kind === 'terrain',
+  );
+  const result = renderer.frameSceneObjects(objectIds, includeTerrain);
+  if (!result.framed) showCameraStatus(result.reason ?? 'Nothing visible to frame.');
+  else if ((includeTerrain || includesTerrainObject) && result.objectCount === 0)
+    showCameraStatus('Framed terrain.');
+  else showCameraStatus(`Framed ${result.objectCount} ${result.objectCount === 1 ? 'object' : 'objects'}.`);
+}
+
+function frameAllSceneContent(): void {
+  if (!renderer) {
+    showCameraStatus('The scene is still loading.');
+    return;
+  }
+  const result = renderer.frameAllSceneContent();
+  showCameraStatus(
+    result.framed
+      ? 'Framed all visible scene content.'
+      : result.reason ?? 'Nothing visible to frame.',
+  );
+}
+
+function frameOutlinerTarget(target: WorkspaceSelectionId | null): void {
+  if (target === null) {
+    frameWorkspaceSelection();
+    return;
+  }
+  if (!renderer) {
+    showCameraStatus('The scene is still loading.');
+    return;
+  }
+  const isTerrain = target === TERRAIN_SELECTION_ID ||
+    currentProject().scene.objects[target]?.source.kind === 'terrain';
+  const result = target === TERRAIN_SELECTION_ID
+    ? renderer.frameSceneObjects([], true)
+    : renderer.frameSceneObjects([target], false);
+  showCameraStatus(
+    result.framed
+      ? isTerrain
+        ? 'Framed terrain.'
+        : 'Framed object.'
+      : result.reason ?? 'Nothing visible to frame.',
+  );
+}
+
 function duplicateSelectedSceneObjects(): void {
   const ids = selectedWorkspaceSceneIds();
   let nextSelection: SceneObjectId[] = [];
@@ -1222,6 +1368,65 @@ function reparentSelectedSceneObjects(parentId: SceneObjectId | null): void {
   mutateScene('Reparent scene objects', (scene) => {
     reparentSceneObjects(scene, ids, parentId);
   });
+}
+
+function addReflectionProbe(shape: 'sphere' | 'planar'): void {
+  let nextSelection: SceneObjectId[] = [];
+  const source: ProjectReflectionProbeSourceV1 = shape === 'sphere'
+    ? {
+        kind: 'reflection-probe',
+        shape: 'sphere',
+        radius: Math.max(currentProject().terrain.size[0], currentProject().terrain.size[1]) * 0.55,
+        resolution: 256,
+        priority: 0,
+      }
+    : {
+        kind: 'reflection-probe',
+        shape: 'planar',
+        size: [8, 8],
+        resolutionScale: 0.5,
+        priority: 0,
+      };
+  mutateScene(`Add ${shape === 'sphere' ? 'sphere reflection probe' : 'planar reflection'}`, (scene) => {
+    nextSelection = createReflectionProbeSceneObject(
+      scene,
+      source,
+      shape === 'sphere' ? 'Reflection Probe' : 'Planar Reflection',
+      shape === 'sphere' ? [0, 0, 0] : [0, 4, 0],
+    ).selectedIds;
+  });
+  if (nextSelection.length) {
+    workspaceStore.selectMany(nextSelection);
+    workspaceStore.setToolMode('move');
+  }
+}
+
+function updateReflectionProbe(
+  id: SceneObjectId,
+  source: ProjectReflectionProbeSourceV1,
+): void {
+  mutateScene('Edit reflection source', (scene) => {
+    updateReflectionProbeSceneObject(scene, id, source);
+  }, `scene:reflection-source:${id}`);
+}
+
+function assignObjectReflectionSource(
+  objectId: SceneObjectId,
+  reflectionSourceId: SceneObjectId | null,
+): void {
+  mutateScene('Assign reflection source', (scene) => {
+    const object = scene.objects[objectId];
+    if (!object || (object.source.kind !== 'builtin' && object.source.kind !== 'model')) return;
+    if (reflectionSourceId !== null) {
+      const source = scene.objects[reflectionSourceId];
+      if (!source || source.source.kind !== 'reflection-probe') return;
+    }
+    object.reflectionSourceId = reflectionSourceId;
+  });
+}
+
+function refreshReflectionProbe(id: SceneObjectId): void {
+  renderer?.refreshReflectionSource(id);
 }
 
 function addPlacedSceneObject(
@@ -1277,6 +1482,40 @@ function quickAddBuiltinMesh(builtin: BuiltinPrimitiveMeshKind): void {
   workspaceStore.setToolMode('move');
 }
 
+function handleProjectAssetDrop(
+  payload: ProjectAssetDragPayload,
+  clientX: number,
+  clientY: number,
+): string {
+  if (!renderer) return 'The scene is still loading. Try the drop again in a moment.';
+  if (payload.kind === 'material') {
+    const material = currentProject().materials.assets[payload.assetId];
+    if (!material) return 'That material is no longer available.';
+    const target = renderer.pickSceneObjectMaterialTargetAtCanvasPoint(clientX, clientY);
+    if (!target) return 'Drop the material directly on a mesh.';
+    assignObjectMaterial(target.objectId, target.slot, payload.assetId);
+    workspaceStore.select(target.objectId, 'replace');
+    return `${material.name} applied.`;
+  }
+  if (payload.kind !== 'model' && payload.kind !== 'builtin')
+    return 'This asset cannot be placed in the scene.';
+  const position = renderer.pickTerrainPositionAtCanvasPoint(clientX, clientY);
+  if (!position) return 'Drop the mesh over the terrain.';
+  if (placingSource) cancelPlacement();
+  if (payload.kind === 'model') {
+    const asset = currentProject().models.assets[payload.assetId];
+    if (!asset) return 'That model is no longer available.';
+    addPlacedSceneObject({ kind: 'model', assetId: payload.assetId }, position);
+    workspaceStore.setBrowserScope('scene');
+    workspaceStore.setToolMode('move');
+    return `${asset.name} placed.`;
+  }
+  addPlacedSceneObject({ kind: 'builtin', builtin: payload.builtin }, position);
+  workspaceStore.setBrowserScope('scene');
+  workspaceStore.setToolMode('move');
+  return `${BUILTIN_MESH_DESCRIPTORS[payload.builtin].name} placed.`;
+}
+
 function beginSourcePlacement(source: AssetPlacementSource): void {
   placingSource = structuredClone(source);
   workspaceStore.setToolMode('place');
@@ -1303,13 +1542,13 @@ async function importAssets(
   const names = knownAssets.map((candidate) => candidate.name);
   const knownTextures = Object.values(currentProject().textures.assets);
   const textureNames = knownTextures.map((candidate) => candidate.name);
-  const importedModels = [] as Awaited<ReturnType<typeof createModelAssetFromFile>>[];
-  const importedTextures = [] as Awaited<ReturnType<typeof createTextureAssetFromFile>>[];
+  const importedModels = [] as Awaited<ReturnType<typeof createModelAssetFromFileInWorker>>[];
+  const importedTextures = [] as Awaited<ReturnType<typeof createTextureAssetFromFileInWorker>>[];
   const issues: string[] = [];
   for (const file of files) {
     try {
       if (/\.glb$/i.test(file.name) || file.type === 'model/gltf-binary') {
-        const asset = await createModelAssetFromFile(file, { existingNames: names });
+        const asset = await createModelAssetFromFileInWorker(file, names);
         if (knownAssets.some((candidate) =>
           candidate.byteLength === asset.byteLength &&
           candidate.contentBase64 === asset.contentBase64
@@ -1321,7 +1560,7 @@ async function importAssets(
         names.push(asset.name);
         importedModels.push(asset);
       } else if (/^image\/(png|jpeg|webp)$/.test(file.type)) {
-        const asset = await createTextureAssetFromFile(file, { existingNames: textureNames });
+        const asset = await createTextureAssetFromFileInWorker(file, textureNames);
         if (knownTextures.some((candidate) =>
           candidate.byteLength === asset.byteLength &&
           candidate.contentBase64 === asset.contentBase64
@@ -1432,12 +1671,12 @@ function deleteTextureAsset(assetId: TextureAssetId): void {
   });
 }
 
-function saveProjectFile(): void {
+async function saveProjectFile(): Promise<void> {
   projectFileStatus = 'saving';
   projectFileMessage = 'Building project bundle…';
   try {
     const current = currentProject();
-    const bytes = encodeProjectBundle(current);
+    const bytes = await encodeProjectBundleInWorker(current);
     const buffer = bytes.buffer.slice(
       bytes.byteOffset,
       bytes.byteOffset + bytes.byteLength,
@@ -1537,7 +1776,7 @@ async function performOpenProjectFile(file: File): Promise<void> {
   projectFileStatus = 'opening';
   projectFileMessage = `Opening ${file.name}…`;
   try {
-    const decoded = await decodeProjectBundleFile(file);
+    const decoded = await decodeProjectBundleFileInWorker(file);
     if (placingSource) cancelPlacement();
     if (autoFlyby) renderer?.setAutoFlyby(false);
     autoFlyby = false;
@@ -1703,17 +1942,6 @@ function renameAssetFolder(id: AssetFolderId, name: string): void {
   });
 }
 
-function deleteAssetFolder(id: AssetFolderId): void {
-  if (!assetFolderIsEmpty(currentProject().assetLibrary, id)) return;
-  mutateProjectSlice({
-    label: 'Delete asset folder',
-    change: projectChange('assetLibrary'),
-    select: (document) => document.assetLibrary,
-    replace: (document, library) => { document.assetLibrary = library; },
-    mutate: (library) => { deleteEmptyAssetFolder(library, id); },
-  });
-}
-
 function moveProjectAsset(assetId: ProjectAssetId, folderId: AssetFolderId | null): void {
   const document = currentProject();
   const exists = Boolean(
@@ -1730,6 +1958,95 @@ function moveProjectAsset(assetId: ProjectAssetId, folderId: AssetFolderId | nul
     replace: (project, library) => { project.assetLibrary = library; },
     mutate: (library) => { moveAssetToFolder(library, assetId, folderId); },
   });
+}
+
+function moveAssetFolder(id: AssetFolderId, parentId: AssetFolderId | null): void {
+  if (!currentProject().assetLibrary.folders[id]) return;
+  mutateProjectSlice({
+    label: 'Move asset folder',
+    change: projectChange('assetLibrary'),
+    select: (project) => project.assetLibrary,
+    replace: (project, library) => { project.assetLibrary = library; },
+    mutate: (library) => { moveProjectAssetFolder(library, id, parentId); },
+  });
+}
+
+function moveProjectAssetItems(
+  items: readonly AssetLibraryItemReference[],
+  destinationId: AssetFolderId | null,
+): void {
+  if (!items.length) return;
+  mutateProjectSlice({
+    label: `Move ${items.length === 1 ? 'asset' : `${items.length} assets`}`,
+    change: projectChange('assetLibrary'),
+    select: (project) => project.assetLibrary,
+    replace: (project, library) => { project.assetLibrary = library; },
+    mutate: (library) => { moveAssetLibraryItems(library, items, destinationId); },
+  });
+}
+
+function duplicateProjectAssetItems(
+  items: readonly AssetLibraryItemReference[],
+  destinationId: AssetFolderId | null,
+): void {
+  if (!items.length) return;
+  mutateProjectSlice<ProjectDocument>({
+    label: `Paste ${items.length === 1 ? 'asset' : `${items.length} assets`}`,
+    change: projectChange(
+      ['models', 'materials', 'textures', 'scatter', 'assetLibrary'],
+      'rebuild',
+    ),
+    select: (project) => project,
+    replace: (project, replacement) => Object.assign(project, replacement),
+    mutate: (project) => { duplicateAssetLibraryItems(project, items, destinationId); },
+  });
+}
+
+function deleteProjectAssetItems(items: readonly AssetLibraryItemReference[]): void {
+  const document = currentProject();
+  const normalized = normalizeAssetLibrarySelection(document.assetLibrary, items);
+  const assetIds = normalized
+    .filter((item): item is Extract<AssetLibraryItemReference, { kind: 'asset' }> => item.kind === 'asset')
+    .map((item) => item.id);
+  const folderIds = normalized
+    .filter((item): item is Extract<AssetLibraryItemReference, { kind: 'folder' }> => item.kind === 'folder')
+    .map((item) => item.id);
+  if (!assetIds.length && !folderIds.length) return;
+  if (folderIds.some((id) => !assetFolderIsEmpty(document.assetLibrary, id))) return;
+
+  const materialIds = assetIds.filter((id): id is MaterialAssetId => Boolean(document.materials.assets[id]));
+  const scatterIds = assetIds.filter((id): id is ScatterAssetId => Boolean(document.scatter.assets[id]));
+  if (Object.keys(document.materials.assets).length - materialIds.length < 1) return;
+  if (Object.keys(document.scatter.assets).length - scatterIds.length < 1) return;
+  if (assetIds.some((id) =>
+    document.models.assets[id] ? modelReferences(document, id as ModelAssetId).length > 0
+      : document.materials.assets[id] ? materialReferences(document, id as MaterialAssetId).length > 0
+        : document.textures.assets[id] ? textureReferences(document, id as TextureAssetId).length > 0
+          : document.scatter.assets[id] ? scatterReferences(document, id as ScatterAssetId).length > 0
+            : true,
+  )) return;
+
+  const openTarget = $workspaceStore.assetEditor.target;
+  mutateProjectSlice<ProjectDocument>({
+    label: `Delete ${normalized.length === 1 ? 'asset' : `${normalized.length} assets`}`,
+    change: projectChange(
+      ['models', 'materials', 'textures', 'scatter', 'assetLibrary'],
+      'rebuild',
+    ),
+    select: (project) => project,
+    replace: (project, replacement) => Object.assign(project, replacement),
+    mutate: (project) => {
+      for (const assetId of assetIds) {
+        delete project.models.assets[assetId];
+        delete project.materials.assets[assetId];
+        delete project.textures.assets[assetId];
+        delete project.scatter.assets[assetId];
+        delete project.assetLibrary.assetFolders[assetId];
+      }
+      for (const folderId of folderIds) deleteEmptyAssetFolder(project.assetLibrary, folderId);
+    },
+  });
+  if (openTarget && assetIds.includes(openTarget.assetId)) workspaceStore.closeAssetEditor();
 }
 
 function openMaterialAsset(materialId: MaterialAssetId): void {
@@ -1764,6 +2081,12 @@ function toggleAssetEditor(): void {
 
 function chooseWorkspace(workspace: AuthoringWorkspace): void {
   workspaceStore.setActiveWorkspace(workspace);
+  if (workspace === 'terrain') {
+    const terrain = Object.values(currentProject().scene.objects).find(
+      (object) => object.source.kind === 'terrain',
+    );
+    if (terrain) workspaceStore.select(terrain.id);
+  }
   if (workspace === 'scatter' && $workspaceStore.assetEditor.target?.kind !== 'scatter') {
     openScatterEditor();
   }
@@ -2057,6 +2380,8 @@ async function copyEnvironment(): Promise<void> {
         onUngroup={ungroupSelectedSceneObject}
         onMove={moveSelectedSceneObject}
         onReparent={reparentSelectedSceneObjects}
+        onAddReflectionProbe={addReflectionProbe}
+        onFrame={frameOutlinerTarget}
       />
       </div>
     {/if}
@@ -2102,6 +2427,10 @@ async function copyEnvironment(): Promise<void> {
       onRunProfiler={runProfiler}
       onToggleSoak={runOrCancelStutterSoak}
       onCopySoak={copySoakJson}
+      toolMode={rendererToolMode($workspaceStore.toolMode)}
+      transformToolsEnabled={selectedSceneObjectIds.length > 0}
+      onTransformTool={chooseTransformTool}
+      onProjectAssetDrop={handleProjectAssetDrop}
       />
       {#if placingSource}
         <div class="placement-banner" role="status">
@@ -2145,14 +2474,18 @@ async function copyEnvironment(): Promise<void> {
         onRename={renameSceneObject}
         onVisibility={setSceneObjectVisibility}
         onTransform={setSceneObjectTransform}
-        onTool={chooseTransformTool}
         onOpenMaterial={openMaterialEditor}
         onAssignMaterial={assignObjectMaterial}
         onMakeMaterialUnique={makeObjectMaterialUnique}
+        onReflectionProbeUpdate={updateReflectionProbe}
+        onReflectionSourceAssign={assignObjectReflectionSource}
+        onReflectionProbeRefresh={refreshReflectionProbe}
         {terrainBrush}
         {terrainSculptMode}
         {activeTerrainLayerId}
         {terrainHoleOpen}
+        {terrainPaintShape}
+        {terrainPaintBox}
         onTerrainTool={chooseTerrainTool}
         onTerrainBrush={(brush) => (terrainBrush = brush)}
         onTerrainLayerSelect={(id) => { activeTerrainLayerId = id; workspaceStore.setToolMode('paint'); }}
@@ -2164,6 +2497,10 @@ async function copyEnvironment(): Promise<void> {
         onWaterDelete={deleteWater}
         onTerrainLod={updateTerrainLod}
         onTerrainScatterReproject={reprojectScatterToTerrain}
+        onTerrainPaintShape={(shape) => { terrainPaintShape = shape; if (shape === 'brush') workspaceStore.setToolMode('paint'); }}
+        onTerrainPaintBox={(value) => (terrainPaintBox = value)}
+        onTerrainPaintBoxApply={applyTerrainPaintBox}
+        onTerrainPlace={placeTerrain}
       />
       {/if}
       </div>
@@ -2185,6 +2522,7 @@ async function copyEnvironment(): Promise<void> {
         onQuickAddModel={quickAddModel}
         onAddBuiltinMesh={beginBuiltinMeshPlacement}
         onQuickAddBuiltinMesh={quickAddBuiltinMesh}
+        onAddTerrain={placeTerrain}
         onDeleteModel={deleteModelAsset}
         onRenameModel={renameModelAsset}
         onCreateMaterial={createNewMaterial}
@@ -2202,8 +2540,11 @@ async function copyEnvironment(): Promise<void> {
         onDeleteParticles={removeScatter}
         onCreateFolder={createAssetFolder}
         onRenameFolder={renameAssetFolder}
-        onDeleteFolder={deleteAssetFolder}
         onMoveAsset={moveProjectAsset}
+        onMoveFolder={moveAssetFolder}
+        onMoveItems={moveProjectAssetItems}
+        onDuplicateItems={duplicateProjectAssetItems}
+        onDeleteItems={deleteProjectAssetItems}
       />
 
       {#if $workspaceStore.activeWorkspace === 'materials' || $workspaceStore.activeWorkspace === 'scatter'}
@@ -2276,7 +2617,7 @@ async function copyEnvironment(): Promise<void> {
         selectedCount={$workspaceStore.selectedIds.length}
         tool={$workspaceStore.toolMode}
         rendererReady={sceneReady}
-        message={placingSource ? `Placing ${placementLabel}` : projectFileMessage}
+        message={placingSource ? `Placing ${placementLabel}` : cameraStatusMessage || projectFileMessage}
       />
     {/if}
     {#if supportLevel === 'below-floor' && !tourActive && !introVisible}

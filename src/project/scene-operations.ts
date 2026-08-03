@@ -1,4 +1,5 @@
 import {
+  BUILTIN_SCENE_OBJECT_IDS,
   BUILTIN_MATERIAL_ASSET_IDS,
   createSceneObjectId,
   type ModelAssetId,
@@ -6,6 +7,7 @@ import {
 } from './ids.js';
 import type {
   BuiltinPrimitiveMeshKind,
+  ProjectReflectionProbeSourceV1,
   ProjectSceneObjectV1,
   ProjectSceneV1,
   ProjectVector3,
@@ -161,7 +163,10 @@ export function duplicateSceneObjects(
   ids: readonly SceneObjectId[],
   idFactory: () => SceneObjectId = createSceneObjectId,
 ): SceneOperationResult {
-  const roots = topLevelSceneSelection(scene, ids);
+  const roots = topLevelSceneSelection(scene, ids).filter((id) => {
+    const subtree = [id, ...sceneDescendantIds(scene, id)];
+    return !subtree.some((candidate) => scene.objects[candidate]?.source.kind === 'terrain');
+  });
   if (!roots.length) return { changed: false, selectedIds: [] };
   const idMap = new Map<SceneObjectId, SceneObjectId>();
   const duplicateSubtree = (
@@ -219,6 +224,11 @@ export function deleteSceneObjects(
     for (const descendant of sceneDescendantIds(scene, id)) deleted.add(descendant);
   }
   for (const id of deleted) delete scene.objects[id];
+  for (const object of Object.values(scene.objects)) {
+    if (object.reflectionSourceId && deleted.has(object.reflectionSourceId)) {
+      object.reflectionSourceId = null;
+    }
+  }
   scene.rootObjectIds = scene.rootObjectIds.filter((id) => !deleted.has(id));
   normalizeSceneObjectOrder(scene);
   return { changed: true, selectedIds: [] };
@@ -264,6 +274,7 @@ export function groupSceneObjects(
     order: insertAt,
     visible: true,
     source: { kind: 'group' },
+    reflectionSourceId: null,
     transform: {
       position: averagePosition(scene, selected),
       rotation: [0, 0, 0],
@@ -315,6 +326,7 @@ export function createBuiltinMeshSceneObject(
     order: scene.rootObjectIds.length,
     visible: true,
     source: { kind: 'builtin', builtin },
+    reflectionSourceId: null,
     transform: {
       position: [...position],
       rotation: [0, 0, 0],
@@ -325,6 +337,32 @@ export function createBuiltinMeshSceneObject(
       name: 'Material',
       materialId: BUILTIN_MATERIAL_ASSET_IDS.ibrDiffuse,
     }],
+  };
+  scene.rootObjectIds.push(id);
+  return { changed: true, selectedIds: [id] };
+}
+
+export function createTerrainSceneObject(
+  scene: ProjectSceneV1,
+  position: ProjectVector3 = [0, 0, 0],
+): SceneOperationResult {
+  const existing = Object.values(scene.objects).find((object) => object.source.kind === 'terrain');
+  if (existing) return { changed: false, selectedIds: [existing.id] };
+  const id = BUILTIN_SCENE_OBJECT_IDS.terrain;
+  scene.objects[id] = {
+    id,
+    name: 'Terrain',
+    parentId: null,
+    order: scene.rootObjectIds.length,
+    visible: true,
+    source: { kind: 'terrain' },
+    reflectionSourceId: null,
+    transform: {
+      position: [...position],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    },
+    materialSlots: [],
   };
   scene.rootObjectIds.push(id);
   return { changed: true, selectedIds: [id] };
@@ -346,6 +384,7 @@ export function createModelSceneObject(
     order: scene.rootObjectIds.length,
     visible: true,
     source: { kind: 'model', assetId },
+    reflectionSourceId: null,
     transform: {
       position: [...position],
       rotation: [0, 0, 0],
@@ -354,5 +393,65 @@ export function createModelSceneObject(
     materialSlots: materialSlots.map((slot) => ({ ...slot, materialId: null })),
   };
   scene.rootObjectIds.push(id);
+  return { changed: true, selectedIds: [id] };
+}
+
+function validReflectionProbeSource(
+  source: ProjectReflectionProbeSourceV1,
+): boolean {
+  if (!Number.isFinite(source.priority)) return false;
+  if (source.shape === 'sphere') {
+    return Number.isFinite(source.radius) && source.radius > 0 &&
+      (source.resolution === 128 || source.resolution === 256 || source.resolution === 512);
+  }
+  return source.size.length === 2 &&
+    source.size.every((value) => Number.isFinite(value) && value > 0) &&
+    (source.resolutionScale === 0.25 ||
+      source.resolutionScale === 0.5 ||
+      source.resolutionScale === 1);
+}
+
+export function createReflectionProbeSceneObject(
+  scene: ProjectSceneV1,
+  source: ProjectReflectionProbeSourceV1,
+  name: string,
+  position: ProjectVector3,
+  idFactory: () => SceneObjectId = createSceneObjectId,
+): SceneOperationResult {
+  if (!validReflectionProbeSource(source) || !position.every(Number.isFinite)) {
+    return { changed: false, selectedIds: [] };
+  }
+  const id = idFactory();
+  scene.objects[id] = {
+    id,
+    name: name.trim() || (source.shape === 'sphere' ? 'Reflection Probe' : 'Planar Reflection'),
+    parentId: null,
+    order: scene.rootObjectIds.length,
+    visible: true,
+    source: structuredClone(source),
+    reflectionSourceId: null,
+    transform: {
+      position: [...position],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    },
+    materialSlots: [],
+  };
+  scene.rootObjectIds.push(id);
+  return { changed: true, selectedIds: [id] };
+}
+
+export function updateReflectionProbeSceneObject(
+  scene: ProjectSceneV1,
+  id: SceneObjectId,
+  source: ProjectReflectionProbeSourceV1,
+): SceneOperationResult {
+  const object = scene.objects[id];
+  if (!object || object.source.kind !== 'reflection-probe' || !validReflectionProbeSource(source)) {
+    return { changed: false, selectedIds: object ? [id] : [] };
+  }
+  object.source = structuredClone(source);
+  object.materialSlots = [];
+  object.reflectionSourceId = null;
   return { changed: true, selectedIds: [id] };
 }

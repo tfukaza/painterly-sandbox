@@ -14,6 +14,8 @@ export type IconName =
   | 'cylinder'
   | 'close'
   | 'copy'
+  | 'cut'
+  | 'cursor'
   | 'download'
   | 'edit'
   | 'eye'
@@ -21,16 +23,22 @@ export type IconName =
   | 'folder-open'
   | 'folder'
   | 'group'
+  | 'grid'
   | 'help'
   | 'image'
   | 'layers'
+  | 'list'
   | 'material'
+  | 'move'
   | 'panel-left'
   | 'panel-right'
   | 'plus'
   | 'redo'
+  | 'rotate'
+  | 'scale'
   | 'scatter'
   | 'particles'
+  | 'paste'
   | 'sliders'
   | 'terrain'
   | 'trash'
@@ -63,6 +71,14 @@ export let size: number | string = 'var(--ui-icon-md)';
   {:else if name === 'close'}<path d="m6 6 12 12M18 6 6 18" />
   {:else if name === 'trash'}<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" />
   {:else if name === 'copy'}<rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+  {:else if name === 'cut'}<circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="m8 7.5 11 8.5M8 16.5 19 8M12 12l7 6" />
+  {:else if name === 'paste'}<path d="M9 5h6M9 3h6v4H9z" /><path d="M7 5H5v16h14V5h-2" /><path d="M9 12h6M9 16h5" />
+  {:else if name === 'grid'}<rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" />
+  {:else if name === 'list'}<path d="M9 6h11M9 12h11M9 18h11" /><circle cx="5" cy="6" r="1" /><circle cx="5" cy="12" r="1" /><circle cx="5" cy="18" r="1" />
+  {:else if name === 'cursor'}<path d="m5 3 13 9-6 1.5L9 20 5 3Z" />
+  {:else if name === 'move'}<path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M21 12l-3-3M21 12l-3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3" />
+  {:else if name === 'rotate'}<path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6" />
+  {:else if name === 'scale'}<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M4 4l6 6M20 4l-6 6M20 20l-6-6M4 20l6-6" />
   {:else if name === 'arrow-up'}<path d="m7 11 5-5 5 5M12 6v12" />
   {:else if name === 'arrow-left'}<path d="m11 7-5 5 5 5M6 12h12" />
   {:else if name === 'arrow-down'}<path d="m7 13 5 5 5-5M12 18V6" />

@@ -87,7 +87,7 @@ describe('IBR material family', () => {
 
   it('creates, compiles, serializes, duplicates, assigns, deletes, and restores every surface', () => {
     const store = createProjectStore(createDefaultProject(), { storage: null });
-    for (const [index, kind] of IBR_SURFACE_KINDS.entries()) {
+    for (const kind of IBR_SURFACE_KINDS) {
       const definition = createIbrMaterialDefinition(kind);
       const id = runtimeId('material', `authored-${kind}`);
       const copyId = runtimeId('material', `copy-${kind}`);
@@ -125,11 +125,7 @@ describe('IBR material family', () => {
         select: (project) => project.scene,
         replace: (project, scene) => { project.scene = scene; },
         mutate: (scene) => {
-          scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots.push({
-            slot: index,
-            name: `Surface ${index + 1}`,
-            materialId: id,
-          });
+          scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!.materialSlots[0]!.materialId = id;
         },
       }), true);
 
@@ -143,14 +139,14 @@ describe('IBR material family', () => {
         },
         mutate: (slice) => {
           delete slice.materials.assets[id];
-          slice.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots[index]!.materialId = copyId;
+          slice.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!.materialSlots[0]!.materialId = copyId;
         },
       }), true);
       assert.equal(store.current().materials.assets[id], undefined);
       assert.equal(store.undo(), true);
       assert.equal(store.current().materials.assets[id]?.id, id);
       assert.equal(
-        store.current().scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube]!.materialSlots[index]!.materialId,
+        store.current().scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!.materialSlots[0]!.materialId,
         id,
       );
       assert.equal(store.redo(), true);

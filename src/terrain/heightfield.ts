@@ -9,6 +9,7 @@ import { PROJECT_TERRAIN_VERSION, type ProjectTerrainV1 } from '../project/types
 
 export const DEFAULT_TERRAIN_RESOLUTION = 129;
 export const DEFAULT_TERRAIN_CHUNK_SIZE = 32;
+export const DEFAULT_MEADOW_SURFACE_COLOR = '#75bd2e';
 
 function float32Base64(values: Float32Array): string {
   const bytes = new Uint8Array(values.length * 4);
@@ -31,6 +32,88 @@ export function terrainByteField(value: string): Uint8Array {
   return base64ToBytes(value);
 }
 
+export interface TerrainHeightfieldSnapshot {
+  readonly size: readonly [number, number];
+  readonly resolution: number;
+  readonly heights: Float32Array;
+}
+
+export interface TerrainPaintMaskSnapshot {
+  readonly size: readonly [number, number];
+  readonly resolution: number;
+  readonly weights: Uint8Array;
+}
+
+/** Decode persisted terrain data once for hot runtime sampling. */
+export function createTerrainHeightfieldSnapshot(
+  terrain: ProjectTerrainV1,
+): TerrainHeightfieldSnapshot {
+  return {
+    size: terrain.size,
+    resolution: terrain.resolution,
+    heights: terrainHeights(terrain),
+  };
+}
+
+export function sampleTerrainHeightfield(
+  field: TerrainHeightfieldSnapshot,
+  worldX: number,
+  worldZ: number,
+): number {
+  const sampleX = (worldX / field.size[0] + 0.5) * (field.resolution - 1);
+  const sampleZ = (worldZ / field.size[1] + 0.5) * (field.resolution - 1);
+  const x0 = Math.max(0, Math.min(field.resolution - 1, Math.floor(sampleX)));
+  const z0 = Math.max(0, Math.min(field.resolution - 1, Math.floor(sampleZ)));
+  const x1 = Math.min(field.resolution - 1, x0 + 1);
+  const z1 = Math.min(field.resolution - 1, z0 + 1);
+  const tx = sampleX - x0;
+  const tz = sampleZ - z0;
+  const top = field.heights[z0 * field.resolution + x0]! * (1 - tx)
+    + field.heights[z0 * field.resolution + x1]! * tx;
+  const bottom = field.heights[z1 * field.resolution + x0]! * (1 - tx)
+    + field.heights[z1 * field.resolution + x1]! * tx;
+  return top * (1 - tz) + bottom * tz;
+}
+
+export function sampleTerrainPaintMask(
+  mask: TerrainPaintMaskSnapshot | null,
+  localX: number,
+  localZ: number,
+): number {
+  if (!mask) return 1;
+  const sampleX = (localX / mask.size[0] + 0.5) * (mask.resolution - 1);
+  const sampleZ = (localZ / mask.size[1] + 0.5) * (mask.resolution - 1);
+  if (sampleX < 0 || sampleZ < 0 || sampleX > mask.resolution - 1 || sampleZ > mask.resolution - 1)
+    return 0;
+  const x = Math.max(0, Math.min(mask.resolution - 1, Math.round(sampleX)));
+  const z = Math.max(0, Math.min(mask.resolution - 1, Math.round(sampleZ)));
+  return mask.weights[z * mask.resolution + x]! / 255;
+}
+
+/** Combine every persisted paint layer assigned to one particle family. */
+export function terrainPaintMask(
+  terrain: ProjectTerrainV1,
+  purpose: 'grass' | 'shrubs',
+  scale: readonly [number, number] = [1, 1],
+): TerrainPaintMaskSnapshot | null {
+  const layers = terrain.surfaceLayers.filter((layer) => layer.purpose === purpose);
+  if (layers.length === 0) return null;
+  const weights = new Uint8Array(terrain.resolution ** 2);
+  for (const layer of layers) {
+    const source = terrainByteField(terrain.splatMaps[layer.id]!);
+    for (let index = 0; index < weights.length; index++)
+      weights[index] = Math.min(255, weights[index]! + source[index]!);
+  }
+  return {
+    size: [
+      terrain.size[0] * Math.max(0.01, Math.abs(scale[0])),
+      terrain.size[1] * Math.max(0.01, Math.abs(scale[1])),
+    ],
+    resolution: terrain.resolution,
+    weights,
+  };
+}
+
 export function createDefaultTerrain(size: [number, number], baseHeight = 0): ProjectTerrainV1 {
   const sampleCount = DEFAULT_TERRAIN_RESOLUTION ** 2;
   const heights = new Float32Array(sampleCount);
@@ -46,9 +129,9 @@ export function createDefaultTerrain(size: [number, number], baseHeight = 0): Pr
     heightsBase64: float32Base64(heights),
     holeMaskBase64: bytesToBase64(new Uint8Array(sampleCount)),
     surfaceLayers: [
-      { id: DEFAULT_TERRAIN_LAYER_IDS.meadow, name: 'Meadow', color: '#668b45', textureId: null, uvScale: 12 },
-      { id: DEFAULT_TERRAIN_LAYER_IDS.soil, name: 'Soil', color: '#8a6845', textureId: null, uvScale: 10 },
-      { id: DEFAULT_TERRAIN_LAYER_IDS.rock, name: 'Rock', color: '#7b8079', textureId: null, uvScale: 8 },
+      { id: DEFAULT_TERRAIN_LAYER_IDS.meadow, name: 'Meadow', color: DEFAULT_MEADOW_SURFACE_COLOR, textureId: null, tileSize: 16, purpose: 'surface' },
+      { id: DEFAULT_TERRAIN_LAYER_IDS.soil, name: 'Soil', color: '#8a6845', textureId: null, tileSize: 12, purpose: 'surface' },
+      { id: DEFAULT_TERRAIN_LAYER_IDS.rock, name: 'Rock', color: '#7b8079', textureId: null, tileSize: 10, purpose: 'surface' },
     ],
     splatMaps: {
       [DEFAULT_TERRAIN_LAYER_IDS.meadow]: bytesToBase64(meadow),
@@ -158,6 +241,41 @@ export function paintTerrainLayer(
   for (const [id, map] of maps) terrain.splatMaps[id] = bytesToBase64(map);
 }
 
+/** Stamp a rectangular region into the same splat texture used by brush paint. */
+export function paintTerrainLayerBox(
+  terrain: ProjectTerrainV1,
+  layerId: TerrainLayerId,
+  centerX: number,
+  centerZ: number,
+  width: number,
+  depth: number,
+  strength = 1,
+): void {
+  if (!terrain.surfaceLayers.some((layer) => layer.id === layerId)) return;
+  const maps = new Map(terrain.surfaceLayers.map((layer) => [
+    layer.id,
+    terrainByteField(terrain.splatMaps[layer.id]!),
+  ]));
+  const halfWidth = Math.max(0.05, width * 0.5);
+  const halfDepth = Math.max(0.05, depth * 0.5);
+  const minimumX = Math.max(0, Math.floor(((centerX - halfWidth) / terrain.size[0] + 0.5) * (terrain.resolution - 1)));
+  const maximumX = Math.min(terrain.resolution - 1, Math.ceil(((centerX + halfWidth) / terrain.size[0] + 0.5) * (terrain.resolution - 1)));
+  const minimumZ = Math.max(0, Math.floor(((centerZ - halfDepth) / terrain.size[1] + 0.5) * (terrain.resolution - 1)));
+  const maximumZ = Math.min(terrain.resolution - 1, Math.ceil(((centerZ + halfDepth) / terrain.size[1] + 0.5) * (terrain.resolution - 1)));
+  const selected = maps.get(layerId)!;
+  const target = Math.round(255 * Math.max(0, Math.min(1, strength)));
+  for (let z = minimumZ; z <= maximumZ; z++) for (let x = minimumX; x <= maximumX; x++) {
+    const index = z * terrain.resolution + x;
+    selected[index] = Math.max(selected[index]!, target);
+    let totalOther = 0;
+    for (const [id, map] of maps) if (id !== layerId) totalOther += map[index]!;
+    const remaining = 255 - selected[index]!;
+    for (const [id, map] of maps) if (id !== layerId)
+      map[index] = totalOther > 0 ? Math.round(map[index]! / totalOther * remaining) : 0;
+  }
+  for (const [id, map] of maps) terrain.splatMaps[id] = bytesToBase64(map);
+}
+
 export function paintTerrainHole(
   terrain: ProjectTerrainV1,
   worldX: number,
@@ -174,7 +292,7 @@ export function paintTerrainHole(
 
 export function addTerrainLayer(terrain: ProjectTerrainV1, name = 'Surface layer'): TerrainLayerId {
   const id = createTerrainLayerId();
-  terrain.surfaceLayers.push({ id, name, color: '#808080', textureId: null, uvScale: 10 });
+  terrain.surfaceLayers.push({ id, name, color: '#808080', textureId: null, tileSize: 12, purpose: 'surface' });
   terrain.splatMaps[id] = bytesToBase64(new Uint8Array(terrain.resolution ** 2));
   return id;
 }
@@ -192,15 +310,5 @@ export function addWaterBody(terrain: ProjectTerrainV1, height = 0): void {
 }
 
 export function sampleTerrainHeight(terrain: ProjectTerrainV1, worldX: number, worldZ: number): number {
-  const heights = terrainHeights(terrain);
-  const [sampleX, sampleZ] = sampleCoordinates(terrain, worldX, worldZ);
-  const x0 = Math.max(0, Math.min(terrain.resolution - 1, Math.floor(sampleX)));
-  const z0 = Math.max(0, Math.min(terrain.resolution - 1, Math.floor(sampleZ)));
-  const x1 = Math.min(terrain.resolution - 1, x0 + 1);
-  const z1 = Math.min(terrain.resolution - 1, z0 + 1);
-  const tx = sampleX - x0;
-  const tz = sampleZ - z0;
-  const top = heights[z0 * terrain.resolution + x0]! * (1 - tx) + heights[z0 * terrain.resolution + x1]! * tx;
-  const bottom = heights[z1 * terrain.resolution + x0]! * (1 - tx) + heights[z1 * terrain.resolution + x1]! * tx;
-  return top * (1 - tz) + bottom * tz;
+  return sampleTerrainHeightfield(createTerrainHeightfieldSnapshot(terrain), worldX, worldZ);
 }

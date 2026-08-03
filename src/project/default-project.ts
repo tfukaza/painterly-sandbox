@@ -62,6 +62,7 @@ function sceneObject(
     order: 0,
     visible,
     source: { kind: 'builtin', builtin },
+    reflectionSourceId: null,
     transform,
     materialSlots,
   };
@@ -69,6 +70,7 @@ function sceneObject(
 
 function createScene(
   worldEditor: WorldEditorState,
+  terrainSize: readonly [number, number],
 ): ProjectDocument['scene'] {
   const objects: Record<string, ProjectSceneObjectV1> = {};
   const add = (object: ProjectSceneObjectV1): void => {
@@ -76,19 +78,62 @@ function createScene(
     objects[object.id] = object;
   };
 
+  add({
+    id: BUILTIN_SCENE_OBJECT_IDS.terrain,
+    name: 'Terrain',
+    parentId: null,
+    order: 0,
+    visible: true,
+    source: { kind: 'terrain' },
+    reflectionSourceId: null,
+    transform: {
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    },
+    materialSlots: [],
+  });
+
   add(
     sceneObject(
-      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+      BUILTIN_SCENE_OBJECT_IDS.defaultCube,
       'Cube',
-      'editor-cube',
+      'cube',
       worldEditor.cube.visible,
       {
         position: [...worldEditor.cube.position],
         rotation: [0, 0, 0],
         scale: [...worldEditor.cube.size],
       },
+      [{
+        slot: 0,
+        name: 'Material',
+        materialId: BUILTIN_MATERIAL_ASSET_IDS.ibrDiffuse,
+      }],
     ),
   );
+
+  add({
+    id: BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe,
+    name: 'Reflection Probe',
+    parentId: null,
+    order: 0,
+    visible: true,
+    source: {
+      kind: 'reflection-probe',
+      shape: 'sphere',
+      radius: Math.hypot(terrainSize[0] * 0.5, terrainSize[1] * 0.5) * 1.1,
+      resolution: 256,
+      priority: 0,
+    },
+    reflectionSourceId: null,
+    transform: {
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    },
+    materialSlots: [],
+  });
 
   return {
     version: PROJECT_SCENE_VERSION,
@@ -105,6 +150,7 @@ export function createProjectFromCurrentState(
   const projectId = options.id ?? createProjectId();
   const scatterId = DEFAULT_SCATTER_ASSET_ID;
   const cameraId = DEFAULT_CAMERA_ID;
+  const terrain = createDefaultTerrain([TERRAIN_WORLD_SIZE, TERRAIN_WORLD_SIZE]);
   const builtinKinds = Object.entries(BUILTIN_MATERIAL_ASSET_IDS) as Array<
     [keyof typeof BUILTIN_MATERIAL_ASSET_IDS, (typeof BUILTIN_MATERIAL_ASSET_IDS)[keyof typeof BUILTIN_MATERIAL_ASSET_IDS]]
   >;
@@ -119,8 +165,8 @@ export function createProjectFromCurrentState(
     formatVersion: PROJECT_DOCUMENT_VERSION,
     id: projectId,
     name: options.name?.trim() || 'Illustration Meadow',
-    scene: createScene(state.worldEditor),
-    terrain: createDefaultTerrain([TERRAIN_WORLD_SIZE, TERRAIN_WORLD_SIZE]),
+    scene: createScene(state.worldEditor, terrain.size),
+    terrain,
     models: {
       version: PROJECT_MODELS_VERSION,
       assets: {},

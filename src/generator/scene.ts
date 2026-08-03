@@ -21,9 +21,11 @@ import { EquiRectangularCubeTexture } from '@babylonjs/core/Materials/Textures/e
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
 import { RenderTargetTexture } from '@babylonjs/core/Materials/Textures/renderTargetTexture.js';
+import { MirrorTexture } from '@babylonjs/core/Materials/Textures/mirrorTexture.js';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color.js';
 import { Frustum } from '@babylonjs/core/Maths/math.frustum.js';
 import { Matrix, Quaternion, Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
+import { Plane } from '@babylonjs/core/Maths/math.plane.js';
 import { CreateScreenshotAsync } from '@babylonjs/core/Misc/screenshotTools.js';
 import type { AssetContainer } from '@babylonjs/core/assetContainer.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
@@ -44,7 +46,14 @@ import { DepthOfFieldEffectBlurLevel } from '@babylonjs/core/PostProcesses/depth
 import { PostProcess } from '@babylonjs/core/PostProcesses/postProcess.js';
 import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline.js';
 import { experimentAssetUrl } from '../asset-url.js';
-import { bladeDebugFieldForView, generateBladeDebugTextureData } from './blade-debug-texture.js';
+import {
+  attachScalePlaneHandles,
+  createScalePlaneHandles,
+  scalePlaneHandlesDragging,
+  scalePlaneHandlesHovered,
+  type ScalePlaneHandle,
+} from './scale-plane-gizmos.js';
+import { bladeDebugFieldForView } from './blade-debug-texture.js';
 import {
   bladeDarkSideAmbientWeight,
   bladeDiffuseLightResponse,
@@ -57,12 +66,7 @@ import {
   type BladeBendProfile,
   type BladeVertexData,
 } from './blade-geometry.js';
-import {
-  bladeDensityProbability,
-  bladeTiltRadians,
-  bladeWindInfluenceMultiplier,
-} from './blade-patch-noise.js';
-import { compileColorExpr, compileFieldExpr, compileVectorExpr } from './field-expr.js';
+import { compileColorExpr, compileFieldExpr } from './field-expr.js';
 import {
   FOLIAGE_CATALOG,
   type FoliageAlbedo,
@@ -129,11 +133,6 @@ import {
 } from './shrub-canopy.js';
 import { buildCanopyHull, type CanopyHullBall } from './shrub-hull.js';
 import {
-  contourPlacementWeight,
-  illustrationBandThreshold,
-  terrainSunDirection,
-} from './illustration-shading-math.js';
-import {
   createGroundNormalField,
   generateGroundNormalTextureData,
   TERRAIN_NORMAL_TEXTURE_RESOLUTION,
@@ -170,6 +169,16 @@ import {
 } from './world-editor.js';
 import { CAMERA_PRESETS, type CameraPreset } from './camera-presets.js';
 import {
+  EDITOR_CAMERA_MAX_RADIUS,
+  EDITOR_CAMERA_VERTICAL_FOV,
+  GameEngineCameraNavigation,
+  cameraClipRangeForRadius,
+  createEmptyCameraBounds,
+  expandSceneObjectSelection,
+  extendCameraBounds,
+  fitCameraBounds,
+} from './camera-navigation.js';
+import {
   ShowcaseEffectsPipeline,
   type ShowcaseEffectsDebugView,
 } from './showcase-effects-pipeline.js';
@@ -199,7 +208,18 @@ import type {
   ProjectCamerasV1,
   ProjectCameraV1,
 } from '../project/types.js';
-import { sampleTerrainHeight, terrainByteField, terrainHeights } from '../terrain/heightfield.js';
+import {
+  createTerrainHeightfieldSnapshot,
+  sampleTerrainHeightfield,
+  sampleTerrainPaintMask,
+  terrainPaintMask,
+  terrainByteField,
+  type TerrainHeightfieldSnapshot,
+  type TerrainPaintMaskSnapshot,
+} from '../terrain/heightfield.js';
+import { ComputeWorkerPool } from '../compute/pool.js';
+import type { BladeInstanceBuildInput, BladeInstanceData } from './blade-instance-data.js';
+import type { TerrainChunkGeometry, TerrainChunkSpec } from '../terrain/chunk-geometry.js';
 import { compileMaterialGraph } from '../materials/graph.js';
 import type { IbrMaterialParams } from '../materials/ibr/types.js';
 import { createIbrMaterialDefinition } from '../materials/ibr/presets.js';
@@ -210,7 +230,14 @@ import {
   applyPainterlyParams,
   createPainterlyReflectionMaterial,
   setPainterlyBaseColorTexture,
+  setPainterlyReflectionSource,
 } from '../reflection/painterly-material.js';
+import {
+  selectActivePlanarReflectionSourceIds,
+  selectReflectionSource,
+  type ReflectionSourceCandidate,
+  type ReflectionSourceSelection,
+} from '../reflection/reflection-probe-selection.js';
 import {
   MEADOW_SKYBOX_CATALOG,
   type MeadowSkyboxId,
@@ -465,11 +492,19 @@ interface FoliageGlobals {
   seed: number;
   /** Side length of the square every foliage layer scatters over. */
   fieldSize: number;
+  /** World-space center used after field expressions evaluate in local coordinates. */
+  fieldOrigin: readonly [number, number];
   lighting: LightingSettings;
   wind: WindSettings;
   interaction: InteractionSettings;
   terrain: FlatTerrainSurface;
+  terrainHeightfield: TerrainHeightfieldSnapshot | null;
+  terrainPaintMasks: {
+    grass: TerrainPaintMaskSnapshot | null;
+    shrubs: TerrainPaintMaskSnapshot | null;
+  };
   normalField: GroundNormalField;
+  groundNormal: CompiledMeadow['groundNormal'];
   illustration: IllustrationGroundSettings;
 }
 
@@ -504,10 +539,12 @@ const BLADE_DEBUG_TEXTURE_RESOLUTION = 512;
 const GROUND_WORLD_SIZE = TERRAIN_WORLD_SIZE;
 interface FlatTerrainSurface {
   key: string;
+  origin: readonly [number, number];
   sampleHeight: (x: number, z: number) => number;
 }
 const FLAT_TERRAIN_SURFACE: FlatTerrainSurface = {
   key: 'flat',
+  origin: [0, 0],
   sampleHeight: () => 0,
 };
 const FLAT_GROUND_NORMAL_FIELD = createGroundNormalField(null);
@@ -551,7 +588,7 @@ class PainterlyGroundCover {
       const matrix = Matrix.Compose(
         new Vector3(width, height, width),
         Quaternion.FromEulerAngles(0, yaw, 0),
-        new Vector3(x, terrain.sampleHeight(x, z) + config.cover.groundOffset, z),
+        new Vector3(x + terrain.origin[0], terrain.sampleHeight(x, z) + config.cover.groundOffset, z + terrain.origin[1]),
       );
       matrices[variant]!.push(matrix);
       placed++;
@@ -894,7 +931,7 @@ class PainterlyFoliageCover {
         (random() * 2 - 1) * maximumTilt,
       );
       scaleVector.setAll(scale);
-      position.set(x, headY, z);
+      position.set(x + globals.fieldOrigin[0], headY, z + globals.fieldOrigin[1]);
       Matrix.ComposeToRef(scaleVector, rotation, position, matrix);
       matrix.copyToArray(matrices, index * 16);
       const hue = clumpHues[clumpIndex]! + (colorRandom() * 2 - 1) * params.colorVariation * 0.25;
@@ -962,9 +999,9 @@ class PainterlyFoliageCover {
       }
       clumpCenters.push(
         new Vector3(
-          selectedX,
+          selectedX + globals.fieldOrigin[0],
           globals.terrain.sampleHeight(selectedX, selectedZ) + params.groundOffset,
-          selectedZ,
+          selectedZ + globals.fieldOrigin[1],
         ),
       );
     }
@@ -1002,7 +1039,7 @@ class PainterlyFoliageCover {
         }
         const plant = new Vector3(
           bestX,
-          globals.terrain.sampleHeight(bestX, bestZ) + params.groundOffset,
+          globals.terrain.sampleHeight(bestX - globals.fieldOrigin[0], bestZ - globals.fieldOrigin[1]) + params.groundOffset,
           bestZ,
         );
         plants.push(plant);
@@ -1114,6 +1151,14 @@ class PainterlyBladeCover {
   private ambientLuminance = 0;
   private ibrGrassMaterial: IbrGrassMaterial;
   private buildKey = '';
+  private buildRevision = 0;
+  private pendingBuild: {
+    input: BladeInstanceBuildInput;
+    revision: number;
+    startedAt: number;
+  } | null = null;
+  private buildRunning = false;
+  private disposed = false;
   instanceCount = 0;
   lastBuildMs = 0;
   rebuildCount = 0;
@@ -1126,6 +1171,9 @@ class PainterlyBladeCover {
     shadeRampTexture: RawTexture,
     shadeNoiseTexture: RawTexture,
     shadowGenerator: ShadowGenerator,
+    private computePool: ComputeWorkerPool,
+    private onBuildReady: () => void,
+    private onError: (message: string) => void,
   ) {
     this.ibrGrassMaterial = new IbrGrassMaterial(
       scene,
@@ -1137,6 +1185,10 @@ class PainterlyBladeCover {
       GROUND_WORLD_SIZE,
     );
     this.ibrGrassMaterial.enablePropShadow(shadowGenerator);
+  }
+
+  setGroundTexture(texture: BaseTexture): void {
+    this.ibrGrassMaterial.setGroundTexture(texture);
   }
 
   update(
@@ -1234,21 +1286,63 @@ class PainterlyBladeCover {
     const buildStartedAt = performance.now();
     this.rebuildCount++;
     this.buildKey = key;
-    this.clear();
+    const revision = ++this.buildRevision;
     if (!enabled || (!specimen && blade.density <= 0)) {
+      this.pendingBuild = null;
+      this.clear();
       this.lastBuildMs = performance.now() - buildStartedAt;
       return;
     }
+    this.pendingBuild = {
+      revision,
+      startedAt: buildStartedAt,
+      input: {
+        layer,
+        fieldSize: globals.fieldSize,
+        terrain: specimen ? null : globals.terrainHeightfield,
+        paintMask: specimen ? null : globals.terrainPaintMasks.grass,
+        fieldOrigin: specimen ? [0, 0] : globals.fieldOrigin,
+        groundNormal: specimen ? null : globals.groundNormal,
+        lighting: globals.lighting,
+        illustration: globals.illustration,
+        specimen,
+      },
+    };
+    void this.drainBuildQueue();
+  }
 
-    const { groundOffset, scaleVariation, tiltDegrees } = blade;
-    const spread = globals.fieldSize;
-    // Density (blades per square world unit) sets the candidate count; patch
-    // noise thinning below may reject candidates, so the accepted count can
-    // land under density * area.
-    const count = specimen ? 1 : countForFieldDensity(blade.density, spread);
-    // Mesh vertex colors are white: the root->tip gradient is a per-instance
-    // attribute pair so ramp-driven colors can vary blade by blade.
-    this.mesh = this.createBladeMesh(
+  private async drainBuildQueue(): Promise<void> {
+    if (this.buildRunning || this.disposed) return;
+    this.buildRunning = true;
+    try {
+      while (this.pendingBuild && !this.disposed) {
+        // Keep only the newest request while a worker is busy. Rapid slider
+        // changes therefore cost one in-flight build plus the latest state,
+        // rather than enqueueing every transient configuration.
+        const request = this.pendingBuild;
+        this.pendingBuild = null;
+        let result: BladeInstanceData;
+        try {
+          result = await this.computePool.run('scatter:blades', request.input);
+        } catch (error) {
+          if (!this.disposed)
+            this.onError(`Blade scatter failed: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
+        if (this.disposed || request.revision !== this.buildRevision) continue;
+        this.installBuild(request.input, result);
+        this.lastBuildMs = performance.now() - request.startedAt;
+        this.onBuildReady();
+      }
+    } finally {
+      this.buildRunning = false;
+      if (this.pendingBuild && !this.disposed) void this.drainBuildQueue();
+    }
+  }
+
+  private installBuild(input: BladeInstanceBuildInput, result: BladeInstanceData): void {
+    const model = input.layer.models[0]!.params;
+    const nextMesh = this.createBladeMesh(
       model.width,
       model.outlineCurvature,
       model.topWidth,
@@ -1259,170 +1353,32 @@ class PainterlyBladeCover {
       '#ffffff',
       model.tipDropRatio,
     );
-    this.mesh.material = this.ibrGrassMaterial;
-    this.mesh.receiveShadows = true;
-    this.mesh.doNotSyncBoundingInfo = true;
-    this.mesh.alwaysSelectAsActiveMesh = true;
-    const layerSalt = hashLayerId(this.layerId);
-    const positionRandom = seeded(blade.seed ^ 0xb1ade ^ layerSalt);
-    const densityRandom = seeded(blade.seed ^ 0xd31517 ^ layerSalt);
-    const scaleRandom = seeded(blade.seed ^ 0x5ca1e ^ layerSalt);
-    const directionRandom = seeded(blade.seed ^ 0xd1cec7 ^ layerSalt);
-    const tiltRandom = seeded(blade.seed ^ 0x7117 ^ layerSalt);
-    const bendRandom = seeded(blade.seed ^ 0xb3ed ^ layerSalt);
-    const windInfluenceRandom = seeded(blade.seed ^ 0x71d5e7 ^ layerSalt);
-    const side = Math.ceil(Math.sqrt(count));
-    const cell = spread / side;
-    const matrices = new Float32Array(count * 16);
-    const instanceColors = new Float32Array(count * 4);
-    const rootOverrideColors = new Float32Array(count * 3);
-    const rootColors = new Float32Array(count * 3);
-    const tipColors = new Float32Array(count * 3);
-    const bendAndWind = new Float32Array(count * 2);
-    const matrix = Matrix.Identity();
-    const scaleVector = new Vector3();
-    const position = new Vector3();
-    const rotation = Quaternion.Identity();
-    const baseTilt = (tiltDegrees * Math.PI) / 180;
-    const tiltVariation = (blade.tiltVariationDegrees * Math.PI) / 180;
-    const directionJitter = (blade.tiltDirectionJitterDegrees * Math.PI) / 180;
-    const baseBend = (model.tipAngleDegrees * Math.PI) / 180;
-    const bendJitter = (blade.bendJitterDegrees * Math.PI) / 180;
-    // Field and color expressions compile to closures once, outside the
-    // candidate loop. Height and density often share one tree, so the
-    // duplicate sample is skipped via canonical-key equality.
-    const sampleHeight = compileFieldExpr(layer.fields.height);
-    const densityMatchesHeight = JSON.stringify(layer.fields.density) === JSON.stringify(layer.fields.height);
-    const sampleDensity = densityMatchesHeight ? null : compileFieldExpr(layer.fields.density);
-    // Orientation is one RGB map: RG pack the facing direction
-    // (dir = channel*2-1 → yaw), while B adds 0-90 degrees of lean.
-    const sampleTilt = compileVectorExpr(layer.fields.tiltDirection);
-    const sampleWindInfluence = compileFieldExpr(layer.fields.windInfluence);
-    const sampleScale = layer.fields.scale ? compileFieldExpr(layer.fields.scale) : null;
-    const sampleBend = layer.fields.bend ? compileFieldExpr(layer.fields.bend) : null;
-    const sampleRootColor = compileColorExpr(material.rootColorExpr);
-    const sampleTipColor = compileColorExpr(material.tipColorExpr);
-    // Illustration mode concentrates blades along the band terminator (both
-    // sides) and on convex crests — the world-space contour rule. Thinning
-    // only rejects, so authored density is the candidate budget.
-    const contourSun = contourPlacementActive ? terrainSunDirection(globals.lighting) : null;
-    const contourThreshold = contourPlacementActive
-      ? illustrationBandThreshold(globals.lighting, globals.illustration.bandOffset)
-      : 0;
-    let accepted = 0;
-    for (let index = 0; index < count; index++) {
-      const column = index % side,
-        row = Math.floor(index / side);
-      // Independent streams keep wiring one channel from reshuffling the
-      // unrelated placement, orientation, scale, and bend channels.
-      const jitterX = specimen ? 0 : (positionRandom() - 0.5) * cell * 0.78;
-      const jitterZ = specimen ? 0 : (positionRandom() - 0.5) * cell * 0.78;
-      const densityRoll = densityRandom();
-      const scaleRoll = scaleRandom();
-      const bladeDirectionJitter = (directionRandom() * 2 - 1) * directionJitter;
-      const bladeTiltJitter = (tiltRandom() * 2 - 1) * tiltVariation;
-      const bendRoll = bendRandom();
-      const windInfluenceRoll = specimen ? 1 : windInfluenceRandom();
-      const x = specimen ? 0 : -spread / 2 + (column + 0.5) * cell + jitterX;
-      const z = specimen ? 0 : -spread / 2 + (row + 0.5) * cell + jitterZ;
-      // Connected fields spatially modulate their authored amplitude. The
-      // bend field uses black as straight and white as the full modifier.
-      const scale = specimen
-        ? 1
-        : 1 + ((sampleScale ? sampleScale(x, z) : scaleRoll) * 2 - 1) * scaleVariation;
-      const bladeBendJitter = specimen ? 0 : (bendRoll * 2 - 1) * bendJitter;
-      const bendField = sampleBend ? Math.max(0, Math.min(1, sampleBend(x, z))) : 1;
-      const bendModifier = blade.bendModifier * bendField;
-      const heightGrowth = sampleHeight(x, z);
-      const densityGrowth = sampleDensity ? sampleDensity(x, z) : heightGrowth;
-      const windInfluence = bladeWindInfluenceMultiplier(
-        sampleWindInfluence(x, z),
-        blade.windInfluenceRandomness,
-        windInfluenceRoll,
-      );
-      const heightFactor = specimen
-        ? 1
-        : Math.max(0.12, 1 + blade.growthHeightVariation * (heightGrowth * 2 - 1));
-      const densityProbability = bladeDensityProbability(
-        densityGrowth,
-        blade.growthDensityVariation,
-        blade.growthDensityExponent,
-      );
-      const placementWeight = contourSun
-          ? contourPlacementWeight(
-            x,
-            z,
-            globals.normalField.sampleElevation,
-            contourSun,
-            contourThreshold,
-            globals.illustration,
-          )
-        : 1;
-      if (!specimen && densityRoll > densityProbability * placementWeight) continue;
-      // The tilt map's RG decode to the facing/wilt direction. Blue adds a
-      // direct 0-90 degree tilt on top of the authored blade tilt, with the
-      // total capped at 90 degrees. Small independent direction/tilt jitters soften cell
-      // interiors without turning irregular clump boundaries back into one
-      // continuously flowing vector field.
-      const tiltMap = sampleTilt(x, z);
-      // Specimen mode isolates the authored model and shader. Field placement
-      // tilt, random jitter, and height/scale variation belong to the meadow,
-      // and obscure the blade's actual bend and surface normals here.
-      const yaw = specimen
-        ? 0
-        : Math.atan2(tiltMap.r * 2 - 1, tiltMap.g * 2 - 1) + bladeDirectionJitter;
-      const lean = specimen ? 0 : bladeTiltRadians(baseTilt, tiltMap.b, bladeTiltJitter);
-      Quaternion.RotationYawPitchRollToRef(yaw, lean, 0, rotation);
-      const retainedHeightScale = Math.max(blade.growthMinimumHeightScale, scale * heightFactor);
-      scaleVector.set(scale, retainedHeightScale, scale);
-      position.set(x, (specimen ? 0 : globals.terrain.sampleHeight(x, z)) + groundOffset, z);
-      Matrix.ComposeToRef(scaleVector, rotation, position, matrix);
-      matrix.copyToArray(matrices, accepted * 16);
-      const relativeHeight = Math.max(0, Math.min(2, retainedHeightScale));
-      const heightBendMultiplier = 1 + (relativeHeight - 1) * blade.bendHeightInfluence;
-      // The specimen is a model/shader inspection view: show the model's
-      // authored curve directly. Layer bend maps and modifiers remain
-      // production placement controls and can legitimately make field blades
-      // straight, but must not erase the blade-model shape in this view.
-      const bendAndWindOffset = accepted * 2;
-      bendAndWind[bendAndWindOffset] = specimen
-        ? Math.max(0, Math.min(Math.PI / 2, baseBend))
-        : Math.max(
-            0,
-            Math.min(Math.PI / 3, (baseBend * heightBendMultiplier + bladeBendJitter) * bendModifier),
-          );
-      bendAndWind[bendAndWindOffset + 1] = windInfluence;
-      const colorOffset = accepted * 4;
-      const rootColor = sampleRootColor(x, z);
-      const tipColor = sampleTipColor(x, z);
-      const colorTriplet = accepted * 3;
-      rootColors[colorTriplet] = rootColor.r;
-      rootColors[colorTriplet + 1] = rootColor.g;
-      rootColors[colorTriplet + 2] = rootColor.b;
-      tipColors[colorTriplet] = tipColor.r;
-      tipColors[colorTriplet + 1] = tipColor.g;
-      tipColors[colorTriplet + 2] = tipColor.b;
-      instanceColors[colorOffset] = 1;
-      instanceColors[colorOffset + 1] = 1;
-      instanceColors[colorOffset + 2] = 1;
-      instanceColors[colorOffset + 3] = 1;
-      accepted++;
-    }
-    this.mesh.thinInstanceSetBuffer('matrix', matrices.subarray(0, accepted * 16), 16, true);
-    this.mesh.thinInstanceSetBuffer('instanceColor', instanceColors.subarray(0, accepted * 4), 4, true);
-    this.mesh.thinInstanceSetBuffer('bladeRootOverrideColor', rootOverrideColors.subarray(0, accepted * 3), 3, true);
-    this.mesh.thinInstanceSetBuffer('bladeRootColor', rootColors.subarray(0, accepted * 3), 3, true);
-    this.mesh.thinInstanceSetBuffer('bladeTipColor', tipColors.subarray(0, accepted * 3), 3, true);
-    this.mesh.thinInstanceSetBuffer('bladeBend', bendAndWind.subarray(0, accepted * 2), 2, true);
-    if (specimen && accepted > 0) {
-      this.specimenMatrix = Matrix.FromArray(matrices, 0);
-      this.specimenBendRadians = bendAndWind[0]!;
+    nextMesh.material = this.ibrGrassMaterial;
+    nextMesh.receiveShadows = true;
+    nextMesh.doNotSyncBoundingInfo = true;
+    nextMesh.alwaysSelectAsActiveMesh = true;
+    const { accepted } = result;
+    nextMesh.thinInstanceSetBuffer('matrix', result.matrices.subarray(0, accepted * 16), 16, true);
+    nextMesh.thinInstanceSetBuffer('instanceColor', result.instanceColors.subarray(0, accepted * 4), 4, true);
+    nextMesh.thinInstanceSetBuffer('bladeRootOverrideColor', result.rootOverrideColors.subarray(0, accepted * 3), 3, true);
+    nextMesh.thinInstanceSetBuffer('bladeRootColor', result.rootColors.subarray(0, accepted * 3), 3, true);
+    nextMesh.thinInstanceSetBuffer('bladeTipColor', result.tipColors.subarray(0, accepted * 3), 3, true);
+    nextMesh.thinInstanceSetBuffer('bladeBend', result.bendAndWind.subarray(0, accepted * 2), 2, true);
+    const previousMesh = this.mesh;
+    this.mesh = nextMesh;
+    previousMesh?.dispose(false, false);
+    this.normalDebugMesh?.dispose(false, true);
+    this.normalDebugMesh = null;
+    this.normalResponseMesh?.dispose(false, false);
+    this.normalResponseMesh = null;
+    if (input.specimen && accepted > 0) {
+      this.specimenMatrix = Matrix.FromArray(result.matrices, 0);
+      this.specimenBendRadians = result.bendAndWind[0]!;
     } else {
       this.specimenMatrix = null;
       this.specimenBendRadians = 0;
     }
     this.instanceCount = accepted;
-    this.lastBuildMs = performance.now() - buildStartedAt;
   }
 
   setPresentationEnabled(enabled: boolean): void {
@@ -1703,6 +1659,9 @@ class PainterlyBladeCover {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.pendingBuild = null;
+    this.buildRevision++;
     this.clear();
     this.normalResponseMaterial?.dispose();
     this.normalResponseMaterial = null;
@@ -1896,6 +1855,7 @@ class PainterlyShrubCover {
     private shadowGenerator: ShadowGenerator,
     private editorCubeShadowGenerator: ShadowGenerator,
     private assetCache: ShrubAssetGeometryCache,
+    private computePool: ComputeWorkerPool,
     private reportError: (message: string) => void,
     private onSurfaceReady: () => void,
   ) {
@@ -2111,34 +2071,40 @@ class PainterlyShrubCover {
     const maskKey = JSON.stringify(layer.fields.cardAlpha);
     if (maskKey !== this.maskKey) {
       this.maskKey = maskKey;
-      this.maskTexture.update(
-        generateFieldTextureData(
-          SHRUB_MASK_RESOLUTION,
-          SHRUB_MASK_DOMAIN,
-          layer.fields.cardAlpha ?? { kind: 'constant', value: 1 },
-        ),
+      void this.computePool.run('texture:field', {
+        resolution: SHRUB_MASK_RESOLUTION,
+        worldSize: SHRUB_MASK_DOMAIN,
+        expression: layer.fields.cardAlpha ?? { kind: 'constant', value: 1 },
+      }).then((data) => {
+        if (this.maskKey === maskKey) this.maskTexture.update(data);
+      }).catch((error: unknown) =>
+        this.reportError(`Shrub mask bake failed: ${error instanceof Error ? error.message : String(error)}`),
       );
     }
     const tintKey = JSON.stringify(layer.fields.cardTint);
     if (tintKey !== this.tintKey) {
       this.tintKey = tintKey;
-      this.tintTexture.update(
-        generateFieldTextureData(
-          SHRUB_MASK_RESOLUTION,
-          SHRUB_MASK_DOMAIN,
-          layer.fields.cardTint ?? { kind: 'constant', value: 0 },
-        ),
+      void this.computePool.run('texture:field', {
+        resolution: SHRUB_MASK_RESOLUTION,
+        worldSize: SHRUB_MASK_DOMAIN,
+        expression: layer.fields.cardTint ?? { kind: 'constant', value: 0 },
+      }).then((data) => {
+        if (this.tintKey === tintKey) this.tintTexture.update(data);
+      }).catch((error: unknown) =>
+        this.reportError(`Shrub tint bake failed: ${error instanceof Error ? error.message : String(error)}`),
       );
     }
     const leafMaskKey = JSON.stringify(layer.fields.leafAlpha);
     if (leafMaskKey !== this.leafMaskKey) {
       this.leafMaskKey = leafMaskKey;
-      this.leafMaskTexture.update(
-        generateFieldTextureData(
-          SHRUB_MASK_RESOLUTION,
-          SHRUB_MASK_DOMAIN,
-          layer.fields.leafAlpha ?? { kind: 'constant', value: 1 },
-        ),
+      void this.computePool.run('texture:field', {
+        resolution: SHRUB_MASK_RESOLUTION,
+        worldSize: SHRUB_MASK_DOMAIN,
+        expression: layer.fields.leafAlpha ?? { kind: 'constant', value: 1 },
+      }).then((data) => {
+        if (this.leafMaskKey === leafMaskKey) this.leafMaskTexture.update(data);
+      }).catch((error: unknown) =>
+        this.reportError(`Shrub leaf-mask bake failed: ${error instanceof Error ? error.message : String(error)}`),
       );
     }
 
@@ -3362,9 +3328,9 @@ class PainterlyShrubCover {
         // by the growth's vertical reach.
         const groundY = globals.terrain.sampleHeight(spec.position[0], spec.position[2]);
         position.set(
-          spec.position[0],
+          spec.position[0] + globals.fieldOrigin[0],
           groundY + spec.position[1] + placement.centerHeight,
-          spec.position[2],
+          spec.position[2] + globals.fieldOrigin[1],
         );
         Matrix.ComposeToRef(scaleVector, rotation, position, matrix);
         matrix.copyToArray(matrixValues, 0);
@@ -3377,9 +3343,9 @@ class PainterlyShrubCover {
           scale,
           matrix: Array.from(matrixValues),
           patch: [
-            patch.mid[0],
+            patch.mid[0] + globals.fieldOrigin[0],
             patchGroundY,
-            patch.mid[2],
+            patch.mid[2] + globals.fieldOrigin[1],
             1 / Math.max(0.001, patch.extent),
           ],
         });
@@ -3407,7 +3373,9 @@ class PainterlyShrubCover {
   }[] {
     const placement = layer.placement;
     const layerSalt = hashLayerId(this.layerId);
-    const sampleDensity = compileFieldExpr(layer.fields.density);
+    const baseDensity = compileFieldExpr(layer.fields.density);
+    const sampleDensity = (x: number, z: number): number =>
+      baseDensity(x, z) * sampleTerrainPaintMask(globals.terrainPaintMasks.shrubs, x, z);
     const sampleHeight = compileFieldExpr(layer.fields.height);
     const { patches, grid } = detectShrubPatches(sampleDensity, globals.fieldSize);
     const crowdRadius = Math.max(0, placement.branchCrowding ?? 0) * baseRadius;
@@ -3568,7 +3536,11 @@ class PainterlyShrubCover {
           0.25 * baseRadius,
       );
       if (!hullSurface) continue;
-      Matrix.Translation(centerX, patchGroundY + placement.centerHeight, centerZ).copyToArray(
+      Matrix.Translation(
+        centerX + globals.fieldOrigin[0],
+        patchGroundY + placement.centerHeight,
+        centerZ + globals.fieldOrigin[1],
+      ).copyToArray(
         matrixValues,
         0,
       );
@@ -3740,7 +3712,9 @@ class PainterlyShrubCover {
     const densityRandom = seeded(placement.seed ^ 0xd3a5 ^ layerSalt);
     const scaleRandom = seeded(placement.seed ^ 0x5ca1e ^ layerSalt);
     const yawRandom = seeded(placement.seed ^ 0x7a3 ^ layerSalt);
-    const sampleDensity = compileFieldExpr(layer.fields.density);
+    const baseDensity = compileFieldExpr(layer.fields.density);
+    const sampleDensity = (x: number, z: number): number =>
+      baseDensity(x, z) * sampleTerrainPaintMask(globals.terrainPaintMasks.shrubs, x, z);
     const sampleHeight = compileFieldExpr(layer.fields.height);
     const side = Math.ceil(Math.sqrt(Math.max(1, count)));
     const cell = spread / side;
@@ -3768,7 +3742,11 @@ class PainterlyShrubCover {
       // Simple scatter has no growth skeleton. Preserve its footprint and
       // surface population while using the Height field as a Y-only fallback.
       scaleVector.set(scale, scale * heightFactor, scale);
-      position.set(x, globals.terrain.sampleHeight(x, z) + placement.centerHeight, z);
+      position.set(
+        x + globals.fieldOrigin[0],
+        globals.terrain.sampleHeight(x, z) + placement.centerHeight,
+        z + globals.fieldOrigin[1],
+      );
       Matrix.ComposeToRef(scaleVector, rotation, position, matrix);
       matrix.copyToArray(matrixValues, 0);
       records.push({
@@ -3915,6 +3893,12 @@ export interface TerrainCameraState {
   target: [number, number, number];
 }
 
+export interface CameraFrameResult {
+  framed: boolean;
+  objectCount: number;
+  reason?: string;
+}
+
 export interface PainterlyShaderSceneOptions {
   initialWorldEditorState?: WorldEditorState;
   onWorldEditorChange?: (state: WorldEditorState, cubeSelected: boolean) => void;
@@ -3936,6 +3920,7 @@ export interface PainterlyShaderSceneOptions {
     source: ProjectPlaceableSceneSourceV1,
     position: ProjectVector3,
   ) => void;
+  onAutoFlybyChange?: (enabled: boolean) => void;
 }
 
 export interface SceneSelectionModifiers {
@@ -3978,11 +3963,35 @@ interface RuntimePainterlyMaterialBundle {
 interface RuntimePainterlyObjectResources {
   objectId: SceneObjectId;
   root: TransformNode;
-  probe: ReflectionProbe;
   normalizedObjectId: number;
+  reflectionSelection: ReflectionSourceSelection<SceneObjectId>;
+  fallbackReflectionSelection: ReflectionSourceSelection<SceneObjectId>;
+  boundReflectionKey: string;
   bundles: Map<MaterialAssetId, RuntimePainterlyMaterialBundle>;
   meshes: Map<AbstractMesh, RuntimePainterlyMaterialBundle>;
 }
+
+interface RuntimeSphereReflectionSource {
+  objectId: SceneObjectId;
+  shape: 'sphere';
+  probe: ReflectionProbe;
+  resolution: number;
+  consumers: Set<SceneObjectId>;
+}
+
+interface RuntimePlanarReflectionSource {
+  objectId: SceneObjectId;
+  shape: 'planar';
+  texture: MirrorTexture;
+  resolutionScale: number;
+  position: Vector3;
+  frontNormal: Vector3;
+  consumers: Set<SceneObjectId>;
+}
+
+type RuntimeReflectionSource =
+  | RuntimeSphereReflectionSource
+  | RuntimePlanarReflectionSource;
 
 const BUILTIN_SOURCE_SCENE_IDS = {
   'editor-cube': BUILTIN_SCENE_OBJECT_IDS.editorCube,
@@ -3993,9 +4002,10 @@ const BUILTIN_SOURCE_SCENE_IDS = {
 
 function sceneSourceKey(object: ProjectSceneObjectV1): string {
   if (object.source.kind === 'group') return 'group';
-  return object.source.kind === 'builtin'
-    ? `builtin:${object.source.builtin}`
-    : `model:${object.source.assetId}`;
+  if (object.source.kind === 'terrain') return 'terrain';
+  if (object.source.kind === 'builtin') return `builtin:${object.source.builtin}`;
+  if (object.source.kind === 'model') return `model:${object.source.assetId}`;
+  return `reflection-probe:${object.source.shape}`;
 }
 
 function placementSourceKey(source: ProjectPlaceableSceneSourceV1): string {
@@ -4019,19 +4029,40 @@ export class PainterlyShaderScene {
   readonly scene: Scene;
   readonly camera: ArcRotateCamera;
   private terrain: Mesh;
+  private terrainRoot: TransformNode;
   private terrainBaseUvs: Float32Array;
   private terrainChunks: Mesh[] = [];
   private terrainLodMeshes: Mesh[] = [];
+  private terrainChunkMeshes = new Map<string, Mesh>();
   private terrainWaterMeshes: Mesh[] = [];
   private terrainSurfaceTexture: RawTexture | null = null;
   private terrainSurfaceRevision = 0;
+  private terrainSurfaceBakeRevision = 0;
+  private terrainWorldPresentationKey = '';
   private projectTerrain: ProjectTerrainV1 | null = null;
+  private projectTerrainHeightfield: TerrainHeightfieldSnapshot | null = null;
+  private projectTerrainHoles: Uint8Array | null = null;
+  private terrainStructureKey = '';
+  private terrainBuildRevision = 0;
+  private terrainBuildRunning = false;
+  private terrainBuildOutstandingKeys = new Set<string>();
+  private pendingTerrainBuild: {
+    revision: number;
+    structureKey: string;
+    fullReplace: boolean;
+    specs: TerrainChunkSpec[];
+    heightfield: TerrainHeightfieldSnapshot;
+    holes: Uint8Array;
+    terrain: ProjectTerrainV1;
+  } | null = null;
+  private readonly computePool = new ComputeWorkerPool();
   private terrainAuthoringEnabled = false;
   private onTerrainBrushStroke: (worldX: number, worldZ: number, continued: boolean) => void;
   private groundNormalField: GroundNormalField;
   private illustrationMaterial: IllustrationGroundMaterial;
   private groundTexture: RawTexture;
   private terrainNormalTexture: RawTexture;
+  private terrainNormalTextureKey = '';
   private shadeRampTexture: RawTexture;
   private shadeRampKey = '';
   private shadeNoiseTexture: RawTexture;
@@ -4048,6 +4079,7 @@ export class PainterlyShaderScene {
   private editorCube: Mesh;
   private editorCubeMaterial: ReturnType<typeof createPainterlyReflectionMaterial>;
   private editorCubeGizmos: GizmoManager;
+  private editorScalePlaneHandles: ScalePlaneHandle[] = [];
   private editorCubePointerAbort = new AbortController();
   private editorCubeSelected = true;
   private editorCubeInMainShadow = false;
@@ -4076,6 +4108,12 @@ export class PainterlyShaderScene {
     SceneObjectId,
     RuntimePainterlyObjectResources
   >();
+  private runtimeReflectionSources = new Map<
+    SceneObjectId,
+    RuntimeReflectionSource
+  >();
+  private reflectionSourceProxyMeshes = new Set<AbstractMesh>();
+  private activePlanarReflectionSourceIds = new Set<SceneObjectId>();
   private authoredMeshMaterials = new WeakMap<AbstractMesh, Material | null>();
   private onSceneObjectTransformsChange: (
     transforms: Readonly<Record<string, ProjectTransformV1>>,
@@ -4125,7 +4163,8 @@ export class PainterlyShaderScene {
   private autoFlybyTime = 0;
   private autoFlybyTarget = new Vector3();
   private savedFlybyCamera: { alpha: number; beta: number; radius: number; target: Vector3 } | null = null;
-  private cameraTransitionAbort = new AbortController();
+  private readonly cameraNavigation: GameEngineCameraNavigation;
+  private onAutoFlybyChange: (enabled: boolean) => void;
   private cameraTransition: {
     from: TerrainCameraState;
     to: TerrainCameraState;
@@ -4187,6 +4226,7 @@ export class PainterlyShaderScene {
       options.onSceneObjectTransformsChange ?? (() => {});
     this.onSceneObjectPlacement = options.onSceneObjectPlacement ?? (() => {});
     this.onTerrainBrushStroke = options.onTerrainBrushStroke ?? (() => {});
+    this.onAutoFlybyChange = options.onAutoFlybyChange ?? (() => {});
     this.projectTerrain = options.initialProjectTerrain
       ? structuredClone(options.initialProjectTerrain)
       : null;
@@ -4242,23 +4282,20 @@ export class PainterlyShaderScene {
     this.scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
 
     this.camera = new ArcRotateCamera('painterly-sandbox-camera', -Math.PI / 2, 0.72, 210, Vector3.Zero(), this.scene);
-    this.camera.maxZ = 1200;
+    this.camera.fov = EDITOR_CAMERA_VERTICAL_FOV;
+    const initialCameraClip = cameraClipRangeForRadius(this.camera.radius);
+    this.camera.minZ = initialCameraClip.near;
+    this.camera.maxZ = initialCameraClip.far;
     this.camera.lowerRadiusLimit = 8;
-    this.camera.upperRadiusLimit = 520;
+    this.camera.upperRadiusLimit = EDITOR_CAMERA_MAX_RADIUS;
     this.camera.lowerBetaLimit = 0.06;
     this.camera.upperBetaLimit = Math.PI / 2 - 0.015;
     this.camera.wheelPrecision = 1.8;
     this.camera.panningSensibility = 75;
     this.camera.attachControl(canvas, true);
-    const cancelCameraTransition = (): void => this.cancelCameraTransition();
-    canvas.addEventListener('pointerdown', cancelCameraTransition, {
-      capture: true,
-      signal: this.cameraTransitionAbort.signal,
-    });
-    canvas.addEventListener('wheel', cancelCameraTransition, {
-      capture: true,
-      passive: true,
-      signal: this.cameraTransitionAbort.signal,
+    this.cameraNavigation = new GameEngineCameraNavigation(canvas, this.camera, {
+      isLocked: () => this.tourCameraLocked,
+      onManualInput: () => this.interruptCameraAutomation(),
     });
     this.postProcessingPipeline = new DefaultRenderingPipeline(
       'terrain-post-processing',
@@ -4316,16 +4353,6 @@ export class PainterlyShaderScene {
       },
     );
     this.restorePostProcessOrder();
-    const cameraInputMap = this.camera.movement.input;
-    cameraInputMap.inputMap = cameraInputMap.inputMap.filter(
-      (entry) => entry.source !== 'pointer' && entry.source !== 'keyboard',
-    );
-    // Left-button drag orbits the camera so a trackpad (which has no middle
-    // button) can rotate. Dragging the interaction sphere still moves it — its
-    // PointerDragBehavior also claims button 0 but detaches camera controls
-    // for the duration, so the two never fight.
-    cameraInputMap.addEntry({ source: 'pointer', button: 0, interaction: 'rotate' });
-
     this.ambient = new HemisphericLight('painterly-sandbox-ambient', new Vector3(0, 1, 0), this.scene);
     this.ambient.groundColor = new Color3(0.12, 0.13, 0.1);
     // From-below hemisphere approximating light bounced off the grass: its
@@ -4333,6 +4360,9 @@ export class PainterlyShaderScene {
     // emission slider. Specular is disabled so it only adds soft color.
     this.sun = new DirectionalLight('painterly-sandbox-sun', new Vector3(-0.4, -0.8, -0.3), this.scene);
     this.scene.onBeforeRenderObservable.add(() => {
+      const cameraClip = cameraClipRangeForRadius(this.camera.radius);
+      this.camera.minZ = cameraClip.near;
+      this.camera.maxZ = cameraClip.far;
       this.frameUniforms.update(this.scene, {
         camera: this.camera,
         sun: this.sun,
@@ -4402,6 +4432,7 @@ export class PainterlyShaderScene {
       false,
       Texture.BILINEAR_SAMPLINGMODE,
     );
+    this.terrainNormalTextureKey = this.groundNormalField.key;
     this.shadeRampKey = shadeRampBakeKey(initialConfig);
     this.shadeRampTexture = new RawTexture(
       generateShadeRampTextureData(
@@ -4445,6 +4476,7 @@ export class PainterlyShaderScene {
       false,
       Texture.BILINEAR_SAMPLINGMODE,
     );
+    this.terrainRoot = new TransformNode('project-terrain-root', this.scene);
     this.terrain = MeshBuilder.CreateGround(
       'painterly-sandbox-field',
       {
@@ -4465,11 +4497,24 @@ export class PainterlyShaderScene {
     this.illustrationMaterial.enablePropShadow(this.shadowGenerator);
     this.illustrationMaterial.updateFromConfig(initialConfig);
     this.terrain.material = this.illustrationMaterial;
+    this.terrain.parent = this.terrainRoot;
     // The old crossed-card silhouette testbed is retired: the shrub layer
     // (PainterlyShrubCover + ShrubIllustrationMaterial) is its formalized successor.
     this.terrain.receiveShadows = true;
     this.terrainBaseUvs = Float32Array.from(this.terrain.getVerticesData(VertexBuffer.UVKind) ?? []);
     this.terrain.setVerticesData(VertexBuffer.UVKind, this.terrainBaseUvs, true, 2);
+    const initialTerrainObject = this.terrainSceneObject();
+    if (initialTerrainObject) {
+      this.terrainRoot.position.set(...initialTerrainObject.transform.position);
+      this.terrainRoot.rotation.set(...initialTerrainObject.transform.rotation);
+      this.terrainRoot.scaling.set(...initialTerrainObject.transform.scale);
+      this.terrainRoot.computeWorldMatrix(true);
+    }
+    this.registerCanonicalSceneObject(
+      BUILTIN_SCENE_OBJECT_IDS.terrain,
+      this.terrainRoot,
+      [this.terrain],
+    );
     if (this.projectTerrain) this.setProjectTerrain(this.projectTerrain);
     this.specimenGroundMaterial = new StandardMaterial('specimen-ground-material', this.scene);
     // Deliberately dark enough to remain a neutral gray under high-exposure
@@ -4580,6 +4625,13 @@ export class PainterlyShaderScene {
     const positionGizmo = this.editorCubeGizmos.gizmos.positionGizmo;
     const rotationGizmo = this.editorCubeGizmos.gizmos.rotationGizmo;
     const scaleGizmo = this.editorCubeGizmos.gizmos.scaleGizmo;
+    if (scaleGizmo)
+      this.editorScalePlaneHandles = createScalePlaneHandles(
+        editorCubeUtilityLayer,
+        scaleGizmo,
+        this.editorCubeGizmos,
+        this.editorCubeGizmos.scaleRatio,
+      );
     const makeHandleHoverObvious = (material: StandardMaterial): void => {
       // Babylon already swaps to this material when its utility-layer
       // collider is picked. Make that state deliberately unmistakable so it
@@ -4678,15 +4730,34 @@ export class PainterlyShaderScene {
         this.captureAttachedEditorTransform(true);
         this.canvas.style.cursor = scaleGizmo.isHovered ? 'grab' : '';
       });
+      for (const { gizmo } of this.editorScalePlaneHandles) {
+        gizmo.dragBehavior.onDragStartObservable.add(() => {
+          this.beginSceneTransformDrag();
+          this.canvas.style.cursor = 'grabbing';
+        });
+        gizmo.dragBehavior.onDragObservable.add(() =>
+          this.captureAttachedEditorTransform(),
+        );
+        gizmo.dragBehavior.onDragEndObservable.add(() => {
+          this.captureAttachedEditorTransform(true);
+          this.canvas.style.cursor = gizmo.isHovered ? 'grab' : '';
+        });
+      }
     }
     this.editorCubeGizmos.utilityLayer.utilityLayerScene.onPointerObservable.add(() => {
       if (
         positionGizmo?.isDragging ||
         rotationGizmo?.isDragging ||
-        scaleGizmo?.isDragging
+        scaleGizmo?.isDragging ||
+        scalePlaneHandlesDragging(this.editorScalePlaneHandles)
       ) return;
-      this.canvas.style.cursor = this.editorCubeGizmos.isHovered ? 'grab' : '';
+      this.canvas.style.cursor =
+        this.editorCubeGizmos.isHovered ||
+        scalePlaneHandlesHovered(this.editorScalePlaneHandles)
+          ? 'grab'
+          : '';
     });
+    let utilityPointerOnScalePlane = false;
     const forwardEditorGizmoPointer = (
       type: number,
       event: PointerEvent,
@@ -4704,6 +4775,8 @@ export class PainterlyShaderScene {
         false,
         this.camera,
       );
+      utilityPointerOnScalePlane =
+        pick?.pickedMesh?.name.startsWith('scale-') ?? false;
       utilityScene.onPointerObservable.notifyObservers(
         new PointerInfo(type, event, pick),
         type,
@@ -4867,7 +4940,8 @@ export class PainterlyShaderScene {
       if (
         !this.editorCubeGizmos.attachedNode ||
         (this.editorCubeSelected && !this.worldEditorState.cube.visible) ||
-        this.previewState.layerId !== null
+        this.previewState.layerId !== null ||
+        utilityPointerOnScalePlane
       ) return null;
       const bounds = this.canvas.getBoundingClientRect();
       const pointerX = event.clientX - bounds.left;
@@ -5000,6 +5074,7 @@ export class PainterlyShaderScene {
     this.editorCubeGizmos.rotationGizmoEnabled = false;
     this.editorCubeGizmos.scaleGizmoEnabled = this.worldEditorState.cube.tool === 'scale';
     this.editorCubeGizmos.onAttachedToMeshObservable.add((mesh) => {
+      this.syncEditorScalePlaneHandles();
       if (this.previewState.layerId !== null) return;
       this.editorCubeSelected = mesh === this.editorCube;
       this.onWorldEditorChange(
@@ -5008,6 +5083,7 @@ export class PainterlyShaderScene {
       );
     });
     this.editorCubeGizmos.attachToMesh(this.editorCube);
+    this.syncEditorScalePlaneHandles();
 
     this.interactionCenter.y = initialConfig.interaction.sphereRadius;
 
@@ -5047,12 +5123,14 @@ export class PainterlyShaderScene {
       const deltaSeconds = this.engine.getDeltaTime() / 1000;
       this.advanceCameraTransition(now);
       this.advanceAutoFlyby(deltaSeconds);
+      this.cameraNavigation.advance(deltaSeconds);
       this.updateDepthOfFieldFocus();
       for (const cover of this.foliage.values()) cover.advanceWind(deltaSeconds);
       for (const cover of this.foliage.values()) {
         if (cover instanceof PainterlyBladeCover) cover.updateNormalDebug(this.camera, this.sun.direction);
       }
       this.advanceInteractionSphere(deltaSeconds);
+      this.updatePlanarReflectionBudget();
       this.showcaseProbeScheduler?.tick();
       this.scene.render();
     });
@@ -5074,13 +5152,23 @@ export class PainterlyShaderScene {
       (event) => {
         if (event.button !== 0) return;
         let terrainStroke = false;
-        if (this.terrainAuthoringEnabled) {
+        if (
+          this.terrainAuthoringEnabled &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
           const point = this.pickTerrainPoint();
           if (point) {
+            const local = Vector3.TransformCoordinates(
+              point,
+              this.terrainRoot.getWorldMatrix().clone().invert(),
+            );
             terrainStroke = true;
             this.camera.detachControl();
             this.canvas.setPointerCapture(event.pointerId);
-            this.onTerrainBrushStroke(point.x, point.z, false);
+            this.onTerrainBrushStroke(local.x, local.z, false);
             event.preventDefault();
           }
         }
@@ -5093,7 +5181,13 @@ export class PainterlyShaderScene {
       () => {
         if (pointerStart?.terrainStroke) {
           const point = this.pickTerrainPoint();
-          if (point) this.onTerrainBrushStroke(point.x, point.z, true);
+          if (point) {
+            const local = Vector3.TransformCoordinates(
+              point,
+              this.terrainRoot.getWorldMatrix().clone().invert(),
+            );
+            this.onTerrainBrushStroke(local.x, local.z, true);
+          }
           return;
         }
         this.updatePlacementPreviewFromPointer();
@@ -5168,7 +5262,7 @@ export class PainterlyShaderScene {
     for (const resources of this.runtimePainterlyObjects.values()) {
       const visible = this.isRuntimePainterlyObjectVisible(resources);
       for (const [mesh, bundle] of resources.meshes) {
-        if (visible) {
+        if (visible && resources.normalizedObjectId > 0) {
           this.showcaseEffectsPipeline.registerMesh(
             mesh,
             needsFullSourceColor ? bundle.auxiliary : bundle.bloomSource,
@@ -5187,12 +5281,25 @@ export class PainterlyShaderScene {
 
   private syncShowcaseProbeEligibility(): void {
     if (!this.showcaseProbeScheduler) return;
-    const eligible = [...this.runtimePainterlyObjects.values()]
-      .filter((resources) => this.isRuntimePainterlyObjectVisible(resources))
-      .map((resources) => resources.objectId);
-    this.showcaseProbeScheduler.reconcileObjects([
-      ...this.runtimePainterlyObjects.keys(),
-    ]);
+    const sphereSources = [...this.runtimeReflectionSources.values()].filter(
+      (source): source is RuntimeSphereReflectionSource => source.shape === 'sphere',
+    );
+    const eligible = sphereSources
+      .filter((source) => {
+        const object = this.projectScene?.objects[source.objectId];
+        return Boolean(
+          object &&
+            this.sceneObjectVisible(object) &&
+            [...source.consumers].some((objectId) => {
+              const resources = this.runtimePainterlyObjects.get(objectId);
+              return resources && this.isRuntimePainterlyObjectVisible(resources);
+            }),
+        );
+      })
+      .map((source) => source.objectId);
+    this.showcaseProbeScheduler.reconcileObjects(
+      sphereSources.map((source) => source.objectId),
+    );
     this.showcaseProbeScheduler.setEligibility(eligible);
     this.showcaseProbeScheduler.setEnabled(eligible.length > 0);
   }
@@ -5209,23 +5316,82 @@ export class PainterlyShaderScene {
     );
   }
 
-  private painterlyProbeForSceneObject(
+  private sphereReflectionSource(
     objectId: SceneObjectId,
-  ): ReflectionProbe | null {
-    return this.runtimePainterlyObjects.get(objectId)?.probe ?? null;
+  ): RuntimeSphereReflectionSource | null {
+    const source = this.runtimeReflectionSources.get(objectId);
+    return source?.shape === 'sphere' ? source : null;
   }
 
-  private isPainterlySceneObjectVisible(objectId: SceneObjectId): boolean {
-    const resources = this.runtimePainterlyObjects.get(objectId);
-    return resources ? this.isRuntimePainterlyObjectVisible(resources) : false;
+  private reflectionSourceCandidates(): ReflectionSourceCandidate<SceneObjectId>[] {
+    if (!this.projectScene) return [];
+    const candidates: ReflectionSourceCandidate<SceneObjectId>[] = [];
+    for (const object of Object.values(this.projectScene.objects)) {
+      if (object.source.kind !== 'reflection-probe') continue;
+      const handle = this.sceneRuntimeHandles.get(object.id);
+      const center = handle?.root.getAbsolutePosition() ?? Vector3.FromArray(object.transform.position);
+      if (object.source.shape === 'sphere') {
+        candidates.push({
+          id: object.id,
+          shape: 'sphere',
+          visible: this.sceneObjectVisible(object),
+          center: { x: center.x, y: center.y, z: center.z },
+          radius: object.source.radius,
+          priority: object.source.priority,
+        });
+      } else {
+        candidates.push({
+          id: object.id,
+          shape: 'planar',
+          visible: this.sceneObjectVisible(object),
+        });
+      }
+    }
+    return candidates;
+  }
+
+  private runtimePainterlyObjectCenter(
+    resources: RuntimePainterlyObjectResources,
+  ): Vector3 {
+    try {
+      const bounds = resources.root.getHierarchyBoundingVectors(true);
+      return bounds.min.add(bounds.max).scale(0.5);
+    } catch {
+      return resources.root.getAbsolutePosition();
+    }
+  }
+
+  private resolveRuntimeReflectionSelections(
+    object: ProjectSceneObjectV1,
+    resources: RuntimePainterlyObjectResources,
+  ): void {
+    const objectCenter = this.runtimePainterlyObjectCenter(resources);
+    const sources = this.reflectionSourceCandidates();
+    resources.reflectionSelection = selectReflectionSource({
+      objectCenter,
+      reflectionSourceId: object.reflectionSourceId,
+      sources,
+    });
+    resources.fallbackReflectionSelection = selectReflectionSource({
+      objectCenter,
+      reflectionSourceId: null,
+      sources,
+    });
   }
 
   private showcaseProbeRenderList(objectId: SceneObjectId): Mesh[] {
-    const runtimeResources = this.runtimePainterlyObjects.get(objectId);
+    const source = this.sphereReflectionSource(objectId);
     const excluded = new Set<AbstractMesh>([
-      ...(runtimeResources?.meshes.keys() ?? []),
+      ...this.reflectionSourceProxyMeshes,
       this.editorCube,
     ]);
+    if (source) {
+      for (const consumerId of source.consumers) {
+        const consumer = this.runtimePainterlyObjects.get(consumerId);
+        if (!consumer) continue;
+        for (const mesh of consumer.meshes.keys()) excluded.add(mesh);
+      }
+    }
     return this.scene.meshes.filter(
       (mesh): mesh is Mesh =>
         mesh instanceof Mesh &&
@@ -5237,20 +5403,21 @@ export class PainterlyShaderScene {
   }
 
   private prepareShowcaseProbe(objectId: SceneObjectId): boolean {
-    const probe = this.painterlyProbeForSceneObject(objectId);
-    if (!probe || !this.isPainterlySceneObjectVisible(objectId)) return false;
-    probe.renderList = this.showcaseProbeRenderList(objectId);
-    return probe.cubeTexture.isReadyForRendering();
+    const source = this.sphereReflectionSource(objectId);
+    const object = this.projectScene?.objects[objectId];
+    if (!source || !object || !this.sceneObjectVisible(object)) return false;
+    source.probe.renderList = this.showcaseProbeRenderList(objectId);
+    return source.probe.cubeTexture.isReadyForRendering();
   }
 
   private armShowcaseProbe(
     request: ShowcaseProbeCaptureRequest<SceneObjectId>,
   ): void {
-    const probe = this.painterlyProbeForSceneObject(request.objectId);
-    if (!probe) {
+    const source = this.sphereReflectionSource(request.objectId);
+    if (!source) {
       throw new Error(`Missing reflection probe for ${request.objectId}`);
     }
-    const target = probe.cubeTexture;
+    const target = source.probe.cubeTexture;
     this.detachShowcaseProbeTarget(target);
     const complete = (): void => {
       this.showcaseProbeCaptureCallbacks.delete(request.token);
@@ -5266,7 +5433,7 @@ export class PainterlyShaderScene {
   private cancelShowcaseProbe(
     request: ShowcaseProbeCaptureRequest<SceneObjectId>,
   ): void {
-    const target = this.painterlyProbeForSceneObject(request.objectId)?.cubeTexture;
+    const target = this.sphereReflectionSource(request.objectId)?.probe.cubeTexture;
     if (!target) return;
     const complete = this.showcaseProbeCaptureCallbacks.get(request.token);
     if (complete) {
@@ -5302,6 +5469,311 @@ export class PainterlyShaderScene {
       this.showcaseProbePendingInvalidations.clear();
       this.showcaseProbeScheduler?.invalidateMany(pending);
     }, delayMs);
+  }
+
+  refreshReflectionSource(objectId: SceneObjectId): void {
+    const source = this.runtimeReflectionSources.get(objectId);
+    if (source?.shape === 'sphere') {
+      this.invalidateShowcaseProbes([objectId], 0);
+      return;
+    }
+    if (source?.shape === 'planar' && this.activePlanarReflectionSourceIds.has(objectId)) {
+      source.texture.resetRefreshCounter();
+    }
+  }
+
+  private disposeRuntimeReflectionSource(objectId: SceneObjectId): void {
+    const source = this.runtimeReflectionSources.get(objectId);
+    if (!source) return;
+    if (source.shape === 'sphere') {
+      this.showcaseProbeScheduler?.removeObject(objectId);
+      this.detachShowcaseProbeTarget(source.probe.cubeTexture);
+      source.probe.dispose();
+    } else {
+      this.detachShowcaseProbeTarget(source.texture);
+      source.texture.dispose();
+      this.activePlanarReflectionSourceIds.delete(objectId);
+    }
+    this.runtimeReflectionSources.delete(objectId);
+    this.showcaseProbePendingInvalidations.delete(objectId);
+  }
+
+  private disposeRuntimeReflectionSources(): void {
+    for (const objectId of [...this.runtimeReflectionSources.keys()]) {
+      this.disposeRuntimeReflectionSource(objectId);
+    }
+  }
+
+  private configureRuntimeReflectionSource(
+    object: ProjectSceneObjectV1,
+    handle: SceneRuntimeHandle,
+    source: RuntimeReflectionSource,
+  ): void {
+    if (object.source.kind !== 'reflection-probe') return;
+    const position = handle.root.getAbsolutePosition();
+    if (source.shape === 'sphere' && object.source.shape === 'sphere') {
+      source.probe.position.copyFrom(position);
+      source.consumers.clear();
+      return;
+    }
+    if (source.shape === 'planar' && object.source.shape === 'planar') {
+      const rotation = object.transform.rotation;
+      const rotationMatrix = Matrix.RotationYawPitchRoll(
+        rotation[1],
+        rotation[0],
+        rotation[2],
+      );
+      const normal = Vector3.TransformNormal(Vector3.Forward(), rotationMatrix).normalize();
+      source.position.copyFrom(position);
+      source.frontNormal.copyFrom(normal);
+      // Babylon discards the positive side of scene.clipPlane. Store the
+      // plane with the opposite normal so the authored +Z reflective side is
+      // retained in the mirrored render.
+      source.texture.mirrorPlane = Plane.FromPositionAndNormal(
+        position,
+        normal.negate(),
+      );
+      source.consumers.clear();
+    }
+  }
+
+  private syncRuntimeReflectionSources(): void {
+    if (!this.projectScene) {
+      this.disposeRuntimeReflectionSources();
+      return;
+    }
+    const live = new Set<SceneObjectId>();
+    for (const object of Object.values(this.projectScene.objects)) {
+      if (object.source.kind !== 'reflection-probe') continue;
+      const handle = this.sceneRuntimeHandles.get(object.id);
+      if (!handle) continue;
+      live.add(object.id);
+      let runtime = this.runtimeReflectionSources.get(object.id);
+      const stale = !runtime ||
+        runtime.shape !== object.source.shape ||
+        (runtime.shape === 'sphere' && object.source.shape === 'sphere' &&
+          runtime.resolution !== object.source.resolution) ||
+        (runtime.shape === 'planar' && object.source.shape === 'planar' &&
+          runtime.resolutionScale !== object.source.resolutionScale);
+      if (stale) {
+        this.disposeRuntimeReflectionSource(object.id);
+        if (object.source.shape === 'sphere') {
+          const probe = new ReflectionProbe(
+            `project-${object.id}-reflection-probe`,
+            object.source.resolution,
+            this.scene,
+          );
+          probe.cubeTexture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
+          runtime = {
+            objectId: object.id,
+            shape: 'sphere',
+            probe,
+            resolution: object.source.resolution,
+            consumers: new Set(),
+          };
+          this.showcaseProbeScheduler?.addObject(object.id);
+        } else {
+          const texture = new MirrorTexture(
+            `project-${object.id}-planar-reflection`,
+            { ratio: object.source.resolutionScale },
+            this.scene,
+            true,
+          );
+          texture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONEVERYFRAME;
+          runtime = {
+            objectId: object.id,
+            shape: 'planar',
+            texture,
+            resolutionScale: object.source.resolutionScale,
+            position: Vector3.Zero(),
+            frontNormal: Vector3.Forward(),
+            consumers: new Set(),
+          };
+        }
+        this.runtimeReflectionSources.set(object.id, runtime);
+      }
+      if (runtime) this.configureRuntimeReflectionSource(object, handle, runtime);
+    }
+    for (const objectId of [...this.runtimeReflectionSources.keys()]) {
+      if (!live.has(objectId)) this.disposeRuntimeReflectionSource(objectId);
+    }
+    this.syncShowcaseProbeEligibility();
+  }
+
+  private registerRuntimeReflectionConsumers(
+    resources: RuntimePainterlyObjectResources,
+  ): void {
+    const selections = [
+      resources.reflectionSelection,
+      resources.fallbackReflectionSelection,
+    ];
+    for (const selection of selections) {
+      if (selection.kind === 'environment') continue;
+      const source = this.runtimeReflectionSources.get(selection.sourceId);
+      source?.consumers.add(resources.objectId);
+    }
+  }
+
+  private effectiveReflectionSelection(
+    resources: RuntimePainterlyObjectResources,
+  ): ReflectionSourceSelection<SceneObjectId> {
+    if (
+      resources.reflectionSelection.kind === 'planar' &&
+      this.activePlanarReflectionSourceIds.has(
+        resources.reflectionSelection.sourceId,
+      )
+    ) {
+      return resources.reflectionSelection;
+    }
+    return resources.reflectionSelection.kind === 'planar'
+      ? resources.fallbackReflectionSelection
+      : resources.reflectionSelection;
+  }
+
+  private bindRuntimeReflectionSource(
+    resources: RuntimePainterlyObjectResources,
+    force = false,
+  ): void {
+    let selection = this.effectiveReflectionSelection(resources);
+    let runtime = selection.kind === 'environment'
+      ? null
+      : this.runtimeReflectionSources.get(selection.sourceId) ?? null;
+    if (
+      (selection.kind === 'sphere' && runtime?.shape !== 'sphere') ||
+      (selection.kind === 'planar' && runtime?.shape !== 'planar')
+    ) {
+      selection = { kind: 'environment', mode: 'fallback' };
+      runtime = null;
+    }
+    const key = selection.kind === 'environment'
+      ? 'environment'
+      : `${selection.kind}:${selection.sourceId}`;
+    if (!force && resources.boundReflectionKey === key) return;
+    resources.boundReflectionKey = key;
+    for (const bundle of resources.bundles.values()) {
+      for (const material of [bundle.beauty, bundle.auxiliary, bundle.bloomSource]) {
+        if (selection.kind === 'sphere' && runtime?.shape === 'sphere') {
+          const object = this.projectScene?.objects[selection.sourceId];
+          const radius = object?.source.kind === 'reflection-probe' &&
+              object.source.shape === 'sphere'
+            ? object.source.radius
+            : 0;
+          setPainterlyReflectionSource(material, {
+            kind: 'sphere',
+            texture: runtime.probe.cubeTexture,
+            center: runtime.probe.position,
+            radius,
+            environmentTexture: this.environmentTexture,
+          });
+        } else if (selection.kind === 'planar' && runtime?.shape === 'planar') {
+          setPainterlyReflectionSource(material, {
+            kind: 'planar',
+            texture: runtime.texture,
+            environmentTexture: this.environmentTexture,
+          });
+        } else {
+          setPainterlyReflectionSource(material, {
+            kind: 'environment',
+            texture: this.environmentTexture,
+          });
+        }
+      }
+    }
+  }
+
+  private planarReflectionRenderList(): Mesh[] {
+    const excluded = new Set<AbstractMesh>([
+      ...this.reflectionSourceProxyMeshes,
+      this.editorCube,
+    ]);
+    for (const source of this.runtimeReflectionSources.values()) {
+      if (source.shape !== 'planar') continue;
+      for (const consumerId of source.consumers) {
+        const consumer = this.runtimePainterlyObjects.get(consumerId);
+        if (!consumer) continue;
+        for (const mesh of consumer.meshes.keys()) excluded.add(mesh);
+      }
+    }
+    return this.scene.meshes.filter(
+      (mesh): mesh is Mesh =>
+        mesh instanceof Mesh &&
+        !excluded.has(mesh) &&
+        mesh.isEnabled() &&
+        mesh.isVisible &&
+        mesh.visibility > 0,
+    );
+  }
+
+  private projectedRuntimeObjectArea(
+    resources: RuntimePainterlyObjectResources,
+  ): number {
+    try {
+      const bounds = resources.root.getHierarchyBoundingVectors(true);
+      const center = bounds.min.add(bounds.max).scale(0.5);
+      const radius = Vector3.Distance(bounds.min, bounds.max) * 0.5;
+      const distance = Math.max(0.001, Vector3.Distance(center, this.camera.globalPosition));
+      const diameter = projectedSphereDiameterPixels(
+        radius,
+        distance,
+        this.camera.fov,
+        this.engine.getRenderHeight(),
+      );
+      return Math.PI * diameter * diameter * 0.25;
+    } catch {
+      return 0;
+    }
+  }
+
+  private updatePlanarReflectionBudget(forceBindings = false): void {
+    if (!this.projectScene) return;
+    const candidates = [...this.runtimeReflectionSources.values()].flatMap((source) => {
+      if (source.shape !== 'planar') return [];
+      const object = this.projectScene!.objects[source.objectId];
+      if (!object || object.source.kind !== 'reflection-probe' || object.source.shape !== 'planar') {
+        return [];
+      }
+      const visibleConsumers = [...source.consumers]
+        .map((objectId) => this.runtimePainterlyObjects.get(objectId))
+        .filter((resources): resources is RuntimePainterlyObjectResources =>
+          Boolean(resources && this.isRuntimePainterlyObjectVisible(resources)),
+        );
+      const cameraDistance = source.frontNormal.dot(
+        this.camera.globalPosition.subtract(source.position),
+      );
+      return [{
+        id: source.objectId,
+        visible: this.sceneObjectVisible(object),
+        frontFacing: cameraDistance > 0,
+        visibleConsumerCount: visibleConsumers.length,
+        priority: object.source.priority,
+        projectedConsumerArea: visibleConsumers.reduce(
+          (area, resources) => area + this.projectedRuntimeObjectArea(resources),
+          0,
+        ),
+      }];
+    });
+    const next = new Set(selectActivePlanarReflectionSourceIds(candidates));
+    const changed = next.size !== this.activePlanarReflectionSourceIds.size ||
+      [...next].some((id) => !this.activePlanarReflectionSourceIds.has(id));
+    this.activePlanarReflectionSourceIds = next;
+    const renderList = this.planarReflectionRenderList();
+    for (const source of this.runtimeReflectionSources.values()) {
+      if (source.shape !== 'planar') continue;
+      if (next.has(source.objectId)) {
+        source.texture.renderList = renderList;
+        if (!this.scene.customRenderTargets.includes(source.texture)) {
+          source.texture.resetRefreshCounter();
+          this.scene.customRenderTargets.push(source.texture);
+        }
+      } else {
+        this.detachShowcaseProbeTarget(source.texture);
+      }
+    }
+    if (changed || forceBindings) {
+      for (const resources of this.runtimePainterlyObjects.values()) {
+        this.bindRuntimeReflectionSource(resources, forceBindings);
+      }
+    }
   }
 
   private disposeImportedModelTemplate(assetId: ModelAssetId): void {
@@ -5411,7 +5883,72 @@ export class PainterlyShaderScene {
   }
 
   private isTerrainMesh(mesh: AbstractMesh): boolean {
-    return mesh === this.terrain || this.terrainChunks.includes(mesh as Mesh);
+    return mesh === this.terrain ||
+      this.terrainChunks.includes(mesh as Mesh) ||
+      this.terrainLodMeshes.includes(mesh as Mesh);
+  }
+
+  private terrainSceneObject(): ProjectSceneObjectV1 | null {
+    return Object.values(this.projectScene?.objects ?? {}).find(
+      (object) => object.source.kind === 'terrain',
+    ) ?? null;
+  }
+
+  private terrainTransform(): ProjectTransformV1 {
+    return this.terrainSceneObject()?.transform ?? {
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    };
+  }
+
+  private effectiveTerrainSize(): [number, number] {
+    if (!this.projectTerrain) return [GROUND_WORLD_SIZE, GROUND_WORLD_SIZE];
+    const transform = this.terrainTransform();
+    return [
+      this.projectTerrain.size[0] * Math.max(0.01, Math.abs(transform.scale[0])),
+      this.projectTerrain.size[1] * Math.max(0.01, Math.abs(transform.scale[2])),
+    ];
+  }
+
+  private scatterFieldSize(configured: number, specimen = false): number {
+    const object = this.terrainSceneObject();
+    if (specimen || !object || !this.sceneObjectVisible(object)) return configured;
+    const size = this.effectiveTerrainSize();
+    // Existing particle graphs use a square domain. The geometric mean keeps
+    // authored particles-per-area stable for non-uniform terrain scaling.
+    return Math.sqrt(size[0] * size[1]);
+  }
+
+  private scatterFieldOrigin(specimen = false): readonly [number, number] {
+    if (specimen) return [0, 0];
+    const object = this.terrainSceneObject();
+    return object ? [object.transform.position[0], object.transform.position[2]] : [0, 0];
+  }
+
+  private scatterHeightfield(specimen = false): TerrainHeightfieldSnapshot | null {
+    if (specimen || !this.projectTerrainHeightfield) return null;
+    const object = this.terrainSceneObject();
+    if (!object || !this.sceneObjectVisible(object)) return null;
+    const transform = object.transform;
+    const heights = this.projectTerrainHeightfield.heights.slice();
+    for (let index = 0; index < heights.length; index++)
+      heights[index] = transform.position[1] + heights[index]! * transform.scale[1];
+    return {
+      size: this.effectiveTerrainSize(),
+      resolution: this.projectTerrainHeightfield.resolution,
+      heights,
+    };
+  }
+
+  private scatterPaintMasks(specimen = false): FoliageGlobals['terrainPaintMasks'] {
+    if (specimen || !this.projectTerrain) return { grass: null, shrubs: null };
+    const transform = this.terrainTransform();
+    const scale: readonly [number, number] = [transform.scale[0], transform.scale[2]];
+    return {
+      grass: terrainPaintMask(this.projectTerrain, 'grass', scale),
+      shrubs: terrainPaintMask(this.projectTerrain, 'shrubs', scale),
+    };
   }
 
   private setTerrainMaterial(material: Material): void {
@@ -5420,11 +5957,13 @@ export class PainterlyShaderScene {
   }
 
   private scatterTerrainSurface(specimen = false): FlatTerrainSurface {
-    if (specimen || !this.projectTerrain) return FLAT_TERRAIN_SURFACE;
-    const terrain = this.projectTerrain;
+    const heightfield = this.scatterHeightfield(specimen);
+    if (!heightfield) return FLAT_TERRAIN_SURFACE;
+    const origin = this.scatterFieldOrigin(specimen);
     return {
-      key: `heightfield:${this.terrainSurfaceRevision}`,
-      sampleHeight: (x, z) => sampleTerrainHeight(terrain, x, z),
+      key: `heightfield:${this.terrainSurfaceRevision}:${origin.join(':')}:${heightfield.size.join(':')}`,
+      origin,
+      sampleHeight: (x, z) => sampleTerrainHeightfield(heightfield, x, z),
     };
   }
 
@@ -5441,31 +5980,70 @@ export class PainterlyShaderScene {
     this.canvas.style.cursor = enabled ? 'crosshair' : '';
   }
 
-  private terrainColorData(terrain: ProjectTerrainV1): Uint8Array {
-    const result = new Uint8Array(terrain.resolution ** 2 * 4);
-    const fields = terrain.surfaceLayers.map((layer) => ({
-      color: Color3.FromHexString(layer.color),
-      weights: terrainByteField(terrain.splatMaps[layer.id]!),
-    }));
-    for (let sample = 0; sample < terrain.resolution ** 2; sample++) {
-      let total = 0;
-      let red = 0;
-      let green = 0;
-      let blue = 0;
-      for (const field of fields) {
-        const weight = field.weights[sample]!;
-        total += weight;
-        red += field.color.r * weight;
-        green += field.color.g * weight;
-        blue += field.color.b * weight;
-      }
-      const scale = total > 0 ? 255 / total : 0;
-      result[sample * 4] = Math.round(red * scale);
-      result[sample * 4 + 1] = Math.round(green * scale);
-      result[sample * 4 + 2] = Math.round(blue * scale);
-      result[sample * 4 + 3] = 255;
+  private installTerrainSurfaceTexture(
+    data: Uint8Array,
+    resolution: number,
+    surfaceRevision: number,
+    bakeRevision: number,
+  ): void {
+    if (
+      surfaceRevision !== this.terrainSurfaceRevision ||
+      bakeRevision !== this.terrainSurfaceBakeRevision
+    ) return;
+    if (this.terrainSurfaceTexture && this.terrainSurfaceTexture.getSize().width === resolution) {
+      this.terrainSurfaceTexture.update(data);
+    } else {
+      this.terrainSurfaceTexture?.dispose();
+      this.terrainSurfaceTexture = new RawTexture(
+        data,
+        resolution,
+        resolution,
+        Engine.TEXTUREFORMAT_RGBA,
+        this.scene,
+        false,
+        false,
+        Texture.BILINEAR_SAMPLINGMODE,
+      );
+      this.terrainSurfaceTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
+      this.terrainSurfaceTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
     }
-    return result;
+    this.illustrationMaterial.setTexture('groundTexture', this.terrainSurfaceTexture);
+    for (const cover of this.foliage.values()) {
+      if (cover instanceof PainterlyBladeCover)
+        cover.setGroundTexture(this.terrainSurfaceTexture);
+    }
+  }
+
+  private activeGroundPaintTexture(): RawTexture {
+    return this.terrainSurfaceTexture ?? this.groundTexture;
+  }
+
+  private queueTerrainSurfaceTexture(
+    terrain: ProjectTerrainV1,
+    surfaceRevision: number,
+    textures: Array<{
+      pixels: Uint8ClampedArray;
+      width: number;
+      height: number;
+    } | null>,
+  ): void {
+    const bakeRevision = ++this.terrainSurfaceBakeRevision;
+    const layers = terrain.surfaceLayers.map((layer, index) => ({
+      color: layer.color,
+      weightBase64: terrain.splatMaps[layer.id]!,
+      tileSize: layer.tileSize,
+      texture: textures[index] ?? null,
+    }));
+    const transfer = textures.flatMap((texture) => texture ? [texture.pixels.buffer] : []);
+    void this.computePool.run('terrain:surface-texture', {
+      resolution: terrain.resolution,
+      size: this.effectiveTerrainSize(),
+      layers,
+    }, transfer).then((data) =>
+      this.installTerrainSurfaceTexture(data, terrain.resolution, surfaceRevision, bakeRevision),
+    ).catch((error: unknown) =>
+      this.onError(`Terrain surface texture failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
   }
 
   private async updateTexturedTerrainSurface(terrain: ProjectTerrainV1, revision: number): Promise<void> {
@@ -5485,162 +6063,230 @@ export class PainterlyShaderScene {
       return { pixels, width: canvas.width, height: canvas.height };
     }));
     if (revision !== this.terrainSurfaceRevision || !texturedLayers.some(Boolean)) return;
-    const fields = terrain.surfaceLayers.map((layer, index) => ({
-      color: Color3.FromHexString(layer.color),
-      weights: terrainByteField(terrain.splatMaps[layer.id]!),
-      texture: texturedLayers[index],
-      uvScale: layer.uvScale,
-    }));
-    const result = new Uint8Array(terrain.resolution ** 2 * 4);
-    for (let z = 0; z < terrain.resolution; z++) for (let x = 0; x < terrain.resolution; x++) {
-      const sample = z * terrain.resolution + x;
-      let total = 0;
-      let red = 0;
-      let green = 0;
-      let blue = 0;
-      for (const field of fields) {
-        const weight = field.weights[sample]!;
-        total += weight;
-        if (field.texture) {
-          const u = ((x / (terrain.resolution - 1) * field.uvScale) % 1 + 1) % 1;
-          const v = ((z / (terrain.resolution - 1) * field.uvScale) % 1 + 1) % 1;
-          const pixel = (Math.min(field.texture.height - 1, Math.floor(v * field.texture.height)) * field.texture.width +
-            Math.min(field.texture.width - 1, Math.floor(u * field.texture.width))) * 4;
-          red += field.texture.pixels[pixel]! / 255 * weight;
-          green += field.texture.pixels[pixel + 1]! / 255 * weight;
-          blue += field.texture.pixels[pixel + 2]! / 255 * weight;
-        } else {
-          red += field.color.r * weight;
-          green += field.color.g * weight;
-          blue += field.color.b * weight;
-        }
-      }
-      const scale = total > 0 ? 255 / total : 0;
-      result[sample * 4] = Math.round(red * scale);
-      result[sample * 4 + 1] = Math.round(green * scale);
-      result[sample * 4 + 2] = Math.round(blue * scale);
-      result[sample * 4 + 3] = 255;
-    }
-    if (revision === this.terrainSurfaceRevision) this.terrainSurfaceTexture?.update(result);
+    this.queueTerrainSurfaceTexture(terrain, revision, texturedLayers);
   }
 
-  private createTerrainChunk(
-    terrain: ProjectTerrainV1,
-    heights: Float32Array,
-    holes: Uint8Array,
-    startX: number,
-    startZ: number,
-    step: number,
-    name: string,
-  ): Mesh {
-    const cells = terrain.chunkSize / step;
-    const verticesPerEdge = cells + 1;
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-    for (let localZ = 0; localZ <= terrain.chunkSize; localZ += step) {
-      for (let localX = 0; localX <= terrain.chunkSize; localX += step) {
-        const sampleX = startX + localX;
-        const sampleZ = startZ + localZ;
-        positions.push(
-          sampleX / (terrain.resolution - 1) * terrain.size[0] - terrain.size[0] / 2,
-          heights[sampleZ * terrain.resolution + sampleX]!,
-          sampleZ / (terrain.resolution - 1) * terrain.size[1] - terrain.size[1] / 2,
-        );
-        uvs.push(sampleX / (terrain.resolution - 1), sampleZ / (terrain.resolution - 1));
+  private terrainChunkKey(spec: TerrainChunkSpec): string {
+    return `${spec.chunkX}:${spec.chunkZ}:lod${spec.level}`;
+  }
+
+  private terrainChunkSpecs(terrain: ProjectTerrainV1, coordinates?: ReadonlySet<string>): TerrainChunkSpec[] {
+    const chunksPerEdge = (terrain.resolution - 1) / terrain.chunkSize;
+    const specs: TerrainChunkSpec[] = [];
+    for (let chunkZ = 0; chunkZ < chunksPerEdge; chunkZ++) for (let chunkX = 0; chunkX < chunksPerEdge; chunkX++) {
+      if (coordinates && !coordinates.has(`${chunkX}:${chunkZ}`)) continue;
+      for (let level = 0; level < terrain.lod.levels; level++) {
+        if (terrain.chunkSize % (2 ** level) !== 0) break;
+        specs.push({ chunkX, chunkZ, level });
       }
     }
-    for (let z = 0; z < cells; z++) for (let x = 0; x < cells; x++) {
-      const sampleX = startX + x * step;
-      const sampleZ = startZ + z * step;
-      let open = false;
-      for (let dz = 0; dz <= step && !open; dz++) for (let dx = 0; dx <= step; dx++) {
-        if (holes[(sampleZ + dz) * terrain.resolution + sampleX + dx]! > 127) {
-          open = true;
-          break;
+    return specs;
+  }
+
+  private dirtyTerrainChunkCoordinates(
+    terrain: ProjectTerrainV1,
+    previous: TerrainHeightfieldSnapshot | null,
+    previousHoles: Uint8Array | null,
+    next: TerrainHeightfieldSnapshot,
+    nextHoles: Uint8Array,
+  ): Set<string> {
+    const chunksPerEdge = (terrain.resolution - 1) / terrain.chunkSize;
+    const dirty = new Set<string>();
+    if (!previous || !previousHoles || previous.resolution !== next.resolution) {
+      for (let z = 0; z < chunksPerEdge; z++) for (let x = 0; x < chunksPerEdge; x++)
+        dirty.add(`${x}:${z}`);
+      return dirty;
+    }
+    const addSample = (sampleX: number, sampleZ: number): void => {
+      const xs = [Math.min(chunksPerEdge - 1, Math.floor(sampleX / terrain.chunkSize))];
+      const zs = [Math.min(chunksPerEdge - 1, Math.floor(sampleZ / terrain.chunkSize))];
+      if (sampleX > 0 && sampleX % terrain.chunkSize === 0) xs.push(xs[0]! - 1);
+      if (sampleZ > 0 && sampleZ % terrain.chunkSize === 0) zs.push(zs[0]! - 1);
+      for (const z of zs) for (const x of xs)
+        if (x >= 0 && z >= 0) dirty.add(`${x}:${z}`);
+    };
+    for (let index = 0; index < next.heights.length; index++) {
+      if (next.heights[index] === previous.heights[index] && nextHoles[index] === previousHoles[index]) continue;
+      addSample(index % terrain.resolution, Math.floor(index / terrain.resolution));
+    }
+    return dirty;
+  }
+
+  private scheduleTerrainChunkBuild(
+    terrain: ProjectTerrainV1,
+    heightfield: TerrainHeightfieldSnapshot,
+    holes: Uint8Array,
+    specs: TerrainChunkSpec[],
+    structureKey: string,
+    fullReplace: boolean,
+  ): void {
+    if (specs.length === 0) return;
+    const specByKey = new Map(specs.map((spec) => [this.terrainChunkKey(spec), spec]));
+    // If the active result becomes stale, its chunks must be rebuilt from the
+    // newest heightfield too. Merge those keys into the coalesced follow-up.
+    if (!fullReplace && this.terrainBuildRunning) {
+      for (const key of this.terrainBuildOutstandingKeys) {
+        const [chunkX, chunkZ, lod] = key.split(':');
+        specByKey.set(key, {
+          chunkX: Number(chunkX),
+          chunkZ: Number(chunkZ),
+          level: Number(lod?.replace('lod', '')),
+        });
+      }
+    }
+    if (!fullReplace && this.pendingTerrainBuild) {
+      for (const spec of this.pendingTerrainBuild.specs)
+        specByKey.set(this.terrainChunkKey(spec), spec);
+      fullReplace ||= this.pendingTerrainBuild.fullReplace;
+    }
+    this.pendingTerrainBuild = {
+      revision: ++this.terrainBuildRevision,
+      structureKey,
+      fullReplace,
+      specs: [...specByKey.values()],
+      heightfield,
+      holes,
+      terrain,
+    };
+    void this.drainTerrainBuildQueue();
+  }
+
+  private async drainTerrainBuildQueue(): Promise<void> {
+    if (this.terrainBuildRunning) return;
+    this.terrainBuildRunning = true;
+    try {
+      while (this.pendingTerrainBuild) {
+        const request = this.pendingTerrainBuild;
+        this.pendingTerrainBuild = null;
+        this.terrainBuildOutstandingKeys = new Set(
+          request.specs.map((spec) => this.terrainChunkKey(spec)),
+        );
+        try {
+          const chunks = await this.computePool.run('terrain:chunks', {
+            resolution: request.heightfield.resolution,
+            size: request.heightfield.size,
+            chunkSize: request.terrain.chunkSize,
+            heights: request.heightfield.heights,
+            holes: request.holes,
+            chunks: request.specs,
+          });
+          if (request.revision === this.terrainBuildRevision)
+            this.installTerrainChunks(request, chunks);
+        } catch (error) {
+          this.onError(`Terrain mesh build failed: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          this.terrainBuildOutstandingKeys.clear();
         }
       }
-      if (open) continue;
-      const a = z * verticesPerEdge + x;
-      const b = a + 1;
-      const c = a + verticesPerEdge;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+    } finally {
+      this.terrainBuildRunning = false;
+      if (this.pendingTerrainBuild) void this.drainTerrainBuildQueue();
     }
-    const normals: number[] = [];
-    VertexData.ComputeNormals(positions, indices, normals);
-    const mesh = new Mesh(name, this.scene);
-    const data = new VertexData();
-    data.positions = positions;
-    data.indices = indices;
-    data.normals = normals;
-    data.uvs = uvs;
-    data.applyToMesh(mesh, false);
-    mesh.material = this.activeTerrainMaterial();
-    mesh.receiveShadows = true;
-    mesh.isPickable = step === 1;
-    mesh.metadata = { terrainChunk: true, startX, startZ, step };
-    return mesh;
+  }
+
+  private installTerrainChunks(
+    request: NonNullable<PainterlyShaderScene['pendingTerrainBuild']>,
+    chunks: TerrainChunkGeometry[],
+  ): void {
+    if (request.fullReplace) {
+      for (const mesh of this.terrainChunkMeshes.values()) mesh.dispose(false, false);
+      this.terrainChunkMeshes.clear();
+    } else {
+      const coordinates = new Set(request.specs.map((spec) => `${spec.chunkX}:${spec.chunkZ}`));
+      for (const [key, mesh] of this.terrainChunkMeshes) {
+        const coordinate = key.split(':').slice(0, 2).join(':');
+        if (!coordinates.has(coordinate)) continue;
+        mesh.dispose(false, false);
+        this.terrainChunkMeshes.delete(key);
+      }
+    }
+    for (const chunk of chunks) {
+      const key = this.terrainChunkKey(chunk);
+      const name = chunk.level === 0
+        ? `terrain-chunk:${chunk.chunkX}:${chunk.chunkZ}`
+        : `terrain-chunk:${chunk.chunkX}:${chunk.chunkZ}:lod${chunk.level}`;
+      const mesh = new Mesh(name, this.scene);
+      const data = new VertexData();
+      data.positions = chunk.positions;
+      data.indices = chunk.indices;
+      data.normals = chunk.normals;
+      data.uvs = chunk.uvs;
+      data.applyToMesh(mesh, false);
+      mesh.material = this.activeTerrainMaterial();
+      mesh.parent = this.terrainRoot;
+      mesh.receiveShadows = true;
+      mesh.isPickable = chunk.level === 0;
+      mesh.metadata = {
+        terrainChunk: true,
+        startX: chunk.chunkX * request.terrain.chunkSize,
+        startZ: chunk.chunkZ * request.terrain.chunkSize,
+        step: chunk.step,
+      };
+      this.terrainChunkMeshes.set(key, mesh);
+    }
+    this.terrainChunks = [];
+    this.terrainLodMeshes = [];
+    for (const [key, mesh] of this.terrainChunkMeshes) {
+      if (key.endsWith(':lod0')) this.terrainChunks.push(mesh);
+      else this.terrainLodMeshes.push(mesh);
+    }
+    for (const spec of request.specs) {
+      if (spec.level !== 0) continue;
+      const high = this.terrainChunkMeshes.get(this.terrainChunkKey(spec));
+      if (!high) continue;
+      for (let level = 1; level < request.terrain.lod.levels; level++) {
+        const low = this.terrainChunkMeshes.get(this.terrainChunkKey({ ...spec, level }));
+        if (low) high.addLODLevel(70 * level * request.terrain.lod.distanceScale, low);
+      }
+    }
+    this.terrainStructureKey = request.structureKey;
+    this.terrain.setEnabled(false);
+    this.applyPreviewStage();
+    this.invalidateShowcaseProbes();
   }
 
   setProjectTerrain(terrain: ProjectTerrainV1): void {
     const surfaceRevision = ++this.terrainSurfaceRevision;
-    this.projectTerrain = structuredClone(terrain);
-    for (const mesh of [...this.terrainChunks, ...this.terrainLodMeshes, ...this.terrainWaterMeshes]) mesh.dispose(false, false);
-    this.terrainChunks = [];
-    this.terrainLodMeshes = [];
-    this.terrainWaterMeshes = [];
-    const heights = terrainHeights(terrain);
-    const holes = terrainByteField(terrain.holeMaskBase64);
-    const chunksPerEdge = (terrain.resolution - 1) / terrain.chunkSize;
-    for (let chunkZ = 0; chunkZ < chunksPerEdge; chunkZ++) for (let chunkX = 0; chunkX < chunksPerEdge; chunkX++) {
-      const high = this.createTerrainChunk(
-        terrain,
-        heights,
-        holes,
-        chunkX * terrain.chunkSize,
-        chunkZ * terrain.chunkSize,
-        1,
-        `terrain-chunk:${chunkX}:${chunkZ}`,
-      );
-      this.terrainChunks.push(high);
-      for (let level = 1; level < terrain.lod.levels; level++) {
-        const step = 2 ** level;
-        if (terrain.chunkSize % step !== 0) break;
-        const low = this.createTerrainChunk(
+    const previousHeightfield = this.projectTerrainHeightfield;
+    const previousHoles = this.projectTerrainHoles;
+    const nextProjectTerrain = structuredClone(terrain);
+    const nextHeightfield = createTerrainHeightfieldSnapshot(nextProjectTerrain);
+    const nextHoles = terrainByteField(nextProjectTerrain.holeMaskBase64);
+    const structureKey = JSON.stringify([
+      terrain.resolution,
+      terrain.size,
+      terrain.chunkSize,
+      terrain.lod.levels,
+      terrain.lod.distanceScale,
+    ]);
+    const fullReplace = structureKey !== this.terrainStructureKey;
+    const dirtyCoordinates = fullReplace
+      ? this.dirtyTerrainChunkCoordinates(terrain, null, null, nextHeightfield, nextHoles)
+      : this.dirtyTerrainChunkCoordinates(
           terrain,
-          heights,
-          holes,
-          chunkX * terrain.chunkSize,
-          chunkZ * terrain.chunkSize,
-          step,
-          `terrain-chunk:${chunkX}:${chunkZ}:lod${level}`,
+          previousHeightfield,
+          previousHoles,
+          nextHeightfield,
+          nextHoles,
         );
-        low.isPickable = false;
-        high.addLODLevel(70 * level * terrain.lod.distanceScale, low);
-        this.terrainLodMeshes.push(low);
-      }
-    }
-    const colorData = this.terrainColorData(terrain);
-    if (this.terrainSurfaceTexture &&
-      this.terrainSurfaceTexture.getSize().width === terrain.resolution) {
-      this.terrainSurfaceTexture.update(colorData);
-    } else {
-      this.terrainSurfaceTexture?.dispose();
-      this.terrainSurfaceTexture = new RawTexture(
-        colorData,
-        terrain.resolution,
-        terrain.resolution,
-        Engine.TEXTUREFORMAT_RGBA,
-        this.scene,
-        false,
-        false,
-        Texture.BILINEAR_SAMPLINGMODE,
-      );
-      this.terrainSurfaceTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
-      this.terrainSurfaceTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
-    }
-    this.illustrationMaterial.setTexture('groundTexture', this.terrainSurfaceTexture);
+    this.projectTerrain = nextProjectTerrain;
+    this.projectTerrainHeightfield = nextHeightfield;
+    this.projectTerrainHoles = nextHoles;
+    this.scheduleTerrainChunkBuild(
+      nextProjectTerrain,
+      nextHeightfield,
+      nextHoles,
+      this.terrainChunkSpecs(nextProjectTerrain, dirtyCoordinates),
+      structureKey,
+      fullReplace,
+    );
+    for (const mesh of this.terrainWaterMeshes) mesh.dispose(false, false);
+    this.terrainWaterMeshes = [];
+    this.queueTerrainSurfaceTexture(
+      nextProjectTerrain,
+      surfaceRevision,
+      nextProjectTerrain.surfaceLayers.map(() => null),
+    );
     void this.updateTexturedTerrainSurface(terrain, surfaceRevision).catch((error: unknown) =>
       this.onError(`Terrain surface texture failed: ${error instanceof Error ? error.message : String(error)}`),
     );
@@ -5651,6 +6297,7 @@ export class PainterlyShaderScene {
         this.scene,
       );
       mesh.position.set(water.position[0], water.height, water.position[1]);
+      mesh.parent = this.terrainRoot;
       const material = createPainterlyReflectionMaterial(
         this.scene,
         this.environmentTexture,
@@ -5666,7 +6313,7 @@ export class PainterlyShaderScene {
       mesh.isPickable = false;
       this.terrainWaterMeshes.push(mesh);
     }
-    this.terrain.setEnabled(false);
+    if (this.terrainChunks.length > 0) this.terrain.setEnabled(false);
     this.invalidateShowcaseProbes();
   }
 
@@ -5775,10 +6422,10 @@ export class PainterlyShaderScene {
       bundle.bloomSource.dispose(false, false);
       bundle.texture?.dispose();
     }
-    this.showcaseProbeScheduler?.removeObject(objectId);
-    resources.probe.dispose();
     this.runtimePainterlyObjects.delete(objectId);
-    this.showcaseProbePendingInvalidations.delete(objectId);
+    for (const source of this.runtimeReflectionSources.values()) {
+      source.consumers.delete(objectId);
+    }
   }
 
   private disposeRuntimePainterlyObjects(): void {
@@ -5824,23 +6471,17 @@ export class PainterlyShaderScene {
     }
     if (resources) return resources;
 
-    const probe = new ReflectionProbe(
-      `project-${object.id}-probe`,
-      256,
-      this.scene,
-    );
-    probe.attachToMesh(anchor);
-    probe.cubeTexture.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
     resources = {
       objectId: object.id,
       root: handle.root,
-      probe,
       normalizedObjectId,
+      reflectionSelection: { kind: 'environment', mode: 'fallback' },
+      fallbackReflectionSelection: { kind: 'environment', mode: 'fallback' },
+      boundReflectionKey: '',
       bundles: new Map(),
       meshes: new Map(),
     };
     this.runtimePainterlyObjects.set(object.id, resources);
-    this.showcaseProbeScheduler?.addObject(object.id);
     return resources;
   }
 
@@ -5861,12 +6502,12 @@ export class PainterlyShaderScene {
     };
     const beauty = createPainterlyReflectionMaterial(
       this.scene,
-      resources.probe.cubeTexture,
+      this.environmentTexture,
       materialOptions,
     );
     const auxiliary = createPainterlyReflectionMaterial(
       this.scene,
-      resources.probe.cubeTexture,
+      this.environmentTexture,
       {
         ...materialOptions,
         auxiliaryMode: 'full',
@@ -5875,7 +6516,7 @@ export class PainterlyShaderScene {
     );
     const bloomSource = createPainterlyReflectionMaterial(
       this.scene,
-      resources.probe.cubeTexture,
+      this.environmentTexture,
       {
         ...materialOptions,
         auxiliaryMode: 'bloom-source',
@@ -5907,6 +6548,7 @@ export class PainterlyShaderScene {
       bloomSource,
     };
     resources.bundles.set(materialId, bundle);
+    this.bindRuntimeReflectionSource(resources, true);
     return bundle;
   }
 
@@ -5945,6 +6587,9 @@ export class PainterlyShaderScene {
         this.showcaseEffectsPipeline?.unregisterMesh(mesh);
       resources.meshes.clear();
     }
+    for (const source of this.runtimeReflectionSources.values()) {
+      source.consumers.clear();
+    }
     const plans: Array<{
       object: ProjectSceneObjectV1;
       handle: SceneRuntimeHandle;
@@ -5958,6 +6603,8 @@ export class PainterlyShaderScene {
     for (const object of Object.values(this.projectScene.objects)) {
       if (
         object.source.kind === 'group' ||
+        object.source.kind === 'terrain' ||
+        object.source.kind === 'reflection-probe' ||
         (object.source.kind === 'builtin' && object.source.builtin === 'editor-cube')
       ) continue;
       const handle = this.sceneRuntimeHandles.get(object.id);
@@ -5994,7 +6641,7 @@ export class PainterlyShaderScene {
       plans.push({ object, handle, meshes });
     }
 
-    const painterlyObjectIds = plans
+    const visiblePainterlyObjectIds = plans
       .filter(
         (plan) =>
           this.sceneObjectVisible(plan.object) &&
@@ -6002,8 +6649,8 @@ export class PainterlyShaderScene {
       )
       .map((plan) => plan.object.id)
       .sort();
-    const effectObjectIds = painterlyObjectIds.slice(0, 255);
-    if (painterlyObjectIds.length > effectObjectIds.length) {
+    const effectObjectIds = visiblePainterlyObjectIds.slice(0, 255);
+    if (visiblePainterlyObjectIds.length > effectObjectIds.length) {
       this.onError(
         'Illustrated screen effects support 255 material-assigned objects at once; additional objects keep beauty shading without selective effects.',
       );
@@ -6011,15 +6658,20 @@ export class PainterlyShaderScene {
     const encodedIds = encodeSceneObjectIds(effectObjectIds);
     const liveResources = new Set<SceneObjectId>();
     for (const plan of plans) {
-      const normalizedObjectId = encodedIds.get(plan.object.id);
-      const resources = normalizedObjectId === undefined
-        ? null
-        : this.ensureRuntimePainterlyObject(
+      const hasPainterlyMaterial = plan.meshes.some((mesh) => mesh.painterly);
+      const normalizedObjectId = encodedIds.get(plan.object.id) ?? 0;
+      const resources = hasPainterlyMaterial
+        ? this.ensureRuntimePainterlyObject(
             plan.object,
             plan.handle,
             normalizedObjectId,
-          );
-      if (resources) liveResources.add(plan.object.id);
+          )
+        : null;
+      if (resources) {
+        liveResources.add(plan.object.id);
+        this.resolveRuntimeReflectionSelections(plan.object, resources);
+        this.registerRuntimeReflectionConsumers(resources);
+      }
       for (const meshPlan of plan.meshes) {
         if (meshPlan.painterly && meshPlan.materialId && resources) {
           const bundle = this.ensureRuntimePainterlyMaterial(
@@ -6042,6 +6694,7 @@ export class PainterlyShaderScene {
       if (!liveResources.has(objectId) || resources.meshes.size === 0)
         this.disposeRuntimePainterlyObject(objectId);
     }
+    this.updatePlanarReflectionBudget(true);
     this.applyShowcaseMaterials();
   }
 
@@ -6180,6 +6833,66 @@ export class PainterlyShaderScene {
     return [...this.placementPosition];
   }
 
+  pickTerrainPositionAtCanvasPoint(
+    clientX: number,
+    clientY: number,
+  ): ProjectVector3 | null {
+    const bounds = this.canvas.getBoundingClientRect();
+    const point = this.scene.pick(
+      clientX - bounds.left,
+      clientY - bounds.top,
+      (mesh) => this.isTerrainMesh(mesh),
+    )?.pickedPoint;
+    return point ? [point.x, point.y, point.z] : null;
+  }
+
+  pickSceneObjectMaterialTargetAtCanvasPoint(
+    clientX: number,
+    clientY: number,
+  ): { objectId: SceneObjectId; slot: number } | null {
+    const bounds = this.canvas.getBoundingClientRect();
+    const pickedMesh = this.scene.pick(
+      clientX - bounds.left,
+      clientY - bounds.top,
+      (mesh) => this.pickedSceneObjectId(mesh) !== null,
+    )?.pickedMesh ?? null;
+    const objectId = this.pickedSceneObjectId(pickedMesh);
+    if (!objectId || !pickedMesh) return null;
+    const object = this.projectScene?.objects[objectId];
+    if (
+      !object ||
+      object.source.kind === 'group' ||
+      object.source.kind === 'terrain' ||
+      object.source.kind === 'reflection-probe'
+    ) return null;
+    if (object.source.kind === 'builtin') {
+      const slot = object.materialSlots.find((candidate) => candidate.slot === 0);
+      return slot ? { objectId, slot: slot.slot } : null;
+    }
+
+    const asset = this.projectModels?.assets[object.source.assetId];
+    const handle = this.sceneRuntimeHandles.get(objectId);
+    if (!asset || !handle) return null;
+    const authored = this.authoredMeshMaterials.get(pickedMesh) ?? pickedMesh.material;
+    const authoredName = authored?.name?.trim() ?? '';
+    let slot = asset.materialSlots.find((candidate) => candidate.name === authoredName)?.slot;
+    if (slot === undefined) {
+      const fallbackSlots = new Map<string, number>();
+      for (const mesh of handle.pickMeshes) {
+        const material = this.authoredMeshMaterials.get(mesh) ?? mesh.material;
+        const key = material?.name?.trim() || `mesh:${mesh.name}`;
+        if (!fallbackSlots.has(key)) fallbackSlots.set(key, fallbackSlots.size);
+        if (mesh === pickedMesh) {
+          slot = fallbackSlots.get(key);
+          break;
+        }
+      }
+    }
+    return slot !== undefined && object.materialSlots.some((candidate) => candidate.slot === slot)
+      ? { objectId, slot }
+      : null;
+  }
+
   private createSceneRuntimeHandle(
     object: ProjectSceneObjectV1,
   ): SceneRuntimeHandle | null {
@@ -6189,6 +6902,63 @@ export class PainterlyShaderScene {
         sourceKey: sceneSourceKey(object),
         root: new TransformNode(`project-${object.id}`, this.scene),
         pickMeshes: [],
+        positionOffset: Vector3.Zero(),
+        rotationOffset: Vector3.Zero(),
+        scaleFactor: Vector3.One(),
+        owned: true,
+      };
+    }
+    if (object.source.kind === 'terrain') return null;
+    if (object.source.kind === 'reflection-probe') {
+      const root = new TransformNode(`project-${object.id}`, this.scene);
+      const circle = (plane: 'xy' | 'xz' | 'yz'): Vector3[] => {
+        const points: Vector3[] = [];
+        const segments = 48;
+        for (let index = 0; index <= segments; index++) {
+          const angle = index / segments * Math.PI * 2;
+          const a = Math.cos(angle);
+          const b = Math.sin(angle);
+          points.push(
+            plane === 'xy'
+              ? new Vector3(a, b, 0)
+              : plane === 'xz'
+                ? new Vector3(a, 0, b)
+                : new Vector3(0, a, b),
+          );
+        }
+        return points;
+      };
+      const proxy = MeshBuilder.CreateLineSystem(
+        `${object.source.shape === 'sphere' ? 'reflection-probe' : 'planar-reflection'}-proxy-${object.id}`,
+        {
+          lines: object.source.shape === 'sphere'
+            ? [circle('xy'), circle('xz'), circle('yz')]
+            : [[
+                new Vector3(-0.5, -0.5, 0),
+                new Vector3(0.5, -0.5, 0),
+                new Vector3(0.5, 0.5, 0),
+                new Vector3(-0.5, 0.5, 0),
+                new Vector3(-0.5, -0.5, 0),
+              ]],
+        },
+        this.scene,
+      );
+      proxy.color = Color3.FromHexString(
+        object.source.shape === 'sphere' ? '#3ecbff' : '#bf78ff',
+      );
+      proxy.alpha = 0.72;
+      proxy.parent = root;
+      proxy.isPickable = true;
+      proxy.receiveShadows = false;
+      this.reflectionSourceProxyMeshes.add(proxy);
+      proxy.onDisposeObservable.addOnce(() => {
+        this.reflectionSourceProxyMeshes.delete(proxy);
+      });
+      return {
+        objectId: object.id,
+        sourceKey: sceneSourceKey(object),
+        root,
+        pickMeshes: [proxy],
         positionOffset: Vector3.Zero(),
         rotationOffset: Vector3.Zero(),
         scaleFactor: Vector3.One(),
@@ -6226,6 +6996,26 @@ export class PainterlyShaderScene {
       scaleFactor: template.scaleFactor.clone(),
       owned: true,
     };
+  }
+
+  private applyReflectionSourceProxy(
+    object: ProjectSceneObjectV1,
+    handle: SceneRuntimeHandle,
+  ): void {
+    if (object.source.kind !== 'reflection-probe') return;
+    const proxy = handle.pickMeshes[0];
+    if (!proxy) return;
+    if (object.source.shape === 'sphere') {
+      const radius = Math.max(0.01, object.source.radius);
+      proxy.scaling.set(radius, radius, radius);
+    } else {
+      proxy.scaling.set(
+        Math.max(0.01, object.source.size[0]),
+        Math.max(0.01, object.source.size[1]),
+        1,
+      );
+    }
+    proxy.computeWorldMatrix(true);
   }
 
   private sceneObjectVisible(object: ProjectSceneObjectV1): boolean {
@@ -6304,8 +7094,33 @@ export class PainterlyShaderScene {
       }
       if (!handle) continue;
       this.applyRuntimeTransform(handle, object.transform);
+      this.applyReflectionSourceProxy(object, handle);
       handle.root.setEnabled(this.sceneObjectVisible(object));
     }
+    const terrainObject = this.terrainSceneObject();
+    const nextTerrainWorldKey = terrainObject
+      ? JSON.stringify([
+          terrainObject.visible,
+          terrainObject.transform.position,
+          terrainObject.transform.scale,
+        ])
+      : 'none';
+    const terrainWorldChanged = this.terrainWorldPresentationKey !== '' &&
+      nextTerrainWorldKey !== this.terrainWorldPresentationKey;
+    this.terrainWorldPresentationKey = nextTerrainWorldKey;
+    if (terrainWorldChanged && this.projectTerrain) {
+      const revision = ++this.terrainSurfaceRevision;
+      this.queueTerrainSurfaceTexture(
+        this.projectTerrain,
+        revision,
+        this.projectTerrain.surfaceLayers.map(() => null),
+      );
+      void this.updateTexturedTerrainSurface(this.projectTerrain, revision).catch((error: unknown) =>
+        this.onError(`Terrain surface texture failed: ${error instanceof Error ? error.message : String(error)}`),
+      );
+      this.apply(this.config, this.debugView, this.referenceMode);
+    }
+    this.syncRuntimeReflectionSources();
     this.applyProjectMaterialAssignments();
     this.setSceneObjectSelection(
       this.selectedSceneObjectIds,
@@ -6464,14 +7279,24 @@ export class PainterlyShaderScene {
     const activeHandle = activeId
       ? this.sceneRuntimeHandles.get(activeId)
       : null;
+    const activeIsTerrain = activeId
+      ? this.projectScene?.objects[activeId]?.source.kind === 'terrain'
+      : false;
+    const activeIsReflectionSource = activeId
+      ? this.projectScene?.objects[activeId]?.source.kind === 'reflection-probe'
+      : false;
     this.editorCubeGizmos.positionGizmoEnabled = toolMode === 'move';
-    this.editorCubeGizmos.rotationGizmoEnabled = toolMode === 'rotate';
-    this.editorCubeGizmos.scaleGizmoEnabled = toolMode === 'scale';
+    this.editorCubeGizmos.rotationGizmoEnabled = toolMode === 'rotate' && !activeIsTerrain;
+    this.editorCubeGizmos.scaleGizmoEnabled = toolMode === 'scale' && !activeIsReflectionSource;
     this.editorCubeGizmos.attachToNode(
-      activeHandle?.root.isEnabled() && toolMode !== 'select'
+      activeHandle?.root.isEnabled() &&
+        toolMode !== 'select' &&
+        !(activeIsTerrain && toolMode === 'rotate') &&
+        !(activeIsReflectionSource && toolMode === 'scale')
         ? activeHandle.root
         : null,
     );
+    this.syncEditorScalePlaneHandles();
     this.applyShowcaseMaterials();
   }
 
@@ -6682,6 +7507,18 @@ export class PainterlyShaderScene {
     } else {
       this.editorCubeGizmos.attachToMesh(null);
     }
+    this.syncEditorScalePlaneHandles();
+  }
+
+  private syncEditorScalePlaneHandles(): void {
+    const attached =
+      this.editorCubeGizmos.attachedNode ??
+      this.editorCubeGizmos.attachedMesh;
+    attachScalePlaneHandles(
+      this.editorScalePlaneHandles,
+      attached,
+      this.editorCubeGizmos.scaleGizmoEnabled && attached !== null,
+    );
   }
 
   setWorldEditorState(state: WorldEditorState, selectCube = this.editorCubeSelected): void {
@@ -6779,23 +7616,36 @@ export class PainterlyShaderScene {
     this.referenceMode = referenceMode;
     const specimen = this.previewState.layerId !== null;
     const nextGroundNormalField = createGroundNormalField(config.groundNormal);
-    if (nextGroundNormalField.key !== this.groundNormalField.key) {
-      this.groundNormalField = nextGroundNormalField;
-      this.terrainNormalTexture.update(generateGroundNormalTextureData(nextGroundNormalField));
-    } else {
-      this.groundNormalField = nextGroundNormalField;
+    this.groundNormalField = nextGroundNormalField;
+    if (nextGroundNormalField.key !== this.terrainNormalTextureKey) {
+      const textureKey = nextGroundNormalField.key;
+      this.terrainNormalTextureKey = textureKey;
+      void this.computePool.run('texture:ground-normal', {
+        resolution: TERRAIN_NORMAL_TEXTURE_RESOLUTION,
+        worldSize: GROUND_WORLD_SIZE,
+        normal: config.groundNormal,
+      }).then((data) => {
+        if (this.terrainNormalTextureKey === textureKey)
+          this.terrainNormalTexture.update(data);
+      }).catch((error: unknown) =>
+        this.onError(`Terrain normal bake failed: ${error instanceof Error ? error.message : String(error)}`),
+      );
     }
     const groundKey = JSON.stringify(config.groundColorExpr);
     if (groundKey !== this.groundKey) {
       this.groundKey = groundKey;
       const groundBuildStartedAt = performance.now();
-      const groundData = generateGroundTextureData(
-        GROUND_TEXTURE_RESOLUTION,
-        GROUND_WORLD_SIZE,
-        config.groundColorExpr ?? { kind: 'constant', color: '#2f542b' },
+      void this.computePool.run('texture:ground-color', {
+        resolution: GROUND_TEXTURE_RESOLUTION,
+        worldSize: GROUND_WORLD_SIZE,
+        expression: config.groundColorExpr ?? { kind: 'constant', color: '#2f542b' },
+      }).then((groundData) => {
+        if (this.groundKey !== groundKey) return;
+        this.groundTexture.update(groundData);
+        this.lastGroundBuildMs = performance.now() - groundBuildStartedAt;
+      }).catch((error: unknown) =>
+        this.onError(`Ground color bake failed: ${error instanceof Error ? error.message : String(error)}`),
       );
-      this.groundTexture.update(groundData);
-      this.lastGroundBuildMs = performance.now() - groundBuildStartedAt;
     }
     const nextShadeRampKey = shadeRampBakeKey(config);
     if (nextShadeRampKey !== this.shadeRampKey) {
@@ -6811,12 +7661,15 @@ export class PainterlyShaderScene {
     const nextShadeNoiseKey = JSON.stringify(config.shadeNoiseExpr);
     if (nextShadeNoiseKey !== this.shadeNoiseKey) {
       this.shadeNoiseKey = nextShadeNoiseKey;
-      this.shadeNoiseTexture.update(
-        generateFieldTextureData(
-          GROUND_TEXTURE_RESOLUTION,
-          GROUND_WORLD_SIZE,
-          config.shadeNoiseExpr ?? NEUTRAL_SHADE_NOISE_FIELD,
-        ),
+      void this.computePool.run('texture:field', {
+        resolution: GROUND_TEXTURE_RESOLUTION,
+        worldSize: GROUND_WORLD_SIZE,
+        expression: config.shadeNoiseExpr ?? NEUTRAL_SHADE_NOISE_FIELD,
+      }).then((data) => {
+        if (this.shadeNoiseKey === nextShadeNoiseKey)
+          this.shadeNoiseTexture.update(data);
+      }).catch((error: unknown) =>
+        this.onError(`Shade-noise bake failed: ${error instanceof Error ? error.message : String(error)}`),
       );
     }
     this.illustrationMaterial.setDebugFactor(debugView === 'shadeFactor');
@@ -6835,14 +7688,17 @@ export class PainterlyShaderScene {
       ]);
       if (bladeDebugKey !== this.bladeDebugKey) {
         this.bladeDebugKey = bladeDebugKey;
-        this.bladeDebugTexture.update(
-          generateBladeDebugTextureData(
-            bladeDebugField,
-            BLADE_DEBUG_TEXTURE_RESOLUTION,
-            GROUND_WORLD_SIZE,
-            debugLayer ?? null,
-            config.fieldSize,
-          ),
+        void this.computePool.run('texture:blade-debug', {
+          field: bladeDebugField,
+          resolution: BLADE_DEBUG_TEXTURE_RESOLUTION,
+          worldSize: GROUND_WORLD_SIZE,
+          layer: debugLayer ?? null,
+          fieldSize: config.fieldSize,
+        }).then((data) => {
+          if (this.bladeDebugKey === bladeDebugKey)
+            this.bladeDebugTexture.update(data);
+        }).catch((error: unknown) =>
+          this.onError(`Blade debug bake failed: ${error instanceof Error ? error.message : String(error)}`),
         );
       }
     }
@@ -6872,12 +7728,16 @@ export class PainterlyShaderScene {
     // layer creates one.
     const globals: FoliageGlobals = {
       seed: config.seed,
-      fieldSize: config.fieldSize,
+      fieldSize: this.scatterFieldSize(config.fieldSize, specimen),
+      fieldOrigin: this.scatterFieldOrigin(specimen),
       lighting: config.lighting,
       wind: config.wind,
       interaction: specimen ? { ...config.interaction, sphereRadius: 0 } : config.interaction,
       terrain: this.scatterTerrainSurface(specimen),
+      terrainHeightfield: this.scatterHeightfield(specimen),
+      terrainPaintMasks: this.scatterPaintMasks(specimen),
       normalField: specimen ? FLAT_GROUND_NORMAL_FIELD : this.groundNormalField,
+      groundNormal: specimen ? null : config.groundNormal,
       illustration: config.illustration,
     };
     const liveLayerIds = new Set<string>();
@@ -6904,6 +7764,7 @@ export class PainterlyShaderScene {
                 this.shadowGenerator,
                 this.editorCubeShadowGenerator,
                 this.shrubAssetCache,
+                this.computePool,
                 this.onError,
                 () => {
                   if (this.previewState.layerId === layer.id)
@@ -6933,11 +7794,18 @@ export class PainterlyShaderScene {
             : new PainterlyBladeCover(
                 this.scene,
                 layer.id,
-                this.groundTexture,
+                this.activeGroundPaintTexture(),
                 this.terrainNormalTexture,
                 this.shadeRampTexture,
                 this.shadeNoiseTexture,
                 this.shadowGenerator,
+                this.computePool,
+                () => {
+                  if (this.previewState.layerId === layer.id)
+                    this.framePreviewSpecimen(layer.id);
+                  this.invalidateShowcaseProbes();
+                },
+                this.onError,
               );
         this.registerFoliageCover(layer.id, bladeCover, cover === undefined);
         const selected = specimen && layer.id === this.previewState.layerId;
@@ -7074,14 +7942,18 @@ export class PainterlyShaderScene {
     const specimen = this.previewState.layerId !== null;
     const globals: FoliageGlobals = {
       seed: this.config.seed,
-      fieldSize: this.config.fieldSize,
+      fieldSize: this.scatterFieldSize(this.config.fieldSize, specimen),
+      fieldOrigin: this.scatterFieldOrigin(specimen),
       lighting: this.config.lighting,
       wind: this.config.wind,
       interaction: specimen
         ? { ...this.config.interaction, sphereRadius: 0 }
         : this.config.interaction,
       terrain: this.scatterTerrainSurface(specimen),
+      terrainHeightfield: this.scatterHeightfield(specimen),
+      terrainPaintMasks: this.scatterPaintMasks(specimen),
       normalField: specimen ? FLAT_GROUND_NORMAL_FIELD : this.groundNormalField,
+      groundNormal: specimen ? null : this.config.groundNormal,
       illustration: this.config.illustration,
     };
     for (const layer of this.config.layers) {
@@ -7334,6 +8206,9 @@ export class PainterlyShaderScene {
     this.skyboxId = skybox;
     this.scene.environmentTexture = environmentTexture;
     this.skyboxMaterial.reflectionTexture = skyboxTexture;
+    for (const resources of this.runtimePainterlyObjects.values()) {
+      this.bindRuntimeReflectionSource(resources, true);
+    }
     previousSkybox.dispose();
     previousEnvironment.dispose();
   }
@@ -7361,6 +8236,153 @@ export class PainterlyShaderScene {
     this.sun.position.copyFrom(this.sun.direction.scale(-180));
     this.editorCubeShadowLight.direction.copyFrom(this.sun.direction);
     this.editorCubeShadowLight.position.copyFrom(this.sun.position);
+  }
+
+  private interruptCameraAutomation(): void {
+    this.cancelCameraTransition();
+    if (!this.autoFlyby) return;
+    // Manual navigation keeps the currently visible flyby pose instead of
+    // snapping back to the view that preceded the automated preview.
+    this.autoFlyby = false;
+    this.savedFlybyCamera = null;
+    this.onAutoFlybyChange(false);
+  }
+
+  private extendTerrainFrameBounds(
+    bounds: ReturnType<typeof createEmptyCameraBounds>,
+  ): void {
+    const terrain = this.projectTerrain;
+    const heightfield = this.projectTerrainHeightfield;
+    if (!terrain) return;
+    let minimumHeight = 0;
+    let maximumHeight = 0;
+    if (heightfield?.heights.length) {
+      minimumHeight = heightfield.heights[0]!;
+      maximumHeight = heightfield.heights[0]!;
+      for (const height of heightfield.heights) {
+        minimumHeight = Math.min(minimumHeight, height);
+        maximumHeight = Math.max(maximumHeight, height);
+      }
+    }
+    const worldMatrix = this.terrainRoot.computeWorldMatrix(true);
+    const extendLocalBox = (minimum: Vector3, maximum: Vector3): void => {
+      for (const x of [minimum.x, maximum.x]) {
+        for (const y of [minimum.y, maximum.y]) {
+          for (const z of [minimum.z, maximum.z]) {
+            const point = Vector3.TransformCoordinates(
+              new Vector3(x, y, z),
+              worldMatrix,
+            );
+            extendCameraBounds(bounds, point, point);
+          }
+        }
+      }
+    };
+    extendLocalBox(
+      new Vector3(-terrain.size[0] * 0.5, minimumHeight, -terrain.size[1] * 0.5),
+      new Vector3(terrain.size[0] * 0.5, maximumHeight, terrain.size[1] * 0.5),
+    );
+    for (const water of terrain.waterBodies) {
+      extendLocalBox(
+        new Vector3(
+          water.position[0] - water.size[0] * 0.5,
+          water.height,
+          water.position[1] - water.size[1] * 0.5,
+        ),
+        new Vector3(
+          water.position[0] + water.size[0] * 0.5,
+          water.height,
+          water.position[1] + water.size[1] * 0.5,
+        ),
+      );
+    }
+  }
+
+  private sceneFrameBounds(
+    objectIds: readonly SceneObjectId[],
+    includeTerrain: boolean,
+  ): {
+    bounds: ReturnType<typeof createEmptyCameraBounds>;
+    objectCount: number;
+  } {
+    const bounds = createEmptyCameraBounds();
+    const terrainObject = this.terrainSceneObject();
+    const terrainVisible = !terrainObject || this.sceneObjectVisible(terrainObject);
+    if (includeTerrain && terrainVisible) this.extendTerrainFrameBounds(bounds);
+    if (!this.projectScene) return { bounds, objectCount: 0 };
+    const expandedIds = expandSceneObjectSelection(this.projectScene, objectIds);
+    let objectCount = 0;
+    for (const objectId of expandedIds) {
+      const object = this.projectScene.objects[objectId];
+      if (object?.source.kind === 'terrain') {
+        if (this.sceneObjectVisible(object)) this.extendTerrainFrameBounds(bounds);
+        continue;
+      }
+      const handle = this.sceneRuntimeHandles.get(objectId);
+      if (!object || !handle || !this.sceneObjectVisible(object)) continue;
+      let contributed = false;
+      for (const mesh of handle.pickMeshes) {
+        if (
+          mesh.isDisposed() ||
+          !mesh.isEnabled() ||
+          !mesh.isVisible ||
+          mesh.visibility <= 0.001
+        ) continue;
+        mesh.computeWorldMatrix(true);
+        const box = mesh.getBoundingInfo().boundingBox;
+        extendCameraBounds(bounds, box.minimumWorld, box.maximumWorld);
+        contributed = true;
+      }
+      if (contributed) objectCount += 1;
+    }
+    return { bounds, objectCount };
+  }
+
+  frameSceneObjects(
+    objectIds: readonly SceneObjectId[],
+    includeTerrain = false,
+    durationMs = 300,
+  ): CameraFrameResult {
+    const { bounds, objectCount } = this.sceneFrameBounds(objectIds, includeTerrain);
+    const canvasBounds = this.canvas.getBoundingClientRect();
+    const width = Math.max(1, canvasBounds.width || this.engine.getRenderWidth());
+    const height = Math.max(1, canvasBounds.height || this.engine.getRenderHeight());
+    const fit = fitCameraBounds(bounds, {
+      aspect: width / height,
+      verticalFov: this.camera.fov,
+      minimumRadius: this.camera.lowerRadiusLimit ?? 8,
+      maximumRadius: this.camera.upperRadiusLimit ?? EDITOR_CAMERA_MAX_RADIUS,
+      paddingScale: 1.15,
+    });
+    if (!fit) {
+      return {
+        framed: false,
+        objectCount: 0,
+        reason: includeTerrain
+          ? 'No visible scene content to frame.'
+          : 'No visible scene selection to frame.',
+      };
+    }
+    this.interruptCameraAutomation();
+    const reducedMotion = typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.transitionCamera(
+      {
+        alpha: this.camera.alpha,
+        beta: this.camera.beta,
+        radius: fit.radius,
+        target: [fit.target.x, fit.target.y, fit.target.z],
+      },
+      reducedMotion ? 0 : Math.max(0, durationMs),
+    );
+    return { framed: true, objectCount };
+  }
+
+  frameAllSceneContent(durationMs = 300): CameraFrameResult {
+    const objectIds = this.projectScene
+      ? Object.keys(this.projectScene.objects) as SceneObjectId[]
+      : [];
+    return this.frameSceneObjects(objectIds, true, durationMs);
   }
 
   setCameraPreset(preset: CameraPreset): void {
@@ -7501,6 +8523,7 @@ export class PainterlyShaderScene {
   setTourCameraLocked(locked: boolean): void {
     if (locked === this.tourCameraLocked) return;
     this.tourCameraLocked = locked;
+    this.cameraNavigation.setLocked(locked);
     if (locked) this.camera.detachControl();
     else this.camera.attachControl(this.canvas, true);
   }
@@ -7598,18 +8621,41 @@ export class PainterlyShaderScene {
     this.applyPostProcessing(settings);
   }
 
+  private hideReflectionSourceProxies(): Map<AbstractMesh, boolean> {
+    const previous = new Map<AbstractMesh, boolean>();
+    for (const proxy of this.reflectionSourceProxyMeshes) {
+      previous.set(proxy, proxy.isEnabled());
+      proxy.setEnabled(false);
+    }
+    return previous;
+  }
+
+  private restoreReflectionSourceProxies(
+    previous: ReadonlyMap<AbstractMesh, boolean>,
+  ): void {
+    for (const [proxy, enabled] of previous) {
+      if (!proxy.isDisposed()) proxy.setEnabled(enabled);
+    }
+  }
+
   async captureStill(settings: ProjectCamerasV1['render']): Promise<void> {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    const mimeType = settings.format === 'jpeg' ? 'image/jpeg' : 'image/png';
-    const dataUrl = await CreateScreenshotAsync(
-      this.engine,
-      this.camera,
-      { width: settings.width, height: settings.height },
-      mimeType,
-      settings.quality,
-      true,
-      true,
-    );
+    const proxies = this.hideReflectionSourceProxies();
+    let dataUrl: string;
+    try {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const mimeType = settings.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+      dataUrl = await CreateScreenshotAsync(
+        this.engine,
+        this.camera,
+        { width: settings.width, height: settings.height },
+        mimeType,
+        settings.quality,
+        true,
+        true,
+      );
+    } finally {
+      this.restoreReflectionSourceProxies(proxies);
+    }
     const download = document.createElement('a');
     download.href = dataUrl;
     const base = settings.fileName.trim().replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '') || 'painterly-sandbox';
@@ -7648,6 +8694,7 @@ export class PainterlyShaderScene {
       recorder.onstop = () => resolve();
       recorder.onerror = () => reject(new Error('The browser failed while recording video.'));
     });
+    const proxies = this.hideReflectionSourceProxies();
     recorder.start(250);
     const startedAt = performance.now();
     const duration = Math.max(0.1, settings.duration);
@@ -7672,6 +8719,7 @@ export class PainterlyShaderScene {
       await stopped;
       for (const track of stream.getTracks()) track.stop();
       this.restoreCameraState(original, 0);
+      this.restoreReflectionSourceProxies(proxies);
     }
     const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
     const url = URL.createObjectURL(blob);
@@ -8334,7 +9382,7 @@ export class PainterlyShaderScene {
 
   dispose(): void {
     this.resizeObserver.disconnect();
-    this.cameraTransitionAbort.abort();
+    this.cameraNavigation.dispose();
     window.removeEventListener('keydown', this.onInteractionKeyDown);
     window.removeEventListener('keyup', this.onInteractionKeyUp);
     window.removeEventListener('blur', this.onInteractionBlur);
@@ -8350,6 +9398,7 @@ export class PainterlyShaderScene {
       this.disposeImportedModelTemplate(assetId);
     this.importedModelLoads.clear();
     this.disposeRuntimePainterlyObjects();
+    this.disposeRuntimeReflectionSources();
     this.disposeProjectMaterialCache();
     this.disposeAuthoredIbrMaterialCache();
     this.colorGradePostProcess.dispose(this.camera);
@@ -8366,7 +9415,10 @@ export class PainterlyShaderScene {
     this.groundCover.dispose();
     for (const cover of this.foliage.values()) cover.dispose();
     this.foliage.clear();
+    this.computePool.dispose();
     this.shrubAssetCache.dispose();
+    for (const { gizmo } of this.editorScalePlaneHandles) gizmo.dispose();
+    this.editorScalePlaneHandles = [];
     this.editorCubeGizmos.dispose();
     this.editorCubeShadowGenerator.dispose();
     this.shadowGenerator.dispose();

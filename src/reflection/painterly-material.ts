@@ -5,6 +5,10 @@ import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
 import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector.js';
 import type { Scene } from '@babylonjs/core/scene.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneFragment.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneFragmentDeclaration.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneVertex.js';
+import '@babylonjs/core/Shaders/ShadersInclude/clipPlaneVertexDeclaration.js';
 import '@babylonjs/core/Shaders/ShadersInclude/instancesDeclaration.js';
 import '@babylonjs/core/Shaders/ShadersInclude/instancesVertex.js';
 import {
@@ -20,14 +24,12 @@ import {
   SHOWCASE_EFFECTS_SOURCE_GLSL,
 } from '../generator/showcase-effects-shaders.js';
 
-// Painterly reflection shader, probe edition. The reflection source is a
-// ReflectionProbe cubemap: the real rendered scene (meadow, bushes, horizon,
-// skybox) captured as ONE composited image, so the Kuwahara filter works on
-// true image neighborhoods — no per-layer seams — and every filter tap is a
-// cheap texture fetch. Stylization: Kuwahara (direction-domain) + luminance
-// banding, composited over the paint with Schlick Fresnel and finished with a
-// Blinn-Phong sun glint. One material INSTANCE per reflective object, each
-// bound to that object's own probe.
+// Painterly reflection shader. The source can be an environment cubemap, a
+// spatially corrected local sphere probe, or a planar mirror render target.
+// Each source contains the real rendered scene as one composited image, so
+// the Kuwahara filter works on true image neighborhoods without per-layer
+// seams. Stylization: Kuwahara + luminance banding, composited over the paint
+// with Schlick Fresnel and finished with a Blinn-Phong sun glint.
 //
 // This is a plain ShaderMaterial: Babylon's image processing (the scene's ACES
 // tonemap) does NOT run on it, so the shader works directly in display space.
@@ -47,6 +49,8 @@ attribute vec2 uv;
 #include<instancesDeclaration>
 uniform mat4 view;
 uniform mat4 viewProjection;
+
+#include<clipPlaneVertexDeclaration>
 
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
@@ -73,6 +77,8 @@ void main() {
   vLocalNormal = normal;
   vUv = uv;
 
+  #include<clipPlaneVertex>
+
   vec4 clipPosition = viewProjection * worldPos;
   gl_Position = clipPosition;
   // Positive camera-space distance is the shared contract for every
@@ -93,6 +99,8 @@ ${SHOWCASE_EFFECTS_SOURCE_DECLARATION_GLSL}
 #endif
 
 precision highp float;
+
+#include<clipPlaneFragmentDeclaration>
 
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
@@ -177,8 +185,19 @@ uniform float uKuwaharaRadius; // Kuwahara window size (radians of direction off
 uniform float uLightKuwahara; // SEPARATE Kuwahara strength for spec+diffuse lighting
 uniform float uLightKuwaharaRadius; // window size of the lighting filter
 
-// This object's ReflectionProbe cubemap.
+// Reflection source selection. Environment and sphere probes use cubemaps;
+// planar mirrors use a screen-projected 2D render target. Keeping all three
+// samplers bound lets runtime switch a material without recompiling it.
+// 0 = environment, 1 = spherical local probe, 2 = planar mirror.
+uniform float uReflectionMode;
 uniform samplerCube uReflectionTex;
+uniform samplerCube uEnvironmentTex;
+uniform sampler2D uPlanarReflectionTex;
+uniform vec3 uProbeCenter;
+uniform float uProbeRadius;
+uniform vec2 uPlanarTexelSize;
+uniform vec2 uViewportTexelSize;
+uniform float uPlanarFlipY;
 
 // The reflection image has its OWN roughness control, independent of the
 // highlight's uSpecRoughness, and it responds at double strength (user-tuned
@@ -187,14 +206,93 @@ float reflectionRoughness() {
   return min(uReflRoughness * 2.0, 1.0);
 }
 
-// One reflection lookup: a probe fetch. Roughness biases toward blurrier
-// mips of the probe render (belt and braces — the real roughness blur is the
-// multi-tap cone below, since RTT cube mip sampling proved unreliable).
-// The Y flip compensates for cube-RTT face orientation (probe renders are
-// vertically inverted relative to static cubemap sampling).
-vec3 sampleReflection(vec3 rd) {
+vec3 reflectionCubeCoordinates(vec3 rd) {
+  // The Y flip compensates for cube-RTT face orientation (probe renders are
+  // vertically inverted relative to static cubemap sampling).
+  return vec3(rd.x, -rd.y, rd.z);
+}
+
+vec3 sampleEnvironmentReflection(vec3 rd) {
+  return textureLod(
+    uEnvironmentTex,
+    reflectionCubeCoordinates(rd),
+    reflectionRoughness() * 6.0
+  ).rgb;
+}
+
+// Intersect the reflected ray from this fragment with the authored influence
+// sphere. Sampling from probe center toward that hit point accounts for the
+// fragment's position inside the capture volume, rather than treating all
+// captured scenery as infinitely far away. Outside/invalid intersections
+// intentionally preserve the legacy direction-only lookup.
+vec3 sphericalParallaxDirection(vec3 rd) {
+  float radius = max(uProbeRadius, 0.0);
+  vec3 fromCenter = vWorldPos - uProbeCenter;
+  float radiusSquared = radius * radius;
+  if (
+    radius <= 0.0001
+      || dot(fromCenter, fromCenter) > radiusSquared
+  ) {
+    return rd;
+  }
+
+  float projected = dot(fromCenter, rd);
+  float constantTerm = dot(fromCenter, fromCenter) - radiusSquared;
+  float discriminant = projected * projected - constantTerm;
+  if (discriminant < 0.0) return rd;
+
+  float distanceToExit = -projected + sqrt(discriminant);
+  if (distanceToExit < 0.0) return rd;
+  vec3 hitFromCenter = fromCenter + rd * distanceToExit;
+  float hitLengthSquared = dot(hitFromCenter, hitFromCenter);
+  return hitLengthSquared > 0.0000001
+    ? hitFromCenter * inversesqrt(hitLengthSquared)
+    : rd;
+}
+
+vec2 planarReflectionUv() {
+  vec2 uv = gl_FragCoord.xy * uViewportTexelSize;
+  if (uPlanarFlipY > 0.5) uv.y = 1.0 - uv.y;
+  return uv;
+}
+
+// One source-agnostic reflection lookup. planarPixelOffset is expressed in
+// render-target texels, keeping filter footprints stable when mirror quality
+// changes. Cubemap callers pass zero and spread their directions instead.
+vec3 sampleReflectionOffset(vec3 rd, vec2 planarPixelOffset) {
+  int reflectionMode = int(uReflectionMode + 0.5);
+  if (reflectionMode == 2) {
+    vec2 uv = planarReflectionUv() + planarPixelOffset * uPlanarTexelSize;
+    if (
+      uv.x < 0.0 || uv.x > 1.0
+        || uv.y < 0.0 || uv.y > 1.0
+    ) {
+      return sampleEnvironmentReflection(rd);
+    }
+    return textureLod(
+      uPlanarReflectionTex,
+      uv,
+      reflectionRoughness() * 6.0
+    ).rgb;
+  }
+
+  vec3 lookupDirection = reflectionMode == 1
+    ? sphericalParallaxDirection(rd)
+    : rd;
   vec3 coords = vec3(rd.x, -rd.y, rd.z);
-  return textureLod(uReflectionTex, coords, reflectionRoughness() * 6.0).rgb;
+  if (reflectionMode == 1) {
+    coords = reflectionCubeCoordinates(lookupDirection);
+    return textureLod(
+      uReflectionTex,
+      coords,
+      reflectionRoughness() * 6.0
+    ).rgb;
+  }
+  return sampleEnvironmentReflection(rd);
+}
+
+vec3 sampleReflection(vec3 rd) {
+  return sampleReflectionOffset(rd, vec2(0.0));
 }
 
 // Shared tangent frame perpendicular to a direction, for spreading sample
@@ -210,6 +308,18 @@ void tangentFrame(vec3 rd, out vec3 tangentA, out vec3 tangentB) {
 // reflection lobe is wide — this IS that lobe, just five samples of it.
 vec3 blurredReflection(vec3 rd) {
   if (uReflRoughness < 0.01) return sampleReflection(rd);
+  if (int(uReflectionMode + 0.5) == 2) {
+    // Match the cubemap cone's normalized width, converted to pixels so the
+    // actual texture offsets remain resolution-independent.
+    vec2 planarSpreadPixels =
+      vec2(reflectionRoughness() * 0.08) / max(uPlanarTexelSize, vec2(0.000001));
+    vec3 sum = sampleReflection(rd) * 2.0;
+    sum += sampleReflectionOffset(rd, vec2(planarSpreadPixels.x, 0.0));
+    sum += sampleReflectionOffset(rd, vec2(-planarSpreadPixels.x, 0.0));
+    sum += sampleReflectionOffset(rd, vec2(0.0, planarSpreadPixels.y));
+    sum += sampleReflectionOffset(rd, vec2(0.0, -planarSpreadPixels.y));
+    return sum / 6.0;
+  }
   vec3 tangentA;
   vec3 tangentB;
   tangentFrame(rd, tangentA, tangentB);
@@ -506,6 +616,24 @@ vec3 weightedQuadrants(vec3 samples[25]) {
 // smoothing never averages across a strong edge, because the quadrant
 // straddling it always has higher variance than the one that does not.
 vec3 kuwaharaReflection(vec3 rd, out vec3 centerSample) {
+  float radius = uKuwaharaRadius + reflectionRoughness() * 0.12;
+  if (int(uReflectionMode + 0.5) == 2) {
+    vec2 planarRadiusPixels =
+      vec2(radius) / max(uPlanarTexelSize, vec2(0.000001));
+    vec3 planarSamples[25];
+    for (int j = 0; j < 5; j++) {
+      for (int i = 0; i < 5; i++) {
+        vec2 gridOffset = (vec2(float(i), float(j)) - 2.0) * 0.5;
+        planarSamples[j * 5 + i] = sampleReflectionOffset(
+          rd,
+          gridOffset * planarRadiusPixels
+        );
+      }
+    }
+    centerSample = planarSamples[12];
+    return weightedQuadrants(planarSamples);
+  }
+
   vec3 tangentA;
   vec3 tangentB;
   tangentFrame(rd, tangentA, tangentB);
@@ -514,8 +642,6 @@ vec3 kuwaharaReflection(vec3 rd, out vec3 centerSample) {
   // average over a bigger cone of the reflected image, which is a genuine
   // (edge-aware) blur — broad soft washes on a rough coat, tight patches on
   // a polished one.
-  float radius = uKuwaharaRadius + reflectionRoughness() * 0.12;
-
   vec3 samples[25];
   for (int j = 0; j < 5; j++) {
     for (int i = 0; i < 5; i++) {
@@ -574,10 +700,20 @@ void painterlySurfaceFrame(
     uBevelShape,
     uBevelHalfExtents
   );
+  // finalWorld's columns carry both rotation and scale. Multiplying the
+  // normal by those columns directly is only valid for uniform scale. For a
+  // TRS transform, column / squared-column-length is the inverse-transpose
+  // equivalent and also preserves negative scale handedness.
+  vec3 inverseTransposeAxisX =
+    vWorldAxisX / max(dot(vWorldAxisX, vWorldAxisX), 0.0000001);
+  vec3 inverseTransposeAxisY =
+    vWorldAxisY / max(dot(vWorldAxisY, vWorldAxisY), 0.0000001);
+  vec3 inverseTransposeAxisZ =
+    vWorldAxisZ / max(dot(vWorldAxisZ, vWorldAxisZ), 0.0000001);
   N = normalize(
-    vWorldAxisX * localNormal.x
-      + vWorldAxisY * localNormal.y
-      + vWorldAxisZ * localNormal.z
+    inverseTransposeAxisX * localNormal.x
+      + inverseTransposeAxisY * localNormal.y
+      + inverseTransposeAxisZ * localNormal.z
   );
   edgeMask = showcaseProceduralEdgeMask(
     vLocalPos,
@@ -808,6 +944,7 @@ vec4 shadePainterly(out vec3 selectiveBloomEmission) {
 }
 
 void main() {
+  #include<clipPlaneFragment>
 #ifdef PAINTERLY_AUXILIARY_BLOOM_SOURCE
   // Bloom-only rendering writes a compact emission + packed-metadata MRT.
   vec3 selectiveBloomEmission = shadePainterlyBloomSource();
@@ -1065,6 +1202,8 @@ export function applyPainterlyParams(material: ShaderMaterial, params: Painterly
 }
 
 const painterlyBaseColorFallbackTextures = new WeakMap<Scene, RawTexture>();
+const painterlyPlanarReflectionFallbackTextures = new WeakMap<Scene, RawTexture>();
+const painterlyEnvironmentTextures = new WeakMap<ShaderMaterial, BaseTexture>();
 
 function painterlyBaseColorFallbackTexture(scene: Scene): RawTexture {
   const existing = painterlyBaseColorFallbackTextures.get(scene);
@@ -1080,6 +1219,118 @@ function painterlyBaseColorFallbackTexture(scene: Scene): RawTexture {
   texture.name = 'painterly-base-color-fallback';
   painterlyBaseColorFallbackTextures.set(scene, texture);
   return texture;
+}
+
+function painterlyPlanarReflectionFallbackTexture(scene: Scene): RawTexture {
+  const existing = painterlyPlanarReflectionFallbackTextures.get(scene);
+  if (existing) return existing;
+  const texture = RawTexture.CreateRGBATexture(
+    new Uint8Array([0, 0, 0, 255]),
+    1,
+    1,
+    scene,
+    false,
+    false,
+  );
+  texture.name = 'painterly-planar-reflection-fallback';
+  painterlyPlanarReflectionFallbackTextures.set(scene, texture);
+  return texture;
+}
+
+export interface PainterlyEnvironmentReflectionSource {
+  readonly kind: 'environment';
+  readonly texture: BaseTexture;
+}
+
+export interface PainterlySphereReflectionSource {
+  readonly kind: 'sphere';
+  readonly texture: BaseTexture;
+  readonly center: Readonly<{ x: number; y: number; z: number }>;
+  readonly radius: number;
+  /** Replaces the material's retained environment fallback when supplied. */
+  readonly environmentTexture?: BaseTexture;
+}
+
+export interface PainterlyPlanarReflectionSource {
+  readonly kind: 'planar';
+  readonly texture: BaseTexture;
+  /** Replaces the material's retained environment fallback when supplied. */
+  readonly environmentTexture?: BaseTexture;
+  /** Babylon render targets conventionally need this screen-space Y flip. */
+  readonly flipY?: boolean;
+}
+
+export type PainterlyReflectionSource =
+  | PainterlyEnvironmentReflectionSource
+  | PainterlySphereReflectionSource
+  | PainterlyPlanarReflectionSource;
+
+/**
+ * Switch the reflected image source without recompiling the ShaderMaterial.
+ *
+ * Environment changes become the retained fallback for later sphere/planar
+ * assignments. A sphere or planar source can replace that fallback explicitly
+ * with `environmentTexture`; otherwise it keeps the most recently assigned
+ * environment. Texture ownership remains with the caller.
+ */
+export function setPainterlyReflectionSource(
+  material: ShaderMaterial,
+  source: PainterlyReflectionSource,
+): void {
+  let environmentTexture = painterlyEnvironmentTextures.get(material);
+  if (source.kind === 'environment') {
+    environmentTexture = source.texture;
+  } else if (source.environmentTexture) {
+    environmentTexture = source.environmentTexture;
+  }
+  if (!environmentTexture) {
+    throw new Error(
+      'Painterly reflection materials need an environment cubemap fallback.',
+    );
+  }
+
+  painterlyEnvironmentTextures.set(material, environmentTexture);
+  material.setTexture('uEnvironmentTex', environmentTexture);
+  material.setTexture(
+    'uPlanarReflectionTex',
+    painterlyPlanarReflectionFallbackTexture(material.getScene()),
+  );
+  material.setVector3('uProbeCenter', Vector3.Zero());
+  material.setFloat('uProbeRadius', 0);
+  material.setFloat('uPlanarFlipY', 1);
+
+  if (source.kind === 'sphere') {
+    material.setFloat('uReflectionMode', 1);
+    material.setTexture('uReflectionTex', source.texture);
+    material.setVector3(
+      'uProbeCenter',
+      new Vector3(source.center.x, source.center.y, source.center.z),
+    );
+    material.setFloat('uProbeRadius', Math.max(0, source.radius));
+    return;
+  }
+
+  // In environment and planar modes the cubemap slot is still explicitly
+  // bound. This avoids cross-dimensional sampler aliasing if a driver keeps
+  // an optimized-out source sampler alive while switching variants.
+  material.setTexture('uReflectionTex', environmentTexture);
+  if (source.kind === 'planar') {
+    const size = source.texture.getSize();
+    material.setFloat('uReflectionMode', 2);
+    material.setTexture('uPlanarReflectionTex', source.texture);
+    material.setVector2(
+      'uPlanarTexelSize',
+      new Vector2(
+        1 / Math.max(size.width, 1),
+        1 / Math.max(size.height, 1),
+      ),
+    );
+    material.setFloat('uPlanarFlipY', source.flipY === false ? 0 : 1);
+    return;
+  }
+
+  material.setFloat('uReflectionMode', 0);
+  material.setVector2('uPlanarTexelSize', new Vector2(1, 1));
 }
 
 /**
@@ -1127,6 +1378,11 @@ export type PainterlyAuxiliaryMode = 'full' | 'bloom-source';
 export interface PainterlyReflectionMaterialOptions {
   /** Selects which layers of the shared IBR composite are compiled. */
   surface?: IbrSurfaceKind;
+  /**
+   * Initial spatial reflection source. The positional cubemap argument stays
+   * the environment fallback, preserving legacy factory calls.
+   */
+  reflectionSource?: PainterlyReflectionSource;
   /**
    * Optional UV-mapped albedo. It replaces the solid `baseColor` in the
    * diffuse layer while leaving reflections and specular overlays unchanged.
@@ -1213,6 +1469,12 @@ export function createPainterlyReflectionMaterial(
         'uFresnelEnabled',
         'uFlatReflectivity',
         'uReflectionIntensity',
+        'uReflectionMode',
+        'uProbeCenter',
+        'uProbeRadius',
+        'uPlanarTexelSize',
+        'uViewportTexelSize',
+        'uPlanarFlipY',
         'uSunDir',
         'uAmbientCol',
         'uDiffuseRamp',
@@ -1244,9 +1506,15 @@ export function createPainterlyReflectionMaterial(
         'uLightKuwahara',
         'uLightKuwaharaRadius',
       ],
-      samplers: ['uReflectionTex', 'uBaseColorTex'],
+      samplers: [
+        'uReflectionTex',
+        'uEnvironmentTex',
+        'uPlanarReflectionTex',
+        'uBaseColorTex',
+      ],
       defines,
       needAlphaBlending: transparentBeauty,
+      useClipPlane: null,
     },
   );
   if (transparentBeauty) {
@@ -1254,26 +1522,42 @@ export function createPainterlyReflectionMaterial(
     material.disableDepthWrite = true;
     material.backFaceCulling = false;
   }
-  material.setTexture('uReflectionTex', reflectionTexture);
+  painterlyEnvironmentTextures.set(material, reflectionTexture);
+  setPainterlyReflectionSource(
+    material,
+    options.reflectionSource ?? {
+      kind: 'environment',
+      texture: reflectionTexture,
+    },
+  );
   setPainterlyBaseColorTexture(material, options.baseColorTexture ?? null);
   material.setVector2('uUvScale', new Vector2(1, 1));
   material.setVector2('uUvOffset', Vector2.Zero());
   material.setFloat('uUvRotation', 0);
+  material.setVector2('uViewportTexelSize', new Vector2(1, 1));
   material.setFloat(
     'uObjectId',
     Math.max(0, Math.min(1, options.objectId ?? 0)),
   );
   if (options.frameUniforms) {
+    const viewportTexelSize = new Vector2(1, 1);
     material.onBindObservable.add(() => {
       const effect = material.getEffect();
       if (!effect) return;
       const frame = options.frameUniforms!;
       effect.setVector3('cameraPosition', frame.cameraPosition);
       effect.setFloat('uCssToRenderScale', frame.cssViewport.w);
+      const engine = scene.getEngine();
+      viewportTexelSize.set(
+        1 / Math.max(engine.getRenderWidth(), 1),
+        1 / Math.max(engine.getRenderHeight(), 1),
+      );
+      effect.setVector2('uViewportTexelSize', viewportTexelSize);
     });
   } else {
     // Standalone reflection demo compatibility. The main meadow renderer
     // always supplies one shared FrameUniforms instance.
+    const viewportTexelSize = new Vector2(1, 1);
     scene.onBeforeRenderObservable.add(() => {
       const camera = scene.activeCamera;
       if (camera) {
@@ -1286,6 +1570,11 @@ export function createPainterlyReflectionMaterial(
         engine.getRenderHeight() /
           Math.max(clientRect?.height ?? engine.getRenderHeight(), 1),
       );
+      viewportTexelSize.set(
+        1 / Math.max(engine.getRenderWidth(), 1),
+        1 / Math.max(engine.getRenderHeight(), 1),
+      );
+      material.setVector2('uViewportTexelSize', viewportTexelSize);
     });
   }
   return material;

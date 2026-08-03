@@ -195,7 +195,7 @@ describe('painterly auxiliary MRT contract', () => {
     );
     assert.match(
       materialSource,
-      /samplers: \['uReflectionTex', 'uBaseColorTex']/,
+      /samplers:\s*\[\s*'uReflectionTex',\s*'uEnvironmentTex',\s*'uPlanarReflectionTex',\s*'uBaseColorTex',\s*\]/,
     );
   });
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createDefaultProject } from '../src/project/default-project.js';
 import {
+  BUILTIN_SCENE_OBJECT_IDS,
   runtimeId,
   type ModelAssetId,
   type SceneObjectId,
@@ -9,6 +10,8 @@ import {
 import {
   childObjectIds,
   createModelSceneObject,
+  createTerrainSceneObject,
+  createReflectionProbeSceneObject,
   deleteSceneObjects,
   duplicateSceneObjects,
   groupSceneObjects,
@@ -16,6 +19,7 @@ import {
   reparentSceneObjects,
   sceneDescendantIds,
   ungroupSceneObject,
+  updateReflectionProbeSceneObject,
 } from '../src/project/scene-operations.js';
 import type { ProjectDocument } from '../src/project/types.js';
 import { validateProjectDocument } from '../src/project/validate.js';
@@ -63,6 +67,18 @@ function addModelObject(
 }
 
 describe('scene object operations', () => {
+  it('treats the singleton terrain as a scene object without duplicating its data', () => {
+    const project = createDefaultProject();
+    const terrainId = BUILTIN_SCENE_OBJECT_IDS.terrain;
+    assert.deepEqual(project.scene.objects[terrainId]?.source, { kind: 'terrain' });
+    assert.equal(duplicateSceneObjects(project.scene, [terrainId]).changed, false);
+    assert.equal(deleteSceneObjects(project.scene, [terrainId]).changed, true);
+    const placed = createTerrainSceneObject(project.scene, [5, 2, -3]);
+    assert.deepEqual(placed.selectedIds, [terrainId]);
+    assert.deepEqual(project.scene.objects[terrainId]?.transform.position, [5, 2, -3]);
+    assert.equal(validateProjectDocument(project).ok, true);
+  });
+
   it('groups and ungroups without changing world transforms', () => {
     const project = createDefaultProject();
     const scene = project.scene;
@@ -151,5 +167,101 @@ describe('scene object operations', () => {
       { slot: 0, name: 'Surface', materialId: null },
     ]);
     assert.equal(validateProjectDocument(project).ok, true);
+  });
+
+  it('creates, updates, duplicates, assigns, and safely deletes reflection probes', () => {
+    const project = createDefaultProject();
+    const scene = project.scene;
+    const sphereId = createReflectionProbeSceneObject(
+      scene,
+      {
+        kind: 'reflection-probe',
+        shape: 'sphere',
+        radius: 24,
+        resolution: 256,
+        priority: 3,
+      },
+      'Courtyard probe',
+      [2, 4, 6],
+      ids('courtyard-probe'),
+    ).selectedIds[0]!;
+    const planarId = createReflectionProbeSceneObject(
+      scene,
+      {
+        kind: 'reflection-probe',
+        shape: 'planar',
+        size: [12, 8],
+        resolutionScale: 0.5,
+        priority: 1,
+      },
+      'Hall mirror',
+      [0, 3, -4],
+      ids('hall-mirror'),
+    ).selectedIds[0]!;
+    const consumerId = addModelObject(project, 'reflective-statue', 'Reflective statue');
+    scene.objects[consumerId]!.reflectionSourceId = sphereId;
+
+    assert.deepEqual(scene.objects[sphereId]!.materialSlots, []);
+    assert.deepEqual(scene.objects[planarId]!.materialSlots, []);
+    assert.equal(validateProjectDocument(project).ok, true);
+
+    const duplicate = duplicateSceneObjects(
+      scene,
+      [sphereId, consumerId],
+      ids('courtyard-probe-copy', 'statue-copy'),
+    );
+    const sphereCopyId = duplicate.selectedIds[0]!;
+    const consumerCopyId = duplicate.selectedIds[1]!;
+    assert.deepEqual(scene.objects[sphereCopyId]!.source, scene.objects[sphereId]!.source);
+    assert.equal(scene.objects[consumerCopyId]!.reflectionSourceId, sphereId);
+
+    assert.equal(updateReflectionProbeSceneObject(scene, sphereCopyId, {
+      kind: 'reflection-probe',
+      shape: 'sphere',
+      radius: 48,
+      resolution: 512,
+      priority: 5,
+    }).changed, true);
+    assert.equal(
+      scene.objects[sphereCopyId]!.source.kind === 'reflection-probe' &&
+        scene.objects[sphereCopyId]!.source.shape === 'sphere'
+        ? scene.objects[sphereCopyId]!.source.radius
+        : null,
+      48,
+    );
+
+    deleteSceneObjects(scene, [sphereId]);
+    assert.equal(scene.objects[consumerId]!.reflectionSourceId, null);
+    assert.equal(scene.objects[consumerCopyId]!.reflectionSourceId, null);
+    assert.equal(validateProjectDocument(project).ok, true);
+  });
+
+  it('rejects invalid probe settings and reflection overrides', () => {
+    const project = createDefaultProject();
+    const scene = project.scene;
+    const invalidCreate = createReflectionProbeSceneObject(
+      scene,
+      {
+        kind: 'reflection-probe',
+        shape: 'sphere',
+        radius: 0,
+        resolution: 256,
+        priority: 0,
+      },
+      'Invalid',
+      [0, 0, 0],
+      ids('invalid-probe'),
+    );
+    assert.equal(invalidCreate.changed, false);
+
+    const consumerId = addModelObject(project, 'bad-reflection', 'Bad reflection');
+    scene.objects[consumerId]!.reflectionSourceId = consumerId;
+    const validation = validateProjectDocument(project);
+    assert.equal(validation.ok, false);
+    if (!validation.ok) {
+      assert.ok(validation.issues.some((issue) =>
+        issue.includes('reflectionSourceId must reference a reflection probe')
+      ));
+    }
   });
 });

@@ -12,6 +12,7 @@ import type { CameraId } from '../project/ids.js';
 import type { ProjectCamerasV1 } from '../project/types.js';
 import Icon from './Icon.svelte';
 type ToolPanel = 'camera' | 'preview' | 'debug';
+type TransformTool = 'select' | 'move' | 'rotate' | 'scale';
 
 export let diagnostics: PainterlyShaderDiagnostics;
 export let debugView: TerrainDebugView;
@@ -39,6 +40,9 @@ export let onPreviewNormalDebug: (mode: TerrainPreviewState['normalDebugMode']) 
 export let onRunProfiler: () => void;
 export let onToggleSoak: () => void;
 export let onCopySoak: () => void;
+export let toolMode: TransformTool = 'select';
+export let transformToolsEnabled = false;
+export let onTransformTool: (tool: TransformTool) => void;
 export let cameras: ProjectCamerasV1;
 export let videoLabel = 'Export video';
 export let onCameraCreate: () => void;
@@ -101,6 +105,50 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
 <div class="viewport-tools" role="presentation" on:pointerdown={(event) => event.stopPropagation()}>
   <nav class="viewport-tool-rail" aria-label="Viewport tools">
     <button
+      class:active={toolMode === 'select'}
+      class="tool-icon"
+      aria-label="Select tool"
+      aria-pressed={toolMode === 'select'}
+      title="Select (Escape)"
+      on:click={() => onTransformTool('select')}
+    >
+      <Icon name="cursor" />
+    </button>
+    <button
+      class:active={toolMode === 'move'}
+      class="tool-icon"
+      aria-label="Move tool"
+      aria-pressed={toolMode === 'move'}
+      disabled={!transformToolsEnabled}
+      title="Move (W)"
+      on:click={() => onTransformTool('move')}
+    >
+      <Icon name="move" />
+    </button>
+    <button
+      class:active={toolMode === 'rotate'}
+      class="tool-icon"
+      aria-label="Rotate tool"
+      aria-pressed={toolMode === 'rotate'}
+      disabled={!transformToolsEnabled}
+      title="Rotate (E)"
+      on:click={() => onTransformTool('rotate')}
+    >
+      <Icon name="rotate" />
+    </button>
+    <button
+      class:active={toolMode === 'scale'}
+      class="tool-icon"
+      aria-label="Scale tool"
+      aria-pressed={toolMode === 'scale'}
+      disabled={!transformToolsEnabled}
+      title="Scale (R) · includes XY, XZ, and YZ handles"
+      on:click={() => onTransformTool('scale')}
+    >
+      <Icon name="scale" />
+    </button>
+    <span class="tool-divider" aria-hidden="true"></span>
+    <button
       class="tool-icon"
       data-start-tour
       aria-label="Start Illustration Meadow tour"
@@ -152,6 +200,15 @@ function showcaseEffectsDebugLabel(view: ShowcaseEffectsDebugView): string {
         <button class="icon-button compact" title="Close" aria-label="Close camera tools" on:click={() => (activePanel = null)}><Icon name="close" size="var(--ui-icon-sm)" /></button>
       </header>
       <div class="tool-panel-content">
+        <section>
+          <h3>Navigation</h3>
+          <dl class="camera-controls">
+            <div><dt>Orbit</dt><dd>Left-drag</dd></div>
+            <div><dt>Pan</dt><dd>Middle-drag or Shift+drag</dd></div>
+            <div><dt>Fly</dt><dd>Hold RMB + WASD / QE</dd></div>
+            <div><dt>Focus</dt><dd><kbd>F</kbd> selection · <kbd>Home</kbd> all</dd></div>
+          </dl>
+        </section>
         <section>
           <h3>Presets</h3>
           <div class="camera-preset-grid" aria-label="Camera presets">

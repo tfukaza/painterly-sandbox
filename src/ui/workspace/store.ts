@@ -4,12 +4,11 @@ import type {
   ScatterAssetId,
   SceneObjectId,
 } from '../../project/ids.js';
+import { BUILTIN_SCENE_OBJECT_IDS } from '../../project/ids.js';
 
-export const TERRAIN_SELECTION_ID = 'terrain:main' as const;
+export const TERRAIN_SELECTION_ID = BUILTIN_SCENE_OBJECT_IDS.terrain;
 
-export type WorkspaceSelectionId =
-  | SceneObjectId
-  | typeof TERRAIN_SELECTION_ID;
+export type WorkspaceSelectionId = SceneObjectId;
 export type SelectionIntent = 'replace' | 'extend' | 'toggle';
 export type AuthoringWorkspace =
   | 'build'

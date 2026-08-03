@@ -14,9 +14,9 @@ import type {
   WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 9 as const;
-export const PROJECT_SCENE_VERSION = 4 as const;
-export const PROJECT_TERRAIN_VERSION = 2 as const;
+export const PROJECT_DOCUMENT_VERSION = 13 as const;
+export const PROJECT_SCENE_VERSION = 6 as const;
+export const PROJECT_TERRAIN_VERSION = 3 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;
 export const PROJECT_MATERIALS_VERSION = 3 as const;
 export const PROJECT_TEXTURES_VERSION = 1 as const;
@@ -57,12 +57,38 @@ export interface ProjectMaterialSlotV1 {
   materialId: MaterialAssetId | null;
 }
 
+export const REFLECTION_PROBE_RESOLUTIONS = [128, 256, 512] as const;
+export type ReflectionProbeResolution =
+  (typeof REFLECTION_PROBE_RESOLUTIONS)[number];
+
+export const PLANAR_REFLECTION_RESOLUTION_SCALES = [0.25, 0.5, 1] as const;
+export type PlanarReflectionResolutionScale =
+  (typeof PLANAR_REFLECTION_RESOLUTION_SCALES)[number];
+
+export type ProjectReflectionProbeSourceV1 =
+  | {
+      kind: 'reflection-probe';
+      shape: 'sphere';
+      radius: number;
+      resolution: ReflectionProbeResolution;
+      priority: number;
+    }
+  | {
+      kind: 'reflection-probe';
+      shape: 'planar';
+      size: [number, number];
+      resolutionScale: PlanarReflectionResolutionScale;
+      priority: number;
+    };
+
 export type ProjectPlaceableSceneSourceV1 =
   | { kind: 'builtin'; builtin: BuiltinSceneObjectKind }
   | { kind: 'model'; assetId: ModelAssetId };
 
 export type ProjectSceneObjectSourceV1 =
   | ProjectPlaceableSceneSourceV1
+  | ProjectReflectionProbeSourceV1
+  | { kind: 'terrain' }
   | { kind: 'group' };
 
 export interface ProjectSceneObjectV1 {
@@ -73,6 +99,8 @@ export interface ProjectSceneObjectV1 {
   order: number;
   visible: boolean;
   source: ProjectSceneObjectSourceV1;
+  /** null selects the best containing spherical reflection probe automatically. */
+  reflectionSourceId: SceneObjectId | null;
   /**
    * Scene transforms are world-space. Hierarchy is an authoring relationship;
    * reparenting therefore preserves the rendered pose without matrix baking.
@@ -103,7 +131,10 @@ export interface ProjectTerrainV1 {
     name: string;
     color: string;
     textureId: TextureAssetId | null;
-    uvScale: number;
+    /** World-space size of one texture repeat, in meters. */
+    tileSize: number;
+    /** Optional particle family controlled by this persisted paint mask. */
+    purpose: 'surface' | 'grass' | 'shrubs';
   }>;
   /** One byte per height sample for every layer; weights are normalized at render time. */
   splatMaps: Record<string, string>;

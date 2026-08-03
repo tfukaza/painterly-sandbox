@@ -156,7 +156,7 @@ describe('project store and history', () => {
           project.scene = scene;
         },
         mutate: (scene) => {
-          scene.objects['object:editor-cube']!.visible = true;
+          scene.objects['object:default-cube']!.visible = true;
         },
       }),
       true,
@@ -181,12 +181,12 @@ describe('project store and history', () => {
       initialFieldSize,
     );
     assert.equal(
-      store.current().scene.objects['object:editor-cube']!.visible,
+      store.current().scene.objects['object:default-cube']!.visible,
       true,
     );
     assert.equal(store.undo(), true);
     assert.equal(
-      store.current().scene.objects['object:editor-cube']!.visible,
+      store.current().scene.objects['object:default-cube']!.visible,
       false,
     );
     store.dispose();
@@ -194,8 +194,14 @@ describe('project store and history', () => {
 });
 
 describe('project compatibility adapters', () => {
-  it('round-trips the lightweight editor-cube state', () => {
+  it('round-trips the legacy lightweight editor-cube compatibility state', () => {
     const project = createDefaultProject({ id: PROJECT_ID });
+    const defaultCube = project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube]!;
+    delete project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.defaultCube];
+    defaultCube.id = BUILTIN_SCENE_OBJECT_IDS.editorCube;
+    defaultCube.source = { kind: 'builtin', builtin: 'editor-cube' };
+    project.scene.objects[BUILTIN_SCENE_OBJECT_IDS.editorCube] = defaultCube;
+    project.scene.rootObjectIds = [BUILTIN_SCENE_OBJECT_IDS.editorCube];
     const world = createDefaultWorldEditorState();
     world.cube.visible = true;
     world.cube.position = [8, 9, 10];
@@ -230,7 +236,9 @@ describe('project bootstrap', () => {
     assert.equal(result.persistenceBlocked, false);
     assert.equal(selectActiveGraph(result.project).nextId, graph.nextId);
     assert.deepEqual(Object.keys(result.project.scene.objects), [
-      BUILTIN_SCENE_OBJECT_IDS.editorCube,
+      BUILTIN_SCENE_OBJECT_IDS.terrain,
+      BUILTIN_SCENE_OBJECT_IDS.defaultCube,
+      BUILTIN_SCENE_OBJECT_IDS.defaultReflectionProbe,
     ]);
     assert.deepEqual(result.project.models.assets, {});
     assert.ok(storage.getItem(PROJECT_RECOVERY_STORAGE_KEY));

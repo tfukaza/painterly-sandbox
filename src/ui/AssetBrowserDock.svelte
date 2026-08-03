@@ -1,4 +1,5 @@
 <script lang="ts">
+import { onMount } from 'svelte';
 import type {
   AssetFolderId,
   MaterialAssetId,
@@ -16,12 +17,24 @@ import type {
   ProjectScatterV1,
   ProjectTexturesV1,
 } from '../project/types.js';
-import { assetFolderAncestors, assetFolderId, assetFolderIsEmpty, orderedAssetFolders } from '../project/asset-library.js';
+import {
+  assetFolderAncestors,
+  assetFolderId,
+  assetFolderIsEmpty,
+  orderedAssetFolders,
+  type AssetLibraryItemReference,
+} from '../project/asset-library.js';
 import type { ProjectAssetReferenceIndex } from '../project/references.js';
 import { BUILTIN_MESH_DESCRIPTORS } from '../project/builtin-meshes.js';
 import { IBR_SURFACE_DESCRIPTORS } from '../materials/ibr/presets.js';
 import { IBR_SURFACE_KINDS, type IbrSurfaceKind } from '../materials/ibr/types.js';
 import Icon, { type IconName } from './Icon.svelte';
+import {
+  projectAssetIdFromDragPayload,
+  readProjectAssetDrag,
+  writeProjectAssetDrag,
+  type ProjectAssetDragPayload,
+} from './assets/drag.js';
 
 type AssetCategory = 'all' | 'models' | 'materials' | 'textures' | 'particles' | 'builtins';
 type AssetScope = AssetCategory | AssetFolderId;
@@ -34,6 +47,10 @@ type AssetContextTarget =
   | { kind: 'particles'; id: ScatterAssetId; name: string }
   | { kind: 'builtin'; id: BuiltinPrimitiveMeshKind; name: string };
 type RenameTarget = Exclude<AssetContextTarget, { kind: 'builtin' }>;
+type FolderTarget = { kind: 'folder'; id: AssetFolderId; name: string };
+type BrowserItem = AssetContextTarget | FolderTarget;
+type PersistentBrowserItem = RenameTarget | FolderTarget;
+type AssetViewMode = 'grid' | 'list';
 
 export let scene: ProjectSceneV1;
 export let models: ProjectModelsV1;
@@ -51,6 +68,7 @@ export let onAddModel: (assetId: ModelAssetId) => void;
 export let onQuickAddModel: (assetId: ModelAssetId) => void;
 export let onAddBuiltinMesh: (kind: BuiltinPrimitiveMeshKind) => void;
 export let onQuickAddBuiltinMesh: (kind: BuiltinPrimitiveMeshKind) => void;
+export let onAddTerrain: () => void;
 export let onDeleteModel: (assetId: ModelAssetId) => void;
 export let onRenameModel: (assetId: ModelAssetId, name: string) => void;
 export let onCreateMaterial: (kind: IbrSurfaceKind, folderId: AssetFolderId | null) => void;
@@ -68,13 +86,21 @@ export let onRenameParticles: (assetId: ScatterAssetId, name: string) => void;
 export let onDeleteParticles: (assetId: ScatterAssetId) => void;
 export let onCreateFolder: (name: string, parentId: AssetFolderId | null) => AssetFolderId | null;
 export let onRenameFolder: (id: AssetFolderId, name: string) => void;
-export let onDeleteFolder: (id: AssetFolderId) => void;
 export let onMoveAsset: (assetId: ProjectAssetId, folderId: AssetFolderId | null) => void;
+export let onMoveFolder: (id: AssetFolderId, parentId: AssetFolderId | null) => void;
+export let onMoveItems: (items: readonly AssetLibraryItemReference[], folderId: AssetFolderId | null) => void;
+export let onDuplicateItems: (items: readonly AssetLibraryItemReference[], folderId: AssetFolderId | null) => void;
+export let onDeleteItems: (items: readonly AssetLibraryItemReference[]) => void;
 
 let scope: AssetScope = 'all';
 let query = '';
-let selectedAssetKey = '';
-let draggedAssetId: ProjectAssetId | null = null;
+let selectedItems: BrowserItem[] = [];
+let selectionAnchorKey = '';
+let assetBrowserDock: HTMLElement;
+let assetCanvas: HTMLElement;
+let draggedPayload: ProjectAssetDragPayload | null = null;
+let draggedItems: AssetLibraryItemReference[] = [];
+let dropFolderId: AssetFolderId | 'root' | null = null;
 let addMenuOpen = false;
 let addPanel: AddPanel = 'root';
 let addButton: HTMLButtonElement;
@@ -83,14 +109,19 @@ let contextTarget: AssetContextTarget | null = null;
 let contextPanel: ContextPanel = 'actions';
 let contextMenuPosition = { x: 0, y: 0 };
 let folderContextId: AssetFolderId | null = null;
+let folderContextPanel: ContextPanel = 'actions';
 let folderMenuPosition = { x: 0, y: 0 };
 let folderDialogMode: 'create' | 'rename' | null = null;
 let folderDialogId: AssetFolderId | null = null;
 let folderDraft = '';
 let folderInput: HTMLInputElement;
-let renameTarget: RenameTarget | null = null;
-let renameDraft = '';
-let renameInput: HTMLInputElement;
+let inlineRenameTarget: PersistentBrowserItem | null = null;
+let inlineRenameDraft = '';
+let inlineRenameInput: HTMLInputElement;
+let clipboard: { mode: 'cut' | 'copy'; items: AssetLibraryItemReference[] } | null = null;
+let viewMode: AssetViewMode = 'grid';
+
+const ASSET_VIEW_STORAGE_KEY = 'painterly-sandbox:asset-browser-view:v1';
 
 const categories: { id: AssetCategory; label: string; icon: IconName }[] = [
   { id: 'all', label: 'All assets', icon: 'folder-open' },
@@ -129,11 +160,40 @@ $: builtinMeshes = primitiveKinds.filter((kind) =>
   (scope === 'all' || scope === 'models' || scope === 'builtins') &&
   BUILTIN_MESH_DESCRIPTORS[kind].name.toLocaleLowerCase().includes(normalizedQuery),
 );
+$: visibleItems = [
+  ...visibleFolders.map((folder): BrowserItem => ({ kind: 'folder', id: folder.id, name: folder.name })),
+  ...builtinMeshes.map((kind): BrowserItem => ({ kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name })),
+  ...modelAssets.map((asset): BrowserItem => ({ kind: 'model', id: asset.id, name: asset.name })),
+  ...materialAssets.map((asset): BrowserItem => ({ kind: 'material', id: asset.id, name: asset.name })),
+  ...textureAssets.map((asset): BrowserItem => ({ kind: 'texture', id: asset.id, name: asset.name })),
+  ...particleAssets.map((asset): BrowserItem => ({ kind: 'particles', id: asset.id, name: asset.name })),
+];
 $: resultCount = visibleFolders.length + modelAssets.length + materialAssets.length +
   textureAssets.length + particleAssets.length + builtinMeshes.length;
 $: scopeLabel = activeFolderId
   ? assetLibrary.folders[activeFolderId]?.name ?? 'Folder'
   : categories.find((item) => item.id === scope)?.label ?? 'Assets';
+$: selectedKeySet = new Set(selectedItems.map(itemKey));
+$: primarySelection = selectedItems.at(-1) ?? null;
+$: selectedTarget = primarySelection && primarySelection.kind !== 'folder'
+  ? primarySelection as AssetContextTarget
+  : null;
+$: selectedFolderId = primarySelection?.kind === 'folder' ? primarySelection.id : null;
+$: persistentSelection = selectedItems
+  .map(itemReference)
+  .filter((item): item is AssetLibraryItemReference => item !== null);
+$: clipboardCutKeys = new Set(
+  clipboard?.mode === 'cut' ? clipboard.items.map(referenceKey) : [],
+);
+
+onMount(() => {
+  try {
+    const stored = localStorage.getItem(ASSET_VIEW_STORAGE_KEY);
+    if (stored === 'grid' || stored === 'list') viewMode = stored;
+  } catch {
+    // Workspace preferences are optional when storage is unavailable.
+  }
+});
 
 function assetVisible(
   category: Exclude<AssetCategory, 'all' | 'builtins'>,
@@ -194,7 +254,84 @@ function materialSurfaceLabel(asset: ProjectMaterialsV1['assets'][string]): stri
 
 function selectScope(next: AssetScope): void {
   scope = next;
-  selectedAssetKey = '';
+  clearSelection();
+  window.setTimeout(() => {
+    if (assetCanvas) {
+      assetCanvas.scrollTop = 0;
+      assetCanvas.scrollLeft = 0;
+    }
+  });
+}
+
+function itemKey(item: BrowserItem): string {
+  return `${item.kind}:${item.id}`;
+}
+
+function itemReference(item: BrowserItem): AssetLibraryItemReference | null {
+  if (item.kind === 'builtin') return null;
+  if (item.kind === 'folder') return { kind: 'folder', id: item.id };
+  return { kind: 'asset', id: item.id as ProjectAssetId };
+}
+
+function referenceKey(item: AssetLibraryItemReference): string {
+  if (item.kind === 'folder') return `folder:${item.id}`;
+  const kind = item.id.startsWith('scatter:') ? 'particles' : item.id.slice(0, item.id.indexOf(':'));
+  return `${kind}:${item.id}`;
+}
+
+function clearSelection(): void {
+  selectedItems = [];
+  selectionAnchorKey = '';
+}
+
+function selectItem(target: BrowserItem, event?: MouseEvent): void {
+  const key = itemKey(target);
+  const toggle = Boolean(event?.metaKey || event?.ctrlKey);
+  if (event?.shiftKey && selectionAnchorKey) {
+    const anchorIndex = visibleItems.findIndex((item) => itemKey(item) === selectionAnchorKey);
+    const targetIndex = visibleItems.findIndex((item) => itemKey(item) === key);
+    if (anchorIndex >= 0 && targetIndex >= 0) {
+      const [start, end] = anchorIndex <= targetIndex
+        ? [anchorIndex, targetIndex]
+        : [targetIndex, anchorIndex];
+      const range = visibleItems.slice(start, end + 1);
+      if (toggle) {
+        const selected = new Map(selectedItems.map((item) => [itemKey(item), item]));
+        for (const item of range) selected.set(itemKey(item), item);
+        selectedItems = [...selected.values()];
+      } else selectedItems = range;
+      return;
+    }
+  }
+
+  if (toggle) {
+    const alreadySelected = selectedItems.some((item) => itemKey(item) === key);
+    selectedItems = alreadySelected
+      ? selectedItems.filter((item) => itemKey(item) !== key)
+      : [...selectedItems, target];
+  } else selectedItems = [target];
+  selectionAnchorKey = key;
+}
+
+function selectAsset(target: AssetContextTarget, event?: MouseEvent): void {
+  selectItem(target, event);
+}
+
+function selectFolder(id: AssetFolderId, event?: MouseEvent): void {
+  selectItem({ kind: 'folder', id, name: assetLibrary.folders[id]?.name ?? 'Folder' }, event);
+}
+
+function isSelected(item: BrowserItem): boolean {
+  return selectedKeySet.has(itemKey(item));
+}
+
+function setViewMode(next: AssetViewMode): void {
+  viewMode = next;
+  try {
+    localStorage.setItem(ASSET_VIEW_STORAGE_KEY, next);
+  } catch {
+    // The toggle still works for this session when storage is unavailable.
+  }
 }
 
 function toggleAddMenu(): void {
@@ -255,42 +392,55 @@ function submitFolderDialog(): void {
   folderDialogId = null;
 }
 
-function openRenameDialog(target: RenameTarget): void {
+function startInlineRename(target: PersistentBrowserItem): void {
   closeContext();
-  renameTarget = target;
-  renameDraft = target.name;
+  folderContextId = null;
+  inlineRenameTarget = target;
+  inlineRenameDraft = target.name;
   window.setTimeout(() => {
-    renameInput?.focus();
-    renameInput?.select();
+    inlineRenameInput?.focus();
+    inlineRenameInput?.select();
   });
 }
 
-function submitRenameDialog(): void {
-  const target = renameTarget;
-  const name = renameDraft.trim();
+function commitInlineRename(): void {
+  const target = inlineRenameTarget;
+  const name = inlineRenameDraft.trim();
   if (!target || !name) return;
-  if (target.kind === 'model') onRenameModel(target.id, name);
+  if (target.kind === 'folder') onRenameFolder(target.id, name);
+  else if (target.kind === 'model') onRenameModel(target.id, name);
   else if (target.kind === 'material') onRenameMaterial(target.id, name);
   else if (target.kind === 'texture') onRenameTexture(target.id, name);
   else onRenameParticles(target.id, name);
-  renameTarget = null;
+  selectedItems = selectedItems.map((item) =>
+    itemKey(item) === itemKey(target) ? { ...item, name } as BrowserItem : item,
+  );
+  inlineRenameTarget = null;
 }
 
-function renameTargetLabel(target: RenameTarget): string {
-  if (target.kind === 'model') return 'model';
-  if (target.kind === 'material') return 'material';
-  if (target.kind === 'texture') return 'texture';
-  return 'particle system';
+function cancelInlineRename(): void {
+  inlineRenameTarget = null;
+}
+
+function handleInlineRenameKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    commitInlineRename();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelInlineRename();
+  }
 }
 
 function openAssetContext(event: MouseEvent, target: AssetContextTarget): void {
   event.preventDefault();
-  selectedAssetKey = `${target.kind}:${target.id}`;
+  event.stopPropagation();
+  if (!isSelected(target)) selectAsset(target);
   contextTarget = target;
   contextPanel = 'actions';
   contextMenuPosition = {
     x: Math.max(8, Math.min(event.clientX, window.innerWidth - 250)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 300)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 430)),
   };
   addMenuOpen = false;
   folderContextId = null;
@@ -298,10 +448,14 @@ function openAssetContext(event: MouseEvent, target: AssetContextTarget): void {
 
 function openFolderContext(event: MouseEvent, id: AssetFolderId): void {
   event.preventDefault();
+  event.stopPropagation();
+  const target: FolderTarget = { kind: 'folder', id, name: assetLibrary.folders[id]?.name ?? 'Folder' };
+  if (!isSelected(target)) selectItem(target);
   folderContextId = id;
+  folderContextPanel = 'actions';
   folderMenuPosition = {
     x: Math.max(8, Math.min(event.clientX, window.innerWidth - 210)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 150)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 320)),
   };
   addMenuOpen = false;
   contextTarget = null;
@@ -312,29 +466,84 @@ function closeContext(): void {
   contextPanel = 'actions';
 }
 
-function beginDrag(event: DragEvent, assetId: ProjectAssetId): void {
-  draggedAssetId = assetId;
-  event.dataTransfer?.setData('text/plain', assetId);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+function openBrowserContext(event: MouseEvent): void {
+  if (event.target !== event.currentTarget) return;
+  event.preventDefault();
+  clearSelection();
+  addPanel = 'root';
+  addMenuPosition = {
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 286)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 300)),
+  };
+  addMenuOpen = true;
+  contextTarget = null;
+  folderContextId = null;
 }
 
-function allowFolderDrop(event: DragEvent): void {
-  if (!draggedAssetId) return;
+function handleCanvasClick(event: MouseEvent): void {
+  if (event.target === event.currentTarget) clearSelection();
+}
+
+function beginDrag(event: DragEvent, payload: ProjectAssetDragPayload, target?: BrowserItem): void {
+  event.stopPropagation();
+  draggedPayload = payload;
+  const targetReference = target ? itemReference(target) : null;
+  draggedItems = target && isSelected(target)
+    ? persistentSelection
+    : targetReference ? [targetReference] : [];
+  if (event.dataTransfer) writeProjectAssetDrag(event.dataTransfer, payload);
+}
+
+function endDrag(): void {
+  draggedPayload = null;
+  draggedItems = [];
+  dropFolderId = null;
+}
+
+function allowFolderDrop(event: DragEvent, folderId: AssetFolderId | null): void {
+  const payload = draggedPayload;
+  if ((!payload || payload.kind === 'builtin') && !draggedItems.length) return;
+  const items = draggedItems.length
+    ? draggedItems
+    : payload?.kind === 'folder'
+      ? [{ kind: 'folder', id: payload.folderId } as AssetLibraryItemReference]
+      : payload
+        ? (() => {
+            const assetId = projectAssetIdFromDragPayload(payload);
+            return assetId ? [{ kind: 'asset', id: assetId } as AssetLibraryItemReference] : [];
+          })()
+        : [];
+  if (!canMoveSelectionTo(folderId, items)) return;
   event.preventDefault();
+  event.stopPropagation();
+  dropFolderId = folderId ?? 'root';
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
 }
 
 function dropIntoFolder(event: DragEvent, folderId: AssetFolderId | null): void {
   event.preventDefault();
-  const assetId = draggedAssetId ?? event.dataTransfer?.getData('text/plain') as ProjectAssetId;
-  draggedAssetId = null;
-  if (assetId) onMoveAsset(assetId, folderId);
+  event.stopPropagation();
+  const payload = draggedPayload ?? readProjectAssetDrag(event.dataTransfer);
+  const batch = draggedItems;
+  endDrag();
+  if (batch.length) {
+    onMoveItems(batch, folderId);
+    return;
+  }
+  if (!payload || payload.kind === 'builtin') return;
+  if (payload.kind === 'folder') onMoveFolder(payload.folderId, folderId);
+  else {
+    const assetId = projectAssetIdFromDragPayload(payload);
+    if (assetId) onMoveAsset(assetId, folderId);
+  }
 }
 
 function moveContextAsset(folderId: AssetFolderId | null): void {
-  if (contextTarget && contextTarget.kind !== 'builtin')
-    onMoveAsset(contextTarget.id as ProjectAssetId, folderId);
+  if (persistentSelection.length && canMoveSelectionTo(folderId))
+    onMoveItems(persistentSelection, folderId);
   closeContext();
+  folderContextId = null;
+  folderContextPanel = 'actions';
 }
 
 function contextUsageCount(): number {
@@ -345,11 +554,179 @@ function contextUsageCount(): number {
   return 0;
 }
 
+function selectedUsageCount(target: AssetContextTarget): number {
+  if (target.kind === 'model') return modelUsageCount(target.id);
+  if (target.kind === 'material') return materialUsageCount(target.id);
+  if (target.kind === 'texture') return textureUsageCount(target.id);
+  if (target.kind === 'particles') return particleUsageCount(target.id);
+  return 0;
+}
+
+function selectedCanDelete(target: AssetContextTarget): boolean {
+  if (target.kind === 'builtin') return false;
+  if (selectedUsageCount(target) > 0) return false;
+  if (target.kind === 'material') return Object.keys(materials.assets).length > 1;
+  if (target.kind === 'particles') return Object.keys(scatter.assets).length > 1;
+  return true;
+}
+
+function selectedDeleteReason(target: AssetContextTarget): string {
+  if (target.kind === 'builtin') return 'Built-in assets cannot be deleted';
+  const usage = selectedUsageCount(target);
+  if (usage > 0) return `${target.name} is currently in use`;
+  if (target.kind === 'material' && Object.keys(materials.assets).length <= 1)
+    return 'Keep at least one material';
+  if (target.kind === 'particles' && Object.keys(scatter.assets).length <= 1)
+    return 'Keep at least one particle system';
+  return `Delete ${target.name}`;
+}
+
+function selectionCanDelete(): boolean {
+  if (!persistentSelection.length || persistentSelection.length !== selectedItems.length) return false;
+  const selectedMaterialCount = selectedItems.filter((item) => item.kind === 'material').length;
+  const selectedParticleCount = selectedItems.filter((item) => item.kind === 'particles').length;
+  if (Object.keys(materials.assets).length - selectedMaterialCount < 1) return false;
+  if (Object.keys(scatter.assets).length - selectedParticleCount < 1) return false;
+  return selectedItems.every((item) =>
+    item.kind === 'folder'
+      ? assetFolderIsEmpty(assetLibrary, item.id)
+      : item.kind !== 'builtin' && selectedUsageCount(item) === 0,
+  );
+}
+
+function selectionDeleteReason(): string {
+  if (!selectedItems.length) return 'Select assets to delete';
+  if (selectedItems.length === 1) {
+    const item = selectedItems[0]!;
+    if (item.kind === 'folder')
+      return assetFolderIsEmpty(assetLibrary, item.id) ? `Delete ${item.name}` : 'Folder must be empty';
+    return selectedDeleteReason(item);
+  }
+  if (selectedItems.some((item) => item.kind === 'builtin')) return 'Built-in assets cannot be deleted';
+  if (selectedItems.some((item) => item.kind === 'folder' && !assetFolderIsEmpty(assetLibrary, item.id)))
+    return 'Folders must be empty before deletion';
+  if (selectedItems.some((item) => item.kind !== 'folder' && selectedUsageCount(item) > 0))
+    return 'One or more selected assets are in use';
+  const selectedMaterialCount = selectedItems.filter((item) => item.kind === 'material').length;
+  if (Object.keys(materials.assets).length - selectedMaterialCount < 1) return 'Keep at least one material';
+  const selectedParticleCount = selectedItems.filter((item) => item.kind === 'particles').length;
+  if (Object.keys(scatter.assets).length - selectedParticleCount < 1) return 'Keep at least one particle system';
+  return `Delete ${selectedItems.length} selected ${selectedItems.length === 1 ? 'item' : 'items'}`;
+}
+
+function deleteSelection(): void {
+  if (!selectionCanDelete()) return;
+  onDeleteItems(persistentSelection);
+  clearSelection();
+  closeContext();
+  folderContextId = null;
+}
+
+function renameSelectedAsset(): void {
+  if (selectedItems.length !== 1 || !primarySelection || primarySelection.kind === 'builtin') return;
+  startInlineRename(primarySelection as PersistentBrowserItem);
+}
+
+function copySelection(mode: 'cut' | 'copy'): void {
+  if (!persistentSelection.length) return;
+  clipboard = { mode, items: [...persistentSelection] };
+  closeContext();
+  folderContextId = null;
+}
+
+function pasteClipboard(): void {
+  if (!clipboard?.items.length) return;
+  pasteClipboardInto(activeFolderId);
+}
+
+function pasteClipboardInto(destinationId: AssetFolderId | null): void {
+  if (!clipboard?.items.length) return;
+  if (clipboard.mode === 'cut') {
+    if (!canMoveSelectionTo(destinationId, clipboard.items)) return;
+    onMoveItems(clipboard.items, destinationId);
+    clipboard = null;
+  } else onDuplicateItems(clipboard.items, destinationId);
+  clearSelection();
+  folderContextId = null;
+}
+
+function canMoveSelectionTo(
+  destinationId: AssetFolderId | null,
+  items: readonly AssetLibraryItemReference[] = persistentSelection,
+): boolean {
+  if (!destinationId) return true;
+  const destinationAncestors = new Set(
+    assetFolderAncestors(assetLibrary, destinationId).map((folder) => folder.id),
+  );
+  return !items.some((item) =>
+    item.kind === 'folder' && (item.id === destinationId || destinationAncestors.has(item.id)),
+  );
+}
+
+function renameContextFolder(): void {
+  if (!folderContextId) return;
+  const folder = assetLibrary.folders[folderContextId];
+  if (!folder) return;
+  if (visibleItems.some((item) => item.kind === 'folder' && item.id === folder.id))
+    startInlineRename({ kind: 'folder', id: folder.id, name: folder.name });
+  else openFolderDialog('rename', folder.id);
+}
+
+function openSelectedAsset(): void {
+  if (selectedItems.length !== 1) return;
+  const target = selectedTarget;
+  if (selectedFolderId) {
+    selectScope(selectedFolderId);
+    return;
+  }
+  if (!target) return;
+  if (target.kind === 'model') onQuickAddModel(target.id);
+  else if (target.kind === 'builtin') onQuickAddBuiltinMesh(target.id);
+  else if (target.kind === 'material') onOpenMaterial(target.id);
+  else if (target.kind === 'particles') onOpenParticles(target.id);
+}
+
+function handleBrowserKeydown(event: KeyboardEvent): void {
+  const element = event.target instanceof HTMLElement ? event.target : null;
+  if (element?.matches('input, select, textarea')) return;
+  const command = event.metaKey || event.ctrlKey;
+  if (command && event.key.toLocaleLowerCase() === 'a') {
+    event.preventDefault();
+    event.stopPropagation();
+    selectedItems = [...visibleItems];
+    selectionAnchorKey = selectedItems.length ? itemKey(selectedItems[0]!) : '';
+  } else if (command && event.key.toLocaleLowerCase() === 'c') {
+    event.preventDefault();
+    event.stopPropagation();
+    copySelection('copy');
+  } else if (command && event.key.toLocaleLowerCase() === 'x') {
+    event.preventDefault();
+    event.stopPropagation();
+    copySelection('cut');
+  } else if (command && event.key.toLocaleLowerCase() === 'v') {
+    event.preventDefault();
+    event.stopPropagation();
+    pasteClipboard();
+  } else if (event.key === 'Enter' && selectedItems.length === 1) {
+    event.preventDefault();
+    event.stopPropagation();
+    openSelectedAsset();
+  } else if (event.key === 'F2') {
+    event.preventDefault();
+    event.stopPropagation();
+    renameSelectedAsset();
+  } else if ((event.key === 'Delete' || event.key === 'Backspace') && selectedItems.length) {
+    event.preventDefault();
+    event.stopPropagation();
+    deleteSelection();
+  }
+}
+
 function runContextAction(action: 'place' | 'quick-add' | 'open' | 'duplicate' | 'activate' | 'rename' | 'delete'): void {
   const target = contextTarget;
   if (!target) return;
   if (action === 'rename' && target.kind !== 'builtin') {
-    openRenameDialog(target);
+    startInlineRename(target);
     return;
   }
   if (target.kind === 'model') {
@@ -396,8 +773,12 @@ function handleWindowPointerDown(event: PointerEvent): void {
 }
 
 function handleWindowKeydown(event: KeyboardEvent): void {
+  if (event.target instanceof Node && assetBrowserDock?.contains(event.target)) {
+    handleBrowserKeydown(event);
+    if (event.defaultPrevented) return;
+  }
   if (event.key !== 'Escape') return;
-  if (renameTarget) renameTarget = null;
+  if (inlineRenameTarget) cancelInlineRename();
   else if (folderDialogMode) folderDialogMode = null;
   else if (contextTarget) closeContext();
   else if (folderContextId) folderContextId = null;
@@ -410,7 +791,7 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 
 <svelte:window on:pointerdown={handleWindowPointerDown} on:keydown={handleWindowKeydown} />
 
-<aside class:collapsed class="asset-browser-dock" aria-label="Project assets" style={`--asset-browser-height: ${height}px`}>
+<aside bind:this={assetBrowserDock} class:collapsed class="asset-browser-dock" aria-label="Project assets" style={`--asset-browser-height: ${height}px`}>
   <button class="asset-browser-resizer" aria-label="Resize project assets" on:pointerdown={startResize}></button>
   <header class="asset-browser-header">
     <div class="asset-browser-title"><Icon name="folder-open" /><h2>Project assets</h2><span>{countFor('all')}</span></div>
@@ -424,14 +805,14 @@ function handleWindowKeydown(event: KeyboardEvent): void {
     <div class="asset-browser-body">
       <nav class="asset-folder-tree" aria-label="Asset folders">
         {#each categories as item}
-          <button class:active={scope === item.id} aria-pressed={scope === item.id} on:click={() => selectScope(item.id)} on:dragover={item.id === 'all' ? allowFolderDrop : undefined} on:drop={item.id === 'all' ? (event) => dropIntoFolder(event, null) : undefined}>
+          <button class:active={scope === item.id} class:drop-target={item.id === 'all' && dropFolderId === 'root'} aria-pressed={scope === item.id} on:click={() => selectScope(item.id)} on:dragover={item.id === 'all' ? (event) => allowFolderDrop(event, null) : undefined} on:dragleave={item.id === 'all' ? () => (dropFolderId = null) : undefined} on:drop={item.id === 'all' ? (event) => dropIntoFolder(event, null) : undefined}>
             <Icon name={item.icon} /><span>{item.label}</span><output>{countFor(item.id)}</output>
           </button>
         {/each}
         {#if folders.length}
           <div class="asset-folder-divider" aria-hidden="true"></div>
           {#each folders as folder (folder.id)}
-            <button class:active={scope === folder.id} class="asset-user-folder" style={`--folder-depth: ${folder.depth}`} aria-pressed={scope === folder.id} on:click={() => selectScope(folder.id)} on:contextmenu={(event) => openFolderContext(event, folder.id)} on:dragover={allowFolderDrop} on:drop={(event) => dropIntoFolder(event, folder.id)}>
+            <button class:active={scope === folder.id} class:drop-target={dropFolderId === folder.id} class="asset-user-folder" style={`--folder-depth: ${folder.depth}`} aria-pressed={scope === folder.id} draggable="true" on:click={() => selectScope(folder.id)} on:contextmenu={(event) => openFolderContext(event, folder.id)} on:dragstart={(event) => beginDrag(event, { kind: 'folder', folderId: folder.id })} on:dragend={endDrag} on:dragover={(event) => allowFolderDrop(event, folder.id)} on:dragleave={() => (dropFolderId = null)} on:drop={(event) => dropIntoFolder(event, folder.id)}>
               <Icon name="folder" /><span>{folder.name}</span><output>{folderCount(folder.id)}</output>
             </button>
           {/each}
@@ -454,44 +835,69 @@ function handleWindowKeydown(event: KeyboardEvent): void {
             <output>{resultCount} items</output>
           </nav>
           <div class="asset-browser-create-actions" aria-label="Asset actions">
+            {#if selectedItems.length}
+              <span class="asset-selection-count">{selectedItems.length} selected</span>
+              {#if selectedItems.length === 1 && primarySelection?.kind !== 'builtin'}
+                <button aria-label={`Rename ${primarySelection?.name ?? 'selected item'}`} title="Rename (F2)" on:click={renameSelectedAsset}><Icon name="edit" /><span>Rename</span></button>
+              {/if}
+              {#if persistentSelection.length}
+                <button class="icon-button compact" aria-label="Cut selected assets" title="Cut (⌘X)" on:click={() => copySelection('cut')}><Icon name="cut" /></button>
+                <button class="icon-button compact" aria-label="Copy selected assets" title="Copy (⌘C)" on:click={() => copySelection('copy')}><Icon name="copy" /></button>
+              {/if}
+              <button class="icon-button compact" aria-label={selectedItems.length === 1 ? `Delete ${primarySelection?.name ?? 'selected item'}` : 'Delete selected assets'} title={selectionDeleteReason()} disabled={!selectionCanDelete()} on:click={deleteSelection}><Icon name="trash" /></button>
+            {/if}
+            {#if clipboard?.items.length}
+              <button class="icon-button compact" aria-label={`Paste ${clipboard.items.length} ${clipboard.items.length === 1 ? 'asset' : 'assets'} here`} title="Paste (⌘V)" on:click={pasteClipboard}><Icon name="paste" /></button>
+            {/if}
+            <div class="asset-view-toggle" role="group" aria-label="Asset view">
+              <button class="icon-button compact" aria-label="Grid view" title="Grid view" aria-pressed={viewMode === 'grid'} on:click={() => setViewMode('grid')}><Icon name="grid" /></button>
+              <button class="icon-button compact" aria-label="List view" title="List view" aria-pressed={viewMode === 'list'} on:click={() => setViewMode('list')}><Icon name="list" /></button>
+            </div>
             <label class="asset-import-button"><Icon name="download" /><span>Import</span><input class="visually-hidden" type="file" multiple accept=".glb,model/gltf-binary,image/png,image/jpeg,image/webp" aria-label="Import assets" on:change={importSelectedFiles} /></label>
             <button class="asset-add-button" bind:this={addButton} aria-label="Add asset" aria-haspopup="menu" aria-expanded={addMenuOpen} on:click={toggleAddMenu}><Icon name="plus" /><span>Add</span><Icon name="chevron-down" /></button>
           </div>
         </div>
         <p class="visually-hidden" aria-live="polite">{resultCount} matching assets</p>
 
-        <div class="asset-browser-scroll" role="list" aria-label="Project asset files">
+        <!-- The file canvas must accept native context-menu and drop gestures on its blank area. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div bind:this={assetCanvas} class:list-view={viewMode === 'list'} class:drop-target={dropFolderId === (activeFolderId ?? 'root')} class="asset-browser-scroll" role="list" aria-label="Project asset files" on:click={handleCanvasClick} on:contextmenu={openBrowserContext} on:dragover={(event) => allowFolderDrop(event, activeFolderId)} on:dragleave={(event) => { if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return; dropFolderId = null; }} on:drop={(event) => dropIntoFolder(event, activeFolderId)}>
           {#each visibleFolders as folder (folder.id)}
-            <article class:selected={selectedAssetKey === `folder:${folder.id}`} class="asset-tile folder-tile" role="listitem" data-asset-kind="folder" on:contextmenu={(event) => openFolderContext(event, folder.id)} on:dragover={allowFolderDrop} on:drop={(event) => dropIntoFolder(event, folder.id)}>
-              <button class="asset-tile-primary" aria-label={`Select folder ${folder.name}`} aria-pressed={selectedAssetKey === `folder:${folder.id}`} title="Double-click to open" on:click={() => (selectedAssetKey = `folder:${folder.id}`)} on:dblclick={() => selectScope(folder.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); selectScope(folder.id); } }}><span class="asset-tile-icon folder"><Icon name="folder" /></span><strong>{folder.name}</strong><span>{folderCount(folder.id)} items</span></button>
+            <article class:selected={selectedKeySet.has(`folder:${folder.id}`)} class:cut={clipboardCutKeys.has(`folder:${folder.id}`)} class:drop-target={dropFolderId === folder.id} class="asset-tile folder-tile" role="listitem" draggable="true" data-asset-kind="folder" on:contextmenu={(event) => openFolderContext(event, folder.id)} on:dragstart={(event) => beginDrag(event, { kind: 'folder', folderId: folder.id }, { kind: 'folder', id: folder.id, name: folder.name })} on:dragend={endDrag} on:dragover={(event) => allowFolderDrop(event, folder.id)} on:dragleave={() => (dropFolderId = null)} on:drop={(event) => dropIntoFolder(event, folder.id)}>
+              <button class="asset-tile-primary" draggable="true" aria-label={`Select folder ${folder.name}`} aria-pressed={selectedKeySet.has(`folder:${folder.id}`)} title="Double-click to open" on:dragstart={(event) => beginDrag(event, { kind: 'folder', folderId: folder.id }, { kind: 'folder', id: folder.id, name: folder.name })} on:click={(event) => selectFolder(folder.id, event)} on:dblclick={() => selectScope(folder.id)}><span class="asset-tile-icon folder"><Icon name="folder" /></span><strong>{folder.name}</strong><span>{folderCount(folder.id)} items</span></button>
+              {#if inlineRenameTarget?.kind === 'folder' && inlineRenameTarget.id === folder.id}<input class="asset-inline-rename" bind:this={inlineRenameInput} bind:value={inlineRenameDraft} aria-label={`Rename ${folder.name}`} on:click|stopPropagation on:blur={commitInlineRename} on:keydown={handleInlineRenameKeydown} />{/if}
             </article>
           {/each}
 
           {#each builtinMeshes as kind (kind)}
-            <article class:selected={selectedAssetKey === `builtin:${kind}`} class="asset-tile" role="listitem" data-asset-kind="builtin" data-builtin-mesh={kind} on:contextmenu={(event) => openAssetContext(event, { kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name })}>
-              <button class="asset-tile-primary" aria-label={`Select built-in ${BUILTIN_MESH_DESCRIPTORS[kind].name}`} aria-pressed={selectedAssetKey === `builtin:${kind}`} title={`Double-click to add ${BUILTIN_MESH_DESCRIPTORS[kind].name} at the scene origin`} on:click={() => (selectedAssetKey = `builtin:${kind}`)} on:dblclick={() => onQuickAddBuiltinMesh(kind)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onQuickAddBuiltinMesh(kind); } }}><span class={`asset-tile-icon builtin ${kind}`}><Icon name={kind === 'cube' ? 'box' : kind === 'sphere' ? 'circle' : 'cylinder'} /></span><strong>{BUILTIN_MESH_DESCRIPTORS[kind].name}</strong><span>{builtinUsageCount(kind)} placed</span></button>
+            <article class:selected={selectedKeySet.has(`builtin:${kind}`)} class="asset-tile" role="listitem" draggable="true" data-asset-kind="builtin" data-builtin-mesh={kind} on:dragstart={(event) => beginDrag(event, { kind: 'builtin', builtin: kind }, { kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name })} on:dragend={endDrag} on:contextmenu={(event) => openAssetContext(event, { kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name })}>
+              <button class="asset-tile-primary" draggable="true" aria-label={`Select built-in ${BUILTIN_MESH_DESCRIPTORS[kind].name}`} aria-pressed={selectedKeySet.has(`builtin:${kind}`)} title={`Drag to the viewport to place ${BUILTIN_MESH_DESCRIPTORS[kind].name}`} on:dragstart={(event) => beginDrag(event, { kind: 'builtin', builtin: kind }, { kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name })} on:click={(event) => selectAsset({ kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name }, event)} on:dblclick={() => onQuickAddBuiltinMesh(kind)}><span class={`asset-tile-icon builtin ${kind}`}><Icon name={kind === 'cube' ? 'box' : kind === 'sphere' ? 'circle' : 'cylinder'} /></span><strong>{BUILTIN_MESH_DESCRIPTORS[kind].name}</strong><span>{builtinUsageCount(kind)} placed</span></button>
             </article>
           {/each}
 
           {#each modelAssets as asset (asset.id)}
-            <article class:selected={selectedAssetKey === `model:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="model" data-model-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'model', id: asset.id, name: asset.name })}>
-              <button class="asset-tile-primary" aria-label={`Select model ${asset.name}`} aria-pressed={selectedAssetKey === `model:${asset.id}`} title={`Double-click to add ${asset.name} at the scene origin`} on:click={() => (selectedAssetKey = `model:${asset.id}`)} on:dblclick={() => onQuickAddModel(asset.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onQuickAddModel(asset.id); } }}><span class="asset-tile-icon"><Icon name="box" /></span><strong>{asset.name}</strong><span>{modelUsageCount(asset.id)} placed</span></button>
+            <article class:selected={selectedKeySet.has(`model:${asset.id}`)} class:cut={clipboardCutKeys.has(`model:${asset.id}`)} class="asset-tile" role="listitem" draggable="true" data-asset-kind="model" data-model-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, { kind: 'model', assetId: asset.id }, { kind: 'model', id: asset.id, name: asset.name })} on:dragend={endDrag} on:contextmenu={(event) => openAssetContext(event, { kind: 'model', id: asset.id, name: asset.name })}>
+              <button class="asset-tile-primary" draggable="true" aria-label={`Select model ${asset.name}`} aria-pressed={selectedKeySet.has(`model:${asset.id}`)} title={`Drag to the viewport to place ${asset.name}`} on:dragstart={(event) => beginDrag(event, { kind: 'model', assetId: asset.id }, { kind: 'model', id: asset.id, name: asset.name })} on:click={(event) => selectAsset({ kind: 'model', id: asset.id, name: asset.name }, event)} on:dblclick={() => onQuickAddModel(asset.id)}><span class="asset-tile-icon"><Icon name="box" /></span><strong>{asset.name}</strong><span>{modelUsageCount(asset.id)} placed</span></button>
+              {#if inlineRenameTarget?.kind === 'model' && inlineRenameTarget.id === asset.id}<input class="asset-inline-rename" bind:this={inlineRenameInput} bind:value={inlineRenameDraft} aria-label={`Rename ${asset.name}`} on:click|stopPropagation on:blur={commitInlineRename} on:keydown={handleInlineRenameKeydown} />{/if}
             </article>
           {/each}
 
           {#each materialAssets as asset (asset.id)}
-            <article class:selected={selectedAssetKey === `material:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="material" data-material-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'material', id: asset.id, name: asset.name })}>
-              <button class="asset-tile-primary" aria-label={`Select material ${asset.name}`} aria-pressed={selectedAssetKey === `material:${asset.id}`} title={`Double-click to open ${asset.name}`} on:click={() => (selectedAssetKey = `material:${asset.id}`)} on:dblclick={() => onOpenMaterial(asset.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onOpenMaterial(asset.id); } }}><span class="asset-tile-icon material"><Icon name="material" /></span><strong>{asset.name}</strong><span>{materialSurfaceLabel(asset)} · {materialUsageCount(asset.id)} slots</span></button>
+            <article class:selected={selectedKeySet.has(`material:${asset.id}`)} class:cut={clipboardCutKeys.has(`material:${asset.id}`)} class="asset-tile" role="listitem" draggable="true" data-asset-kind="material" data-material-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, { kind: 'material', assetId: asset.id }, { kind: 'material', id: asset.id, name: asset.name })} on:dragend={endDrag} on:contextmenu={(event) => openAssetContext(event, { kind: 'material', id: asset.id, name: asset.name })}>
+              <button class="asset-tile-primary" draggable="true" aria-label={`Select material ${asset.name}`} aria-pressed={selectedKeySet.has(`material:${asset.id}`)} title={`Drag onto a scene object to apply ${asset.name}`} on:dragstart={(event) => beginDrag(event, { kind: 'material', assetId: asset.id }, { kind: 'material', id: asset.id, name: asset.name })} on:click={(event) => selectAsset({ kind: 'material', id: asset.id, name: asset.name }, event)} on:dblclick={() => onOpenMaterial(asset.id)}><span class="asset-tile-icon material"><Icon name="material" /></span><strong>{asset.name}</strong><span>{materialSurfaceLabel(asset)} · {materialUsageCount(asset.id)} slots</span></button>
+              {#if inlineRenameTarget?.kind === 'material' && inlineRenameTarget.id === asset.id}<input class="asset-inline-rename" bind:this={inlineRenameInput} bind:value={inlineRenameDraft} aria-label={`Rename ${asset.name}`} on:click|stopPropagation on:blur={commitInlineRename} on:keydown={handleInlineRenameKeydown} />{/if}
             </article>
           {/each}
 
           {#each textureAssets as asset (asset.id)}
-            <article class:selected={selectedAssetKey === `texture:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="texture" data-texture-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'texture', id: asset.id, name: asset.name })}><button class="asset-tile-primary" aria-label={`Select texture ${asset.name}`} aria-pressed={selectedAssetKey === `texture:${asset.id}`} title="Select this texture" on:click={() => (selectedAssetKey = `texture:${asset.id}`)}><span class="asset-tile-icon texture"><Icon name="image" /></span><strong>{asset.name}</strong><span>{asset.width} × {asset.height}</span></button></article>
+            <article class:selected={selectedKeySet.has(`texture:${asset.id}`)} class:cut={clipboardCutKeys.has(`texture:${asset.id}`)} class="asset-tile" role="listitem" draggable="true" data-asset-kind="texture" data-texture-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, { kind: 'texture', assetId: asset.id }, { kind: 'texture', id: asset.id, name: asset.name })} on:dragend={endDrag} on:contextmenu={(event) => openAssetContext(event, { kind: 'texture', id: asset.id, name: asset.name })}><button class="asset-tile-primary" draggable="true" aria-label={`Select texture ${asset.name}`} aria-pressed={selectedKeySet.has(`texture:${asset.id}`)} title="Select this texture" on:dragstart={(event) => beginDrag(event, { kind: 'texture', assetId: asset.id }, { kind: 'texture', id: asset.id, name: asset.name })} on:click={(event) => selectAsset({ kind: 'texture', id: asset.id, name: asset.name }, event)}><span class="asset-tile-icon texture"><Icon name="image" /></span><strong>{asset.name}</strong><span>{asset.width} × {asset.height}</span></button>{#if inlineRenameTarget?.kind === 'texture' && inlineRenameTarget.id === asset.id}<input class="asset-inline-rename" bind:this={inlineRenameInput} bind:value={inlineRenameDraft} aria-label={`Rename ${asset.name}`} on:click|stopPropagation on:blur={commitInlineRename} on:keydown={handleInlineRenameKeydown} />{/if}</article>
           {/each}
 
           {#each particleAssets as asset (asset.id)}
-            <article class:active={scatter.activeAssetId === asset.id} class:selected={selectedAssetKey === `particles:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="particles" data-particle-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'particles', id: asset.id, name: asset.name })}>
-              <button class="asset-tile-primary" aria-label={`Select particle system ${asset.name}`} aria-pressed={selectedAssetKey === `particles:${asset.id}`} title={`Double-click to open ${asset.name}`} on:click={() => (selectedAssetKey = `particles:${asset.id}`)} on:dblclick={() => onOpenParticles(asset.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onOpenParticles(asset.id); } }}><span class="asset-tile-icon particles"><Icon name="particles" /></span><strong>{asset.name}</strong><span>{scatter.activeAssetId === asset.id ? 'In scene' : `${asset.graph.nodes.length} nodes`}</span></button>
+            <article class:active={scatter.activeAssetId === asset.id} class:selected={selectedKeySet.has(`particles:${asset.id}`)} class:cut={clipboardCutKeys.has(`particles:${asset.id}`)} class="asset-tile" role="listitem" draggable="true" data-asset-kind="particles" data-particle-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, { kind: 'particles', assetId: asset.id }, { kind: 'particles', id: asset.id, name: asset.name })} on:dragend={endDrag} on:contextmenu={(event) => openAssetContext(event, { kind: 'particles', id: asset.id, name: asset.name })}>
+              <button class="asset-tile-primary" draggable="true" aria-label={`Select particle system ${asset.name}`} aria-pressed={selectedKeySet.has(`particles:${asset.id}`)} title={`Double-click to open ${asset.name}`} on:dragstart={(event) => beginDrag(event, { kind: 'particles', assetId: asset.id }, { kind: 'particles', id: asset.id, name: asset.name })} on:click={(event) => selectAsset({ kind: 'particles', id: asset.id, name: asset.name }, event)} on:dblclick={() => onOpenParticles(asset.id)}><span class="asset-tile-icon particles"><Icon name="particles" /></span><strong>{asset.name}</strong><span>{scatter.activeAssetId === asset.id ? 'In scene' : `${asset.graph.nodes.length} nodes`}</span></button>
+              {#if inlineRenameTarget?.kind === 'particles' && inlineRenameTarget.id === asset.id}<input class="asset-inline-rename" bind:this={inlineRenameInput} bind:value={inlineRenameDraft} aria-label={`Rename ${asset.name}`} on:click|stopPropagation on:blur={commitInlineRename} on:keydown={handleInlineRenameKeydown} />{/if}
             </article>
           {/each}
 
@@ -507,9 +913,11 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 {#if addMenuOpen}
   <div class="editor-context-menu asset-add-menu" role="menu" aria-label="Add asset" style={`left: ${addMenuPosition.x}px; top: ${addMenuPosition.y}px`}>
     {#if addPanel === 'root'}
-      <button role="menuitem" on:click={() => openFolderDialog('create')}><Icon name="folder" /><span><strong>Folder</strong><small>Organize project assets</small></span></button>
+      {#if clipboard?.items.length}<button role="menuitem" on:click={pasteClipboard}><Icon name="paste" /><span><strong>Paste</strong><small>{clipboard.items.length} {clipboard.items.length === 1 ? 'item' : 'items'} into {scopeLabel}</small></span><kbd>⌘V</kbd></button>{/if}
+      <button role="menuitem" on:click={() => openFolderDialog('create')}><Icon name="folder" /><span><strong>New folder</strong><small>Organize project assets</small></span></button>
       <button role="menuitem" aria-haspopup="menu" on:click={() => (addPanel = 'material')}><Icon name="material" /><span><strong>Material</strong><small>Create an IBR material</small></span><Icon name="chevron-right" /></button>
       <button role="menuitem" aria-haspopup="menu" on:click={() => (addPanel = 'mesh')}><Icon name="box" /><span><strong>Mesh</strong><small>Add a built-in primitive</small></span><Icon name="chevron-right" /></button>
+      <button role="menuitem" on:click={() => { addMenuOpen = false; onAddTerrain(); }}><Icon name="terrain" /><span><strong>Terrain</strong><small>Place the editable heightfield</small></span></button>
       <button role="menuitem" on:click={createParticles}><Icon name="particles" /><span><strong>Particle system</strong><small>Author procedural placement</small></span></button>
     {:else if addPanel === 'material'}
       <button class="context-menu-back" role="menuitem" on:click={() => (addPanel = 'root')}><Icon name="arrow-left" /><span><strong>Material</strong></span></button>
@@ -531,7 +939,7 @@ function handleWindowKeydown(event: KeyboardEvent): void {
       <button class="context-menu-back" role="menuitem" on:click={() => (contextPanel = 'actions')}><Icon name="arrow-left" /><span><strong>Move to folder</strong></span></button>
       <button role="menuitem" on:click={() => moveContextAsset(null)}><Icon name="folder-open" /><span><strong>Assets</strong><small>Project root</small></span></button>
       {#each folders as folder (folder.id)}
-        <button role="menuitem" on:click={() => moveContextAsset(folder.id)}><Icon name="folder" /><span><strong>{folder.name}</strong></span></button>
+        <button role="menuitem" disabled={!canMoveSelectionTo(folder.id)} on:click={() => moveContextAsset(folder.id)}><Icon name="folder" /><span><strong>{folder.name}</strong></span></button>
       {/each}
     {:else}
       {#if contextTarget.kind === 'model'}
@@ -548,18 +956,24 @@ function handleWindowKeydown(event: KeyboardEvent): void {
         <button role="menuitem" disabled={scatter.activeAssetId === contextTarget.id} on:click={() => runContextAction('activate')}><Icon name="particles" /><span><strong>Use in scene</strong></span></button>
         <button role="menuitem" on:click={() => runContextAction('duplicate')}><Icon name="copy" /><span><strong>Duplicate</strong></span></button>
       {/if}
-      {#if contextTarget.kind !== 'builtin'}
+      {#if contextTarget.kind !== 'builtin' && persistentSelection.length}
+        <button role="menuitem" on:click={() => copySelection('cut')}><Icon name="cut" /><span><strong>Cut</strong><small>{persistentSelection.length > 1 ? `${persistentSelection.length} selected items` : 'Move with paste'}</small></span><kbd>⌘X</kbd></button>
+        <button role="menuitem" on:click={() => copySelection('copy')}><Icon name="copy" /><span><strong>Copy</strong><small>{persistentSelection.length > 1 ? `${persistentSelection.length} selected items` : 'Duplicate with paste'}</small></span><kbd>⌘C</kbd></button>
+      {/if}
+      {#if contextTarget.kind !== 'builtin' && selectedItems.length === 1}
         <button role="menuitem" on:click={() => runContextAction('rename')}><Icon name="edit" /><span><strong>Rename</strong></span></button>
+      {/if}
+      {#if contextTarget.kind !== 'builtin'}
         <button role="menuitem" on:click={() => (contextPanel = 'move')}><Icon name="folder" /><span><strong>Move to folder</strong></span><Icon name="chevron-right" /></button>
       {/if}
       {#if contextTarget.kind === 'model'}
-        <button role="menuitem" disabled={contextUsageCount() > 0} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Used by ${contextUsageCount()} scene ${contextUsageCount() === 1 ? 'object' : 'objects'}` : 'Remove imported model'}</small></span></button>
+        <button role="menuitem" disabled={!selectionCanDelete()} on:click={deleteSelection}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Used by ${contextUsageCount()} scene ${contextUsageCount() === 1 ? 'object' : 'objects'}` : persistentSelection.length > 1 ? `Remove ${persistentSelection.length} selected items` : 'Remove imported model'}</small></span></button>
       {:else if contextTarget.kind === 'material'}
-        <button role="menuitem" disabled={contextUsageCount() > 0 || Object.keys(materials.assets).length <= 1} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Assigned to ${contextUsageCount()} ${contextUsageCount() === 1 ? 'slot' : 'slots'}` : Object.keys(materials.assets).length <= 1 ? 'Keep at least one material' : 'Remove material'}</small></span></button>
+        <button role="menuitem" disabled={!selectionCanDelete()} on:click={deleteSelection}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Assigned to ${contextUsageCount()} ${contextUsageCount() === 1 ? 'slot' : 'slots'}` : Object.keys(materials.assets).length <= 1 ? 'Keep at least one material' : persistentSelection.length > 1 ? `Remove ${persistentSelection.length} selected items` : 'Remove material'}</small></span></button>
       {:else if contextTarget.kind === 'texture'}
-        <button role="menuitem" disabled={contextUsageCount() > 0} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Used by ${contextUsageCount()} ${contextUsageCount() === 1 ? 'asset' : 'assets'}` : 'Remove texture'}</small></span></button>
+        <button role="menuitem" disabled={!selectionCanDelete()} on:click={deleteSelection}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Used by ${contextUsageCount()} ${contextUsageCount() === 1 ? 'asset' : 'assets'}` : persistentSelection.length > 1 ? `Remove ${persistentSelection.length} selected items` : 'Remove texture'}</small></span></button>
       {:else if contextTarget.kind === 'particles'}
-        <button role="menuitem" disabled={particleUsageCount(contextTarget.id) > 0 || Object.keys(scatter.assets).length <= 1} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{particleUsageCount(contextTarget.id) > 0 ? 'Choose another system for the scene first' : Object.keys(scatter.assets).length <= 1 ? 'Keep at least one particle system' : 'Remove particle system'}</small></span></button>
+        <button role="menuitem" disabled={!selectionCanDelete()} on:click={deleteSelection}><Icon name="trash" /><span><strong>Delete</strong><small>{particleUsageCount(contextTarget.id) > 0 ? 'Choose another system for the scene first' : Object.keys(scatter.assets).length <= 1 ? 'Keep at least one particle system' : persistentSelection.length > 1 ? `Remove ${persistentSelection.length} selected items` : 'Remove particle system'}</small></span></button>
       {/if}
     {/if}
   </div>
@@ -567,8 +981,20 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 
 {#if folderContextId}
   <div class="editor-context-menu asset-folder-context-menu" role="menu" aria-label={`${assetLibrary.folders[folderContextId]?.name ?? 'Folder'} actions`} style={`left: ${folderMenuPosition.x}px; top: ${folderMenuPosition.y}px`}>
-    <button role="menuitem" on:click={() => openFolderDialog('rename', folderContextId)}><Icon name="folder" /><span><strong>Rename folder</strong></span></button>
-    <button role="menuitem" disabled={!assetFolderIsEmpty(assetLibrary, folderContextId)} on:click={() => { onDeleteFolder(folderContextId!); if (scope === folderContextId) selectScope('all'); folderContextId = null; }}><Icon name="trash" /><span><strong>Delete folder</strong><small>{assetFolderIsEmpty(assetLibrary, folderContextId) ? 'Remove this empty folder' : 'Folder must be empty'}</small></span></button>
+    {#if folderContextPanel === 'move'}
+      <button class="context-menu-back" role="menuitem" on:click={() => (folderContextPanel = 'actions')}><Icon name="arrow-left" /><span><strong>Move to folder</strong></span></button>
+      <button role="menuitem" on:click={() => moveContextAsset(null)}><Icon name="folder-open" /><span><strong>Assets</strong><small>Project root</small></span></button>
+      {#each folders.filter((folder) => !persistentSelection.some((item) => item.kind === 'folder' && item.id === folder.id)) as folder (folder.id)}
+        <button role="menuitem" disabled={!canMoveSelectionTo(folder.id)} on:click={() => moveContextAsset(folder.id)}><Icon name="folder" /><span><strong>{folder.name}</strong></span></button>
+      {/each}
+    {:else}
+      <button role="menuitem" on:click={() => copySelection('cut')}><Icon name="cut" /><span><strong>Cut</strong><small>{persistentSelection.length > 1 ? `${persistentSelection.length} selected items` : 'Move with paste'}</small></span><kbd>⌘X</kbd></button>
+      <button role="menuitem" on:click={() => copySelection('copy')}><Icon name="copy" /><span><strong>Copy</strong><small>{persistentSelection.length > 1 ? `${persistentSelection.length} selected items` : 'Duplicate with paste'}</small></span><kbd>⌘C</kbd></button>
+      {#if clipboard?.items.length}<button role="menuitem" on:click={() => pasteClipboardInto(folderContextId)}><Icon name="paste" /><span><strong>Paste into folder</strong><small>{clipboard.items.length} {clipboard.items.length === 1 ? 'item' : 'items'}</small></span></button>{/if}
+      {#if selectedItems.length === 1}<button role="menuitem" on:click={renameContextFolder}><Icon name="edit" /><span><strong>Rename folder</strong></span></button>{/if}
+      <button role="menuitem" on:click={() => (folderContextPanel = 'move')}><Icon name="folder" /><span><strong>Move to folder</strong></span><Icon name="chevron-right" /></button>
+      <button role="menuitem" disabled={!selectionCanDelete()} on:click={deleteSelection}><Icon name="trash" /><span><strong>Delete</strong><small>{selectionDeleteReason()}</small></span></button>
+    {/if}
   </div>
 {/if}
 
@@ -579,18 +1005,6 @@ function handleWindowKeydown(event: KeyboardEvent): void {
         <h2 id="asset-folder-dialog-title">{folderDialogMode === 'create' ? 'New folder' : 'Rename folder'}</h2>
         <label><span>Folder name</span><input bind:this={folderInput} bind:value={folderDraft} aria-label="Folder name" /></label>
         <nav><button type="button" on:click={() => (folderDialogMode = null)}>Cancel</button><button class="primary" type="submit" disabled={!folderDraft.trim()}>{folderDialogMode === 'create' ? 'Create' : 'Rename'}</button></nav>
-      </form>
-    </div>
-  </div>
-{/if}
-
-{#if renameTarget}
-  <div class="asset-folder-dialog-backdrop" role="presentation" on:pointerdown={(event) => { if (event.target === event.currentTarget) renameTarget = null; }}>
-    <div class="asset-folder-dialog" role="dialog" aria-modal="true" aria-labelledby="asset-rename-dialog-title">
-      <form on:submit|preventDefault={submitRenameDialog}>
-        <h2 id="asset-rename-dialog-title">Rename {renameTargetLabel(renameTarget)}</h2>
-        <label><span>Name</span><input bind:this={renameInput} bind:value={renameDraft} aria-label="Asset name" /></label>
-        <nav><button type="button" on:click={() => (renameTarget = null)}>Cancel</button><button class="primary" type="submit" disabled={!renameDraft.trim()}>Rename</button></nav>
       </form>
     </div>
   </div>

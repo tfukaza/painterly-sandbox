@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createDefaultProject } from '../src/project/default-project.js';
 import { runtimeId } from '../src/project/ids.js';
+import { PROJECT_DOCUMENT_VERSION } from '../src/project/types.js';
 import {
   PROJECT_RECOVERY_ENVELOPE_VERSION,
   PROJECT_RECOVERY_STORAGE_KEY,
@@ -58,7 +59,7 @@ describe('project recovery persistence', () => {
     assert.equal(loaded.status, 'loaded');
     if (loaded.status === 'loaded') {
       assert.equal(loaded.migratedFrom, 7);
-      assert.equal(loaded.project.formatVersion, 9);
+      assert.equal(loaded.project.formatVersion, PROJECT_DOCUMENT_VERSION);
     }
     assert.equal(storage.getItem(PROJECT_RECOVERY_STORAGE_KEY), raw);
   });
