@@ -35,7 +35,7 @@ function openSelectedProject(event: Event): void {
 <div class="project-entry" role="dialog" aria-modal="true" aria-label="Open Painterly Sandbox">
   <section class="entry-card">
     <h1><Wordmark text="painterly sandbox" /></h1>
-    <p class="entry-summary">Build compact worlds with game-like immediacy and engine-grade terrain, scatter, and material editing.</p>
+    <p class="entry-summary">Build compact worlds with game-like immediacy and engine-grade terrain, particles, and material editing.</p>
     {#if !ready}
       <div class="entry-loading" role="status">
         <span aria-hidden="true"></span>

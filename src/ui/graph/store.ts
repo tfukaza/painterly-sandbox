@@ -93,7 +93,7 @@ function mutate(
 ): void {
   mutateProjectSlice(
     {
-      label: options.label ?? 'Edit scatter graph',
+      label: options.label ?? 'Edit particle graph',
       change: projectChange('scatter', changeClass),
       select: (project) => selectEditingGraph(project),
       replace: (project, replacement) => {
@@ -340,7 +340,7 @@ export async function applyNodePreset(id: string): Promise<boolean> {
   mutate(
     'rebuild',
     (doc) => replaceGraphDocument(doc, preset.nodeConfig),
-    { label: `Apply ${id} scatter preset` },
+    { label: `Apply ${id} particle preset` },
   );
   return true;
 }
@@ -604,6 +604,6 @@ export function resetGraph(): void {
   mutate(
     'rebuild',
     (doc) => replaceGraphDocument(doc, createDefaultGraph()),
-    { label: 'Reset scatter graph' },
+    { label: 'Reset particle graph' },
   );
 }

@@ -33,8 +33,11 @@ tracking used as hierarchy.
   thumbnail or icon, usage, and a predictable context/action menu.
 - [ ] Make drag-to-scene the primary placement gesture while retaining an
   obvious keyboard/non-drag Add to scene command.
-- [ ] Make importing, renaming, duplicating, replacing, and safely deleting
-  assets behave consistently across Models, Materials, Textures, and Scatter.
+- [x] Add persisted folders with drag/drop and context-menu asset moves.
+- [x] Reduce the browser toolbar to Import and Add; group Folder, Material,
+  Mesh, and Particle system creation under Add.
+- [ ] Make renaming, duplicating, replacing, and safely deleting assets behave
+  consistently across Models, Materials, Textures, and Particles.
 - [ ] Audit and refine every remaining pane/menu after the Assets browser,
   preserving the shared design-system contracts.
 
@@ -54,12 +57,13 @@ only on a screenshot.
 
 ## Starter scene and built-in primitives
 
-- [ ] Add lightweight built-in Cube, Plane, Sphere, and Cylinder assets.
-- [ ] Expose them through the same Assets browser and placement workflow as
+- [x] Add lightweight built-in Cube, Sphere, and Cylinder assets. Plane remains
+  deferred because the authored terrain already fills the default ground role.
+- [x] Expose them through the same Assets browser and placement workflow as
   imported Models rather than a separate showcase-object menu.
-- [ ] Give every primitive stable object IDs, transform support, material slots,
+- [x] Give every primitive stable object IDs, transform support, material slots,
   duplicate/delete/group behavior, grounding, and portable-project persistence.
-- [ ] Allow any project Material and Texture graph to be assigned to primitive
+- [x] Allow any project Material and Texture graph to be assigned to primitive
   slots exactly as it is assigned to an imported mesh.
 - [ ] Polish the starter scene around terrain plus a small, purposeful primitive
   set without embedding large showcase models.

@@ -16,7 +16,7 @@ export let onHelp: () => void;
 const workspaces = [
   { id: 'build', label: 'Build', icon: 'box' },
   { id: 'terrain', label: 'Terrain', icon: 'terrain' },
-  { id: 'scatter', label: 'Scatter', icon: 'scatter' },
+  { id: 'scatter', label: 'Particles', icon: 'particles' },
   { id: 'materials', label: 'Materials', icon: 'material' },
   { id: 'output', label: 'Output', icon: 'camera' },
 ] as const satisfies readonly { id: AuthoringWorkspace; label: string; icon: string }[];

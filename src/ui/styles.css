@@ -576,26 +576,47 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   margin: var(--ui-space-1) 3px;
   background: var(--ui-border-subtle);
 }
-.asset-material-menu {
+.asset-material-menu,
+.asset-add-menu,
+.asset-context-menu {
   width: 260px;
+  max-height: min(420px, calc(100vh - 16px));
+  overflow-y: auto;
 }
-.asset-material-menu button {
+.asset-material-menu button,
+.asset-add-menu button,
+.asset-context-menu button,
+.asset-folder-context-menu button {
   min-height: 54px;
-  grid-template-columns: var(--ui-icon-md) minmax(0, 1fr);
   align-items: start;
   padding-block: var(--ui-space-2);
 }
 .asset-material-menu button > span,
 .asset-material-menu button strong,
-.asset-material-menu button small {
+.asset-material-menu button small,
+.asset-add-menu button > span,
+.asset-add-menu button strong,
+.asset-add-menu button small,
+.asset-context-menu button > span,
+.asset-context-menu button strong,
+.asset-context-menu button small,
+.asset-folder-context-menu button > span,
+.asset-folder-context-menu button strong,
+.asset-folder-context-menu button small {
   display: block;
   min-width: 0;
 }
-.asset-material-menu button strong {
+.asset-material-menu button strong,
+.asset-add-menu button strong,
+.asset-context-menu button strong,
+.asset-folder-context-menu button strong {
   color: var(--ui-text-primary);
   font-size: var(--ui-font-md);
 }
-.asset-material-menu button small {
+.asset-material-menu button small,
+.asset-add-menu button small,
+.asset-context-menu button small,
+.asset-folder-context-menu button small {
   margin-top: 2px;
   overflow: hidden;
   color: var(--ui-text-dim);
@@ -603,6 +624,12 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   line-height: var(--ui-line-body);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.asset-add-menu .context-menu-back,
+.asset-context-menu .context-menu-back {
+  min-height: var(--ui-control-md);
+  align-items: center;
+  border-bottom: 1px solid var(--ui-border-subtle);
 }
 .model-library {
   max-height: 32%;
@@ -831,6 +858,14 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   border-color: var(--ui-border);
   background: var(--ui-control-selected);
 }
+.asset-folder-tree .asset-user-folder {
+  padding-left: calc(var(--ui-space-2) + var(--folder-depth, 0) * 14px);
+}
+.asset-folder-divider {
+  height: 1px;
+  margin: var(--ui-space-2) var(--ui-space-1);
+  background: var(--ui-border-subtle);
+}
 .asset-folder-tree output {
   color: var(--ui-text-dim);
   font-size: var(--ui-font-xs);
@@ -874,10 +909,35 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   gap: var(--ui-space-1);
 }
 .asset-browser-create-actions button,
-.asset-browser-create-actions .model-import-button {
+.asset-browser-create-actions .model-import-button,
+.asset-browser-create-actions .asset-import-button {
   min-height: var(--ui-control-sm);
   padding: 0 var(--ui-space-2);
   font-size: var(--ui-font-sm);
+}
+.asset-browser-create-actions .asset-import-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-1);
+  color: var(--ui-text-primary);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-control);
+  cursor: pointer;
+}
+.asset-browser-create-actions .asset-import-button:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-control-hover);
+}
+.asset-add-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+.asset-add-button .ui-icon:last-child {
+  width: var(--ui-icon-sm);
+  height: var(--ui-icon-sm);
 }
 .asset-browser-scroll {
   display: grid;
@@ -908,13 +968,17 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   border-color: var(--ui-border-strong);
   box-shadow: inset 0 0 0 1px var(--ui-border-strong);
 }
+.asset-tile.selected {
+  border-color: var(--ui-border);
+  background: var(--ui-control-selected);
+}
 .asset-tile-primary {
   display: grid;
   width: 100%;
   height: 100%;
   min-height: 0;
-  grid-template-rows: 62px auto auto;
-  align-content: center;
+  grid-template-rows: 58px 18px 16px;
+  align-content: start;
   justify-items: center;
   gap: 4px;
   padding: var(--ui-space-2);
@@ -940,6 +1004,14 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   background: var(--ui-canvas);
   place-items: center;
 }
+.asset-tile-icon.folder {
+  color: var(--ui-text-secondary);
+  border-color: transparent;
+  background: transparent;
+}
+.asset-tile-icon.builtin {
+  color: var(--ui-text-secondary);
+}
 .asset-tile-icon .ui-icon {
   width: 28px;
   height: 28px;
@@ -950,7 +1022,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 .asset-tile-icon.texture {
   background: repeating-conic-gradient(var(--ui-panel-raised) 0 25%, var(--ui-canvas) 0 50%) 50% / 14px 14px;
 }
-.asset-tile-icon.scatter {
+.asset-tile-icon.scatter,
+.asset-tile-icon.particles {
   border-radius: 50%;
 }
 .asset-tile-primary strong,
@@ -999,6 +1072,45 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   margin: var(--ui-space-2) 0;
   color: var(--ui-text-dim);
   font-size: var(--ui-font-sm);
+}
+.asset-folder-dialog-backdrop {
+  position: fixed;
+  z-index: 2100;
+  inset: 0;
+  display: grid;
+  padding: var(--ui-space-4);
+  background: rgb(0 0 0 / 42%);
+  place-items: center;
+}
+.asset-folder-dialog {
+  width: min(360px, 100%);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel-raised);
+  box-shadow: 0 18px 60px rgb(0 0 0 / 55%);
+}
+.asset-folder-dialog form {
+  display: grid;
+  gap: var(--ui-space-3);
+}
+.asset-folder-dialog h2 {
+  margin: 0;
+  font-size: var(--ui-font-lg);
+}
+.asset-folder-dialog label {
+  display: grid;
+  gap: var(--ui-space-1);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-font-sm);
+}
+.asset-folder-dialog input {
+  width: 100%;
+}
+.asset-folder-dialog nav {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
 }
 @media (hover: none) {
   .asset-tile nav {

@@ -58,7 +58,7 @@ describe('project recovery persistence', () => {
     assert.equal(loaded.status, 'loaded');
     if (loaded.status === 'loaded') {
       assert.equal(loaded.migratedFrom, 7);
-      assert.equal(loaded.project.formatVersion, 8);
+      assert.equal(loaded.project.formatVersion, 9);
     }
     assert.equal(storage.getItem(PROJECT_RECOVERY_STORAGE_KEY), raw);
   });

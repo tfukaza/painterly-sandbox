@@ -45,10 +45,12 @@ entry composition is allowed to use the wider spacing tokens.
 - Scene hierarchy and project contents are separate, simultaneous surfaces.
   The left Scene pane only shows instantiated objects. The resizable bottom
   Project assets dock uses familiar file-browser navigation for Models,
-  Materials, Textures, and Scatter, and can collapse without hiding the scene.
+  Materials, Textures, and Particles, and can collapse without hiding the scene.
   Its content area is one flat icon grid: every asset is represented by one
-  consistent tile, while type filters stay in the folder tree and import/create
-  commands stay in the browser toolbar. Do not reintroduce category subsections
+  consistent tile. The toolbar has exactly **Import** and **Add**; Add opens
+  folders, materials, built-in meshes, and particle-system choices. User folders
+  persist in the project and accept drag/drop or context-menu moves. Type filters
+  stay in the navigation tree. Do not reintroduce category subsections
   inside the file grid.
 - The Scene pane is the hierarchy itself, without a persistent title bar or
   command toolbar. Object commands belong in the shared editor context-menu

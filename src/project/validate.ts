@@ -7,6 +7,7 @@ import { isIbrSurfaceKind } from '../materials/ibr/types.js';
 import { validateStoredTextureAsset } from './texture-assets.js';
 import {
   BUILTIN_SCENE_OBJECT_KINDS,
+  PROJECT_ASSET_LIBRARY_VERSION,
   PROJECT_CAMERAS_VERSION,
   PROJECT_DOCUMENT_VERSION,
   PROJECT_ENVIRONMENT_VERSION,
@@ -193,6 +194,7 @@ function validateVersions(document: Record<string, unknown>, issues: string[]): 
     ['scatter', PROJECT_SCATTER_VERSION],
     ['environment', PROJECT_ENVIRONMENT_VERSION],
     ['cameras', PROJECT_CAMERAS_VERSION],
+    ['assetLibrary', PROJECT_ASSET_LIBRARY_VERSION],
   ] as const;
   for (const [key, version] of versions) {
     const section = record(document[key]);
@@ -425,6 +427,7 @@ export function validateProjectDocument(
 
   const scatter = record(document.scatter);
   const scatterAssets = scatter ? record(scatter.assets) : null;
+  const scatterIds = new Set<string>();
   if (!scatterAssets) {
     issues.push('scatter.assets must be an object.');
   } else {
@@ -436,6 +439,7 @@ export function validateProjectDocument(
         continue;
       }
       if (asset.id !== key) issues.push(`${path}.id must match its record key.`);
+      scatterIds.add(asset.id);
       if (typeof asset.name !== 'string' || !asset.name.trim())
         issues.push(`${path}.name must be a non-empty string.`);
       if (!validateGraph(asset.graph)) issues.push(`${path}.graph is invalid.`);
@@ -445,6 +449,62 @@ export function validateProjectDocument(
       !(scatter.activeAssetId in scatterAssets)
     ) {
       issues.push('scatter.activeAssetId must reference an existing asset.');
+    }
+  }
+
+  const assetLibrary = record(document.assetLibrary);
+  const folders = assetLibrary ? record(assetLibrary.folders) : null;
+  const assetFolders = assetLibrary ? record(assetLibrary.assetFolders) : null;
+  const folderIds = new Set<string>();
+  if (!folders) issues.push('assetLibrary.folders must be an object.');
+  else {
+    for (const [key, value] of Object.entries(folders)) {
+      const folder = record(value);
+      const path = `assetLibrary.folders.${key}`;
+      if (!folder || !isRuntimeId(folder.id, 'asset-folder')) {
+        issues.push(`${path}.id is invalid.`);
+        continue;
+      }
+      folderIds.add(folder.id);
+      if (folder.id !== key) issues.push(`${path}.id must match its record key.`);
+      if (typeof folder.name !== 'string' || !folder.name.trim())
+        issues.push(`${path}.name must be a non-empty string.`);
+      if (folder.parentId !== null && !isRuntimeId(folder.parentId, 'asset-folder'))
+        issues.push(`${path}.parentId is invalid.`);
+      if (!Number.isInteger(folder.order) || (folder.order as number) < 0)
+        issues.push(`${path}.order must be a non-negative integer.`);
+    }
+    for (const [key, value] of Object.entries(folders)) {
+      const folder = record(value);
+      if (!folder || !isRuntimeId(folder.id, 'asset-folder')) continue;
+      if (folder.parentId !== null && !folderIds.has(String(folder.parentId)))
+        issues.push(`assetLibrary.folders.${key}.parentId references a missing folder.`);
+      const ancestors = new Set<string>([folder.id]);
+      let parentId = typeof folder.parentId === 'string' ? folder.parentId : null;
+      while (parentId) {
+        if (ancestors.has(parentId)) {
+          issues.push(`assetLibrary.folders.${key} creates a folder cycle.`);
+          break;
+        }
+        ancestors.add(parentId);
+        const parent = record(folders[parentId]);
+        parentId = typeof parent?.parentId === 'string' ? parent.parentId : null;
+      }
+    }
+  }
+  if (!assetFolders) issues.push('assetLibrary.assetFolders must be an object.');
+  else {
+    const projectAssetIds = new Set([
+      ...modelIds,
+      ...materialIds,
+      ...textureIds,
+      ...scatterIds,
+    ]);
+    for (const [assetId, folderId] of Object.entries(assetFolders)) {
+      if (!projectAssetIds.has(assetId))
+        issues.push(`assetLibrary.assetFolders.${assetId} references a missing asset.`);
+      if (!isRuntimeId(folderId, 'asset-folder') || !folderIds.has(folderId))
+        issues.push(`assetLibrary.assetFolders.${assetId} references a missing folder.`);
     }
   }
 

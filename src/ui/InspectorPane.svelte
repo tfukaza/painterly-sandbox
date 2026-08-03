@@ -183,9 +183,9 @@ function materialUseCount(id: MaterialAssetId): number {
         <label class="inspector-field">Distance scale <input aria-label="Terrain LOD distance scale" type="number" min="0.25" max="8" step="0.25" value={project.terrain.lod.distanceScale} on:change={(event) => onTerrainLod({ distanceScale: Number(event.currentTarget.value) })} /></label>
       </section>
       <section class="inspector-section">
-        <h3>Scatter placement</h3>
+        <h3>Particle placement</h3>
         <p class="inspector-note">Terrain strokes stay interactive while dense vegetation remains stable. Reproject when the terrain shape is ready.</p>
-        <button on:click={onTerrainScatterReproject}><Icon name="scatter" /> Reproject scatter to terrain</button>
+        <button on:click={onTerrainScatterReproject}><Icon name="particles" /> Reproject particles to terrain</button>
       </section>
     {:else if activeObject}
       <section class="inspector-section">

@@ -109,7 +109,7 @@ describe('portable Painterly project bundles', () => {
     });
     const decoded = decodeProjectBundle(legacy);
     assert.equal(decoded.migratedFrom, 7);
-    assert.equal(decoded.project.formatVersion, 8);
+    assert.equal(decoded.project.formatVersion, 9);
     assert.equal(decoded.project.materials.version, 3);
   });
 

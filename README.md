@@ -42,9 +42,10 @@ open project.
 A fresh project contains the authored terrain and the lightweight editor cube;
 it does not preload scenery models. Reusable example GLBs live in
 `source-assets/import-library/models/`, outside the client build. Choose
-**Import model** in the Project Assets browser to copy one into the current
-project, then place it from that browser. A model appears in the scene only
-after this explicit import-and-place workflow.
+**Import** in the Project Assets browser to copy a GLB or image texture into
+the current project, then place models from that browser. **Add** creates
+folders, IBR materials, particle systems, or the lightweight built-in Cube,
+Sphere, and Cylinder meshes without embedding model files.
 
 Materials live in the Project Assets browser. Create IBR Diffuse, IBR Specular,
 IBR Glossy, or IBR Glass, then open the material graph to connect image textures
@@ -52,10 +53,10 @@ and UV transforms before assigning it to an object slot in the Inspector.
 
 Select **Terrain** in the Outliner to sculpt, smooth, flatten, paint surface
 layers, cut or fill holes, tune chunk LOD, and place water bodies. Surface
-layers can reuse imported texture assets and their own UV scale. Scatter graphs
-are named assets in Project Assets; the active scatter places its ground cover,
-blades, foliage, and shrubs on the sculpted heightfield. Dense scatter remains
-stable while sculpting; use **Reproject scatter to terrain** in the Terrain
+layers can reuse imported texture assets and their own UV scale. Particle graphs
+are named assets in Project Assets; the active particle system places its ground
+cover, blades, foliage, and shrubs on the sculpted heightfield. Dense placement remains
+stable while sculpting; use **Reproject particles to terrain** in the Terrain
 inspector after a terrain pass to rebuild placement against the latest shape.
 
 Open **Camera tools** in the viewport to create named cameras, save the current

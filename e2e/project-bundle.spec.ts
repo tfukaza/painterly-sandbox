@@ -71,7 +71,7 @@ test('saves and reopens a portable project with copied model assets', async ({
   const objectName = inspector.getByLabel('Object name');
   await objectName.fill('Portable cube');
   await objectName.press('Tab');
-  await assetBrowser.getByLabel('Import GLB models').setInputFiles({
+  await assetBrowser.getByLabel('Import assets').setInputFiles({
     name: 'Bundle prop.glb',
     mimeType: 'model/gltf-binary',
     buffer: tinyTriangleGlb(),
@@ -98,9 +98,7 @@ test('saves and reopens a portable project with copied model assets', async ({
   await page.reload();
   await expect(outliner.getByRole('treeitem', { name: 'Cube', exact: true })).toBeVisible();
   await assetBrowser.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(
-    assetBrowser.getByRole('list', { name: 'Project asset files' }).getByRole('listitem'),
-  ).toHaveCount(0);
+  await expect(assetBrowser.locator('[data-asset-kind="model"]')).toHaveCount(0);
   await expect(app).toHaveAttribute('data-undo-depth', '0');
 
   await page.getByRole('button', { name: 'Project menu' }).click();

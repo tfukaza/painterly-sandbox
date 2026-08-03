@@ -62,7 +62,7 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
   const outliner = page.getByRole('complementary', { name: 'Outliner' });
   const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await assetBrowser.getByLabel('Import GLB models').setInputFiles({
+  await assetBrowser.getByLabel('Import assets').setInputFiles({
     name: 'Tiny Arch.glb',
     mimeType: 'model/gltf-binary',
     buffer: tinyTriangleGlb(),
@@ -72,7 +72,7 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
   await expect(page.locator('.placement-banner')).toContainText('Place Tiny Arch');
   await expect(app).toHaveAttribute('data-viewport-tool', 'place');
 
-  await modelAsset.getByRole('button', { name: 'Quick add model Tiny Arch' }).click();
+  await modelAsset.getByRole('button', { name: 'Add model Tiny Arch' }).click();
   await expect(page.locator('.placement-banner')).toHaveCount(0);
   const instance = outliner.getByRole('treeitem', { name: 'Tiny Arch', exact: true });
   await expect(instance).toBeVisible();
@@ -109,7 +109,7 @@ test('commits valid files from a mixed batch and rejects duplicate payloads', as
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   const app = page.locator('.painterly-sandbox');
-  const importControl = page.getByLabel('Import GLB models');
+  const importControl = page.getByLabel('Import assets');
   await importControl.setInputFiles([
     {
       name: 'external.gltf',
@@ -122,10 +122,10 @@ test('commits valid files from a mixed batch and rejects duplicate payloads', as
       buffer: tinyTriangleGlb(),
     },
   ]);
-  await expect(page.getByRole('alert')).toContainText('Choose a .glb file');
+  await expect(page.getByRole('alert')).toContainText('choose a GLB, PNG, JPEG, or WebP file');
   await page.getByRole('button', { name: 'Models', exact: true }).click();
   await expect(
-    page.getByRole('list', { name: 'Project asset files' }).getByRole('listitem'),
+    page.getByRole('list', { name: 'Project asset files' }).locator('[data-asset-kind="model"]'),
   ).toHaveCount(1);
   await expect(
     page.getByRole('list', { name: 'Project asset files' }).getByText('Tiny Plaza', { exact: true }),
@@ -138,6 +138,6 @@ test('commits valid files from a mixed batch and rejects duplicate payloads', as
   });
   await expect(page.getByRole('alert')).toContainText('already exists in this project');
   await expect(
-    page.getByRole('list', { name: 'Project asset files' }).getByRole('listitem'),
+    page.getByRole('list', { name: 'Project asset files' }).locator('[data-asset-kind="model"]'),
   ).toHaveCount(1);
 });

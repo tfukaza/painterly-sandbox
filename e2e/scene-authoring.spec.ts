@@ -69,7 +69,6 @@ test('fresh projects expose only terrain and the lightweight cube', async ({ pag
   await expect(outliner.locator('[data-scene-object-id]')).toHaveCount(1);
   const assets = page.getByRole('complementary', { name: 'Project assets' });
   await assets.getByRole('button', { name: 'Models', exact: true }).click();
-  await expect(
-    assets.getByText('Import a GLB to add a model.'),
-  ).toBeVisible();
+  for (const name of ['Cube', 'Sphere', 'Cylinder'])
+    await expect(assets.getByRole('button', { name: `Add built-in ${name}` })).toBeVisible();
 });

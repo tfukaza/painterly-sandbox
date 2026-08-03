@@ -8,6 +8,7 @@ export const RUNTIME_ID_KINDS = [
   'water',
   'scatter',
   'camera',
+  'asset-folder',
 ] as const;
 
 export type RuntimeIdKind = (typeof RUNTIME_ID_KINDS)[number];
@@ -21,8 +22,14 @@ export type TerrainLayerId = RuntimeId<'terrain-layer'>;
 export type WaterBodyId = RuntimeId<'water'>;
 export type ScatterAssetId = RuntimeId<'scatter'>;
 export type CameraId = RuntimeId<'camera'>;
+export type AssetFolderId = RuntimeId<'asset-folder'>;
+export type ProjectAssetId =
+  | ModelAssetId
+  | MaterialAssetId
+  | TextureAssetId
+  | ScatterAssetId;
 
-const RUNTIME_ID_PATTERN = /^(project|object|model|material|texture|terrain-layer|water|scatter|camera):[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const RUNTIME_ID_PATTERN = /^(project|object|model|material|texture|terrain-layer|water|scatter|camera|asset-folder):[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export function isRuntimeId<Kind extends RuntimeIdKind>(
   value: unknown,
@@ -96,8 +103,16 @@ export function createCameraId(): CameraId {
   return runtimeId('camera', uuid);
 }
 
+export function createAssetFolderId(): AssetFolderId {
+  const uuid = globalThis.crypto?.randomUUID?.() ?? fallbackUuid();
+  return runtimeId('asset-folder', uuid);
+}
+
 export const BUILTIN_SCENE_OBJECT_IDS = {
   editorCube: runtimeId('object', 'editor-cube'),
+  primitiveCubeTemplate: runtimeId('object', 'primitive-cube-template'),
+  primitiveSphereTemplate: runtimeId('object', 'primitive-sphere-template'),
+  primitiveCylinderTemplate: runtimeId('object', 'primitive-cylinder-template'),
 } as const;
 
 export const BUILTIN_MATERIAL_ASSET_IDS = {

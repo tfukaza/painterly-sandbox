@@ -3986,6 +3986,9 @@ interface RuntimePainterlyObjectResources {
 
 const BUILTIN_SOURCE_SCENE_IDS = {
   'editor-cube': BUILTIN_SCENE_OBJECT_IDS.editorCube,
+  cube: BUILTIN_SCENE_OBJECT_IDS.primitiveCubeTemplate,
+  sphere: BUILTIN_SCENE_OBJECT_IDS.primitiveSphereTemplate,
+  cylinder: BUILTIN_SCENE_OBJECT_IDS.primitiveCylinderTemplate,
 } as const;
 
 function sceneSourceKey(object: ProjectSceneObjectV1): string {
@@ -4512,6 +4515,37 @@ export class PainterlyShaderScene {
       this.editorCube,
       [this.editorCube],
     );
+
+    const primitiveMaterial = createPainterlyReflectionMaterial(
+      this.scene,
+      this.environmentTexture,
+      { surface: 'ibr-diffuse', frameUniforms: this.frameUniforms },
+    );
+    const primitiveDefinition = createIbrMaterialDefinition('ibr-diffuse');
+    primitiveDefinition.params.baseColor = '#b9bdc4';
+    applyPainterlyParams(primitiveMaterial, primitiveDefinition.params);
+    const primitiveTemplates = [
+      {
+        id: BUILTIN_SCENE_OBJECT_IDS.primitiveCubeTemplate,
+        mesh: MeshBuilder.CreateBox('builtin-cube-template', { size: 2 }, this.scene),
+      },
+      {
+        id: BUILTIN_SCENE_OBJECT_IDS.primitiveSphereTemplate,
+        mesh: MeshBuilder.CreateSphere('builtin-sphere-template', { diameter: 2, segments: 32 }, this.scene),
+      },
+      {
+        id: BUILTIN_SCENE_OBJECT_IDS.primitiveCylinderTemplate,
+        mesh: MeshBuilder.CreateCylinder('builtin-cylinder-template', { height: 2, diameter: 2, tessellation: 32 }, this.scene),
+      },
+    ] as const;
+    for (const { id, mesh } of primitiveTemplates) {
+      mesh.position.y = 1;
+      mesh.material = primitiveMaterial;
+      mesh.isPickable = false;
+      mesh.receiveShadows = true;
+      mesh.setEnabled(false);
+      this.registerCanonicalSceneObject(id, mesh, [mesh]);
+    }
 
     // Use a scene-owned utility layer. The shared Babylon default can belong
     // to another canvas when the blade-model preview creates its own engine,
@@ -5922,10 +5956,15 @@ export class PainterlyShaderScene {
       }>;
     }> = [];
     for (const object of Object.values(this.projectScene.objects)) {
-      if (object.source.kind !== 'model') continue;
+      if (
+        object.source.kind === 'group' ||
+        (object.source.kind === 'builtin' && object.source.builtin === 'editor-cube')
+      ) continue;
       const handle = this.sceneRuntimeHandles.get(object.id);
-      const asset = this.projectModels?.assets[object.source.assetId];
-      if (!handle || !asset) continue;
+      const asset = object.source.kind === 'model'
+        ? this.projectModels?.assets[object.source.assetId]
+        : null;
+      if (!handle || (object.source.kind === 'model' && !asset)) continue;
       const fallbackSlots = new Map<string, number>();
       const meshes: (typeof plans)[number]['meshes'] = [];
       for (const mesh of handle.pickMeshes) {
@@ -5933,8 +5972,9 @@ export class PainterlyShaderScene {
           this.authoredMeshMaterials.set(mesh, mesh.material);
         const authored = this.authoredMeshMaterials.get(mesh) ?? null;
         const authoredName = authored?.name?.trim() ?? '';
-        let slot = asset.materialSlots.find((candidate) => candidate.name === authoredName)?.slot;
-        if (slot === undefined) {
+        let slot = asset?.materialSlots.find((candidate) => candidate.name === authoredName)?.slot;
+        if (object.source.kind === 'builtin') slot = 0;
+        else if (slot === undefined) {
           const key = authoredName || `mesh:${mesh.name}`;
           if (!fallbackSlots.has(key)) fallbackSlots.set(key, fallbackSlots.size);
           slot = fallbackSlots.get(key)!;
@@ -5965,7 +6005,7 @@ export class PainterlyShaderScene {
     const effectObjectIds = painterlyObjectIds.slice(0, 255);
     if (painterlyObjectIds.length > effectObjectIds.length) {
       this.onError(
-        'Painterly screen effects support 255 imported objects at once; additional objects keep beauty shading without selective effects.',
+        'Illustrated screen effects support 255 material-assigned objects at once; additional objects keep beauty shading without selective effects.',
       );
     }
     const encodedIds = encodeSceneObjectIds(effectObjectIds);

@@ -24,7 +24,7 @@ test('a source-only model renders only after import and accepts an authored mate
   ).toHaveCount(0);
 
   const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
-  await assetBrowser.getByLabel('Import GLB models').setInputFiles(
+  await assetBrowser.getByLabel('Import assets').setInputFiles(
     path.resolve('source-assets/import-library/models/blue-stripe-silver.glb'),
   );
   await expect(

@@ -8,7 +8,8 @@ export type ProjectChangeDomain =
   | 'materials'
   | 'textures'
   | 'cameras'
-  | 'terrain';
+  | 'terrain'
+  | 'assetLibrary';
 
 export interface ProjectChange {
   domains: ProjectChangeDomain[];
@@ -34,7 +35,7 @@ export function projectChange(
 
 export function wholeProjectChange(): ProjectChange {
   return projectChange(
-    ['scatter', 'environment', 'scene', 'models', 'materials', 'textures', 'cameras', 'terrain'],
+    ['scatter', 'environment', 'scene', 'models', 'materials', 'textures', 'cameras', 'terrain', 'assetLibrary'],
     'rebuild',
   );
 }

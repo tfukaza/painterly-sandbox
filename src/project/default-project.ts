@@ -22,6 +22,7 @@ import {
 } from './ids.js';
 import {
   PROJECT_CAMERAS_VERSION,
+  PROJECT_ASSET_LIBRARY_VERSION,
   PROJECT_DOCUMENT_VERSION,
   PROJECT_ENVIRONMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
@@ -174,6 +175,11 @@ export function createProjectFromCurrentState(
         fps: 30,
       },
     },
+    assetLibrary: {
+      version: PROJECT_ASSET_LIBRARY_VERSION,
+      folders: {},
+      assetFolders: {},
+    },
   };
 }
 
@@ -195,7 +201,7 @@ export function createBlankProject(
 ): ProjectDocument {
   const project = createDefaultProject({ name: 'Untitled Scene', ...options });
   const scatter = project.scatter.assets[project.scatter.activeAssetId]!;
-  scatter.name = 'Empty Scatter';
+  scatter.name = 'Empty Particles';
   for (const node of scatter.graph.nodes) {
     if ('enabled' in node) node.enabled = false;
   }

@@ -1,5 +1,6 @@
 import {
   PROJECT_CAMERAS_VERSION,
+  PROJECT_ASSET_LIBRARY_VERSION,
   PROJECT_DOCUMENT_VERSION,
   PROJECT_ENVIRONMENT_VERSION,
   PROJECT_MATERIALS_VERSION,
@@ -329,6 +330,17 @@ const migrateV7ToV8: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV8ToV9: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  candidate.assetLibrary = {
+    version: PROJECT_ASSET_LIBRARY_VERSION,
+    folders: {},
+    assetFolders: {},
+  };
+  candidate.formatVersion = 9;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -338,6 +350,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [5, migrateV5ToV6],
   [6, migrateV6ToV7],
   [7, migrateV7ToV8],
+  [8, migrateV8ToV9],
 ]);
 
 export function migrateProjectDocument(

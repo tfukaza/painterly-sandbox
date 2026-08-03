@@ -83,7 +83,7 @@ describe('shared editor design system', () => {
     assert.match(outliner, /on:contextmenu=/);
     assert.match(assetBrowser, /aria-label="Project assets"/);
     assert.match(assetBrowser, /aria-label="Asset folders"/);
-    assert.match(assetBrowser, /Models[\s\S]*Materials[\s\S]*Textures[\s\S]*Scatter/);
+    assert.match(assetBrowser, /Models[\s\S]*Materials[\s\S]*Textures[\s\S]*Particles/);
     assert.match(assetBrowser, /Resize project assets/);
     assert.match(assetBrowser, /aria-label="Project asset files"/);
     assert.doesNotMatch(assetBrowser, /class="asset-group"|asset-card-grid/);

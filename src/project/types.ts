@@ -3,6 +3,7 @@ import type { MeadowEnvironmentConfig } from '../ui/environment/types.js';
 import type { MeadowGraphDoc } from '../ui/graph/types.js';
 import type {
   CameraId,
+  AssetFolderId,
   MaterialAssetId,
   ModelAssetId,
   ProjectId,
@@ -13,7 +14,7 @@ import type {
   WaterBodyId,
 } from './ids.js';
 
-export const PROJECT_DOCUMENT_VERSION = 8 as const;
+export const PROJECT_DOCUMENT_VERSION = 9 as const;
 export const PROJECT_SCENE_VERSION = 4 as const;
 export const PROJECT_TERRAIN_VERSION = 2 as const;
 export const PROJECT_MODELS_VERSION = 2 as const;
@@ -22,6 +23,7 @@ export const PROJECT_TEXTURES_VERSION = 1 as const;
 export const PROJECT_SCATTER_VERSION = 1 as const;
 export const PROJECT_ENVIRONMENT_VERSION = 1 as const;
 export const PROJECT_CAMERAS_VERSION = 2 as const;
+export const PROJECT_ASSET_LIBRARY_VERSION = 1 as const;
 
 export type ProjectVector3 = [number, number, number];
 
@@ -31,8 +33,18 @@ export interface ProjectTransformV1 {
   scale: ProjectVector3;
 }
 
+export const BUILTIN_PRIMITIVE_MESH_KINDS = [
+  'cube',
+  'sphere',
+  'cylinder',
+] as const;
+
+export type BuiltinPrimitiveMeshKind =
+  (typeof BUILTIN_PRIMITIVE_MESH_KINDS)[number];
+
 export const BUILTIN_SCENE_OBJECT_KINDS = [
   'editor-cube',
+  ...BUILTIN_PRIMITIVE_MESH_KINDS,
 ] as const;
 
 export type BuiltinSceneObjectKind =
@@ -202,6 +214,20 @@ export interface ProjectCamerasV1 {
   };
 }
 
+export interface ProjectAssetFolderV1 {
+  id: AssetFolderId;
+  name: string;
+  parentId: AssetFolderId | null;
+  order: number;
+}
+
+export interface ProjectAssetLibraryV1 {
+  version: typeof PROJECT_ASSET_LIBRARY_VERSION;
+  folders: Record<string, ProjectAssetFolderV1>;
+  /** Missing entries live at the project root. */
+  assetFolders: Record<string, AssetFolderId>;
+}
+
 export interface ProjectDocumentV1 {
   formatVersion: typeof PROJECT_DOCUMENT_VERSION;
   id: ProjectId;
@@ -214,6 +240,7 @@ export interface ProjectDocumentV1 {
   scatter: ProjectScatterV1;
   environment: ProjectEnvironmentV1;
   cameras: ProjectCamerasV1;
+  assetLibrary: ProjectAssetLibraryV1;
 }
 
 export type ProjectDocument = ProjectDocumentV1;

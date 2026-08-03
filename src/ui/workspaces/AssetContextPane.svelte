@@ -14,7 +14,7 @@ $: materialUsage = material ? materialReferences(project, material.id) : [];
 </script>
 
 <aside class="editor-panel asset-context-pane" aria-label="Asset context inspector">
-  <header class="editor-panel-header"><h2>{target?.kind === 'material' ? 'Material' : target?.kind === 'scatter' ? 'Scatter' : 'Asset'}</h2></header>
+  <header class="editor-panel-header"><h2>{target?.kind === 'material' ? 'Material' : target?.kind === 'scatter' ? 'Particles' : 'Asset'}</h2></header>
   <div class="asset-context-content">
     {#if material}
       <section><h3>{material.name}</h3><p>Edits update every scene slot that uses this material.</p></section>
@@ -25,11 +25,11 @@ $: materialUsage = material ? materialReferences(project, material.id) : [];
     {:else if scatter}
       <section><h3>{scatter.name}</h3><p>Opening and editing this definition does not change the rendered scene.</p></section>
       <section><span>Scene status</span><strong>{project.scatter.activeAssetId === scatter.id ? 'Used in scene' : 'Not used in scene'}</strong>
-        {#if project.scatter.activeAssetId !== scatter.id}<button class="primary" on:click={onUseScatter}><Icon name="scatter" /> Use in scene</button>{/if}
+        {#if project.scatter.activeAssetId !== scatter.id}<button class="primary" on:click={onUseScatter}><Icon name="particles" /> Use in scene</button>{/if}
       </section>
-      <section><span>Graph</span><strong>{scatter.graph.nodes.length} nodes · {scatter.graph.edges.length} connections</strong><p>The current project supports one scene scatter definition at a time.</p></section>
+      <section><span>Graph</span><strong>{scatter.graph.nodes.length} nodes · {scatter.graph.edges.length} connections</strong><p>The current project supports one scene particle definition at a time.</p></section>
     {:else}
-      <section><h3>Choose an asset</h3><p>Open a material or scatter definition from the browser.</p></section>
+      <section><h3>Choose an asset</h3><p>Open a material or particle definition from the browser.</p></section>
     {/if}
   </div>
 </aside>

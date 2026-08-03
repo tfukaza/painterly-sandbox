@@ -15,7 +15,7 @@ changing phase boundaries or declaring a phase complete.
 | 3. Object authoring | Runtime object IDs, GLB import, transforms, duplicate/delete, grouping, multi-select, grounding, and imported material slots. | Complete |
 | 4. Material system | Named material library, typed material node graphs, texture/UV inputs, and per-slot assignment to imported meshes. | Complete |
 | 5. Terrain | Chunked heightfield, sculpting, surface layers, splat painting, LOD, holes, and water. | Complete |
-| 6. Scatter | Named scatter assets and vegetation placement over the sculpted terrain. | Complete |
+| 6. Particles | Named particle assets and procedural placement over the sculpted terrain. The serialized domain remains `scatter` for compatibility. | Complete |
 | 7. Output | Named cameras, configurable still rendering, camera keyframes, and video export. | Complete |
 | 8. Arbitrary-object render parity | Finish the renderer half of original Phase 3: replace showcase-only effect/probe assumptions with runtime-ID registration so imported painterly meshes receive the same selective auxiliary effects, using dynamic/lazy probe ownership and clean removal. | Complete |
 | 9. IBR material cutover | Replace visible physical-material paths with built-in IBR Diffuse, Specular, Glossy, and Glass variants; translate imported appearance to IBR; and isolate IBR Grass as terrain-only. | Complete |
@@ -54,15 +54,17 @@ Acceptance criteria:
 
 Explicitly deferred beyond Phase 8: snapping and terrain-normal conforming;
 normal/ORM material channels and reusable subgraphs; multiple simultaneous
-scatter instances; and offline deterministic rendering or additional output
+particle instances; and offline deterministic rendering or additional output
 encoders.
 
-The current project format is v8. New projects keep the terrain
-and lightweight editor cube but retire the historical built-in scenery roster;
+The current project format is v9. New projects keep the terrain
+and lightweight editor cube, while Cube, Sphere, and Cylinder are available as
+virtual built-in mesh assets with ordinary transform and material-slot behavior;
+the historical built-in scenery roster remains retired.
 reusable example GLBs are source-only inputs that must be imported into a
 project before placement. Terrain uses a 129² persisted heightfield
 split into 32-cell render chunks, with byte splat/hole fields, textured surface
-layers, three-level mesh LOD, and regional water bodies. Scatter graphs are
+layers, three-level mesh LOD, and regional water bodies. Particle graphs are
 named library assets and every vegetation placement path samples the authored
 heightfield; dense scenes reproject explicitly after sculpt passes so brush
 input never triggers a blocking full-graph rebuild. The camera section persists named views, keyframe tracks, still
@@ -74,5 +76,5 @@ The original product systems are implemented, but the persistent four-region
 shell no longer matches the desired scenery-builder workflow. The subsequent
 UI/UX architecture migration is specified in
 [`ui-ux-overhaul-plan.md`](ui-ux-overhaul-plan.md). It preserves the frozen
-phase history above while delivering contextual Build, Terrain, Scatter,
+phase history above while delivering contextual Build, Terrain, Particles,
 Materials, and Output workspaces around the live Scene viewport.

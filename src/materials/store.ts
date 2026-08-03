@@ -1,5 +1,5 @@
 import type { LineChangeRequest } from '@snap-engine/snapline';
-import { createMaterialAssetId, type MaterialAssetId, type TextureAssetId } from '../project/ids.js';
+import { createMaterialAssetId, type AssetFolderId, type MaterialAssetId, type TextureAssetId } from '../project/ids.js';
 import { currentProject, mutateProjectSlice } from '../project/store.js';
 import { projectChange } from '../project/change.js';
 import {
@@ -114,7 +114,10 @@ export function applyMaterialLineChange(assetId: MaterialAssetId, request: LineC
   });
 }
 
-export function createMaterialAsset(kind: IbrSurfaceKind = 'ibr-diffuse'): MaterialAssetId {
+export function createMaterialAsset(
+  kind: IbrSurfaceKind = 'ibr-diffuse',
+  folderId: AssetFolderId | null = null,
+): MaterialAssetId {
   const definition = createIbrMaterialDefinition(kind);
   const existing = currentProject().materials.assets;
   const base = `New ${IBR_SURFACE_DESCRIPTORS[kind].label} material`;
@@ -126,11 +129,16 @@ export function createMaterialAsset(kind: IbrSurfaceKind = 'ibr-diffuse'): Mater
   const id = createMaterialAssetId();
   void mutateProjectSlice({
     label: 'Create material',
-    change: projectChange('materials'),
-    select: (project) => project.materials,
-    replace: (project, materials) => { project.materials = materials; },
-    mutate: (materials) => {
-      materials.assets[id] = { id, name, graph: createMaterialGraph(definition) };
+    change: projectChange(['materials', 'assetLibrary']),
+    select: (project) => ({ materials: project.materials, assetLibrary: project.assetLibrary }),
+    replace: (project, slice) => {
+      project.materials = slice.materials;
+      project.assetLibrary = slice.assetLibrary;
+    },
+    mutate: (slice) => {
+      slice.materials.assets[id] = { id, name, graph: createMaterialGraph(definition) };
+      if (folderId && slice.assetLibrary.folders[folderId])
+        slice.assetLibrary.assetFolders[id] = folderId;
     },
   });
   return id;
@@ -142,11 +150,16 @@ export function duplicateMaterialAsset(sourceId: MaterialAssetId): MaterialAsset
   const id = createMaterialAssetId();
   void mutateProjectSlice({
     label: 'Duplicate material',
-    change: projectChange('materials'),
-    select: (project) => project.materials,
-    replace: (project, materials) => { project.materials = materials; },
-    mutate: (materials) => {
-      materials.assets[id] = { ...structuredClone(source), id, name: `${source.name} copy` };
+    change: projectChange(['materials', 'assetLibrary']),
+    select: (project) => ({ materials: project.materials, assetLibrary: project.assetLibrary }),
+    replace: (project, slice) => {
+      project.materials = slice.materials;
+      project.assetLibrary = slice.assetLibrary;
+    },
+    mutate: (slice) => {
+      slice.materials.assets[id] = { ...structuredClone(source), id, name: `${source.name} copy` };
+      const folderId = slice.assetLibrary.assetFolders[sourceId];
+      if (folderId) slice.assetLibrary.assetFolders[id] = folderId;
     },
   });
   return id;
@@ -174,11 +187,16 @@ export function deleteMaterialAsset(
   if (replacementId && (!project.materials.assets[replacementId] || replacementId === assetId)) return false;
   return mutateProjectSlice({
     label: 'Delete material',
-    change: projectChange(['materials', 'scene']),
-    select: (document) => ({ materials: document.materials, scene: document.scene }),
-    replace: (document, slice) => { document.materials = slice.materials; document.scene = slice.scene; },
+    change: projectChange(['materials', 'scene', 'assetLibrary']),
+    select: (document) => ({ materials: document.materials, scene: document.scene, assetLibrary: document.assetLibrary }),
+    replace: (document, slice) => {
+      document.materials = slice.materials;
+      document.scene = slice.scene;
+      document.assetLibrary = slice.assetLibrary;
+    },
     mutate: (slice) => {
       delete slice.materials.assets[assetId];
+      delete slice.assetLibrary.assetFolders[assetId];
       for (const object of Object.values(slice.scene.objects))
         for (const slot of object.materialSlots)
           if (slot.materialId === assetId) slot.materialId = replacementId ?? null;

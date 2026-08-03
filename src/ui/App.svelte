@@ -95,9 +95,12 @@ import {
 } from '../project/bundle.js';
 import {
   BUILTIN_SCENE_OBJECT_IDS,
+  createAssetFolderId,
+  type AssetFolderId,
   createMaterialAssetId,
   type MaterialAssetId,
   type ModelAssetId,
+  type ProjectAssetId,
   type SceneObjectId,
   type ScatterAssetId,
   type CameraId,
@@ -105,10 +108,20 @@ import {
   type WaterBodyId,
 } from '../project/ids.js';
 import { createModelAssetFromFile } from '../project/model-assets.js';
+import { createTextureAssetFromFile } from '../project/texture-assets.js';
+import {
+  assetFolderIsEmpty,
+  createAssetFolder as createProjectAssetFolder,
+  deleteEmptyAssetFolder,
+  moveAssetToFolder,
+  renameAssetFolder as renameProjectAssetFolder,
+} from '../project/asset-library.js';
+import { BUILTIN_MESH_DESCRIPTORS } from '../project/builtin-meshes.js';
 import { modelReferences } from '../project/references.js';
 import { fingerprintProject } from '../project/fingerprint.js';
 import type {
   ProjectPlaceableSceneSourceV1,
+  BuiltinPrimitiveMeshKind,
   ProjectSceneV1,
   ProjectTransformV1,
   ProjectTerrainV1,
@@ -143,6 +156,7 @@ import {
 } from '../cameras/store.js';
 import {
   createModelSceneObject,
+  createBuiltinMeshSceneObject,
   deleteSceneObjects,
   duplicateSceneObjects,
   groupSceneObjects,
@@ -161,10 +175,9 @@ import {
   type WorkspaceSelectionId,
 } from './workspace/store.js';
 
-type ModelPlacementSource = Extract<
-  ProjectPlaceableSceneSourceV1,
-  { kind: 'model' }
->;
+type AssetPlacementSource =
+  | Extract<ProjectPlaceableSceneSourceV1, { kind: 'model' }>
+  | { kind: 'builtin'; builtin: BuiltinPrimitiveMeshKind };
 
 const emptyDiagnostics: PainterlyShaderDiagnostics = {
   fps: 0,
@@ -264,7 +277,7 @@ let soakCopyLabel = 'Copy soak JSON';
 let worldEditorState = selectWorldEditorState(currentProject());
 let cubeSelected = false;
 let applyingProjectRendererState = false;
-let placingSource: ModelPlacementSource | null = null;
+let placingSource: AssetPlacementSource | null = null;
 let terrainBrush: TerrainBrush = { radius: 12, strength: 0.45, falloff: 1.4 };
 let terrainSculptMode: TerrainSculptMode = 'raise';
 let activeTerrainLayerId: TerrainLayerId | null = currentProject().terrain.surfaceLayers[0]?.id ?? null;
@@ -289,7 +302,9 @@ $: selectedSceneObjectIds = $workspaceStore.selectedIds.filter(
 $: activeSceneObjectId = selectedSceneObjectIds.at(-1) ?? null;
 $: cubeSelected = activeSceneObjectId === BUILTIN_SCENE_OBJECT_IDS.editorCube;
 $: placementLabel = placingSource
-  ? $project.models.assets[placingSource.assetId]?.name ?? 'imported model'
+  ? placingSource.kind === 'model'
+    ? $project.models.assets[placingSource.assetId]?.name ?? 'imported model'
+    : BUILTIN_MESH_DESCRIPTORS[placingSource.builtin].name.toLocaleLowerCase()
   : '';
 $: if (renderer && !tourActive) {
   synchronizeProjectRenderer(() =>
@@ -459,8 +474,8 @@ onMount(() => {
           },
           onSceneObjectPlacement: (source, position) => {
             if (applyingTourRendererState || applyingProjectRendererState) return;
-            if (source.kind !== 'model') return;
-            addPlacedSceneObject(source, position);
+            if (source.kind === 'builtin' && source.builtin === 'editor-cube') return;
+            addPlacedSceneObject(source as AssetPlacementSource, position);
             finishPlacement();
           },
         },
@@ -1207,21 +1222,30 @@ function reparentSelectedSceneObjects(parentId: SceneObjectId | null): void {
 }
 
 function addPlacedSceneObject(
-  source: ModelPlacementSource,
+  source: AssetPlacementSource,
   position: ProjectTransformV1['position'] = [0, 0, 0],
 ): void {
   let nextSelection: SceneObjectId[] = [];
   mutateScene('Place scene object', (scene) => {
-    const asset = currentProject().models.assets[source.assetId];
-    if (!asset) return;
-    nextSelection = createModelSceneObject(
-      scene,
-      asset.id,
-      asset.name,
-      position,
-      undefined,
-      asset.materialSlots,
-    ).selectedIds;
+    if (source.kind === 'model') {
+      const asset = currentProject().models.assets[source.assetId];
+      if (!asset) return;
+      nextSelection = createModelSceneObject(
+        scene,
+        asset.id,
+        asset.name,
+        position,
+        undefined,
+        asset.materialSlots,
+      ).selectedIds;
+    } else {
+      nextSelection = createBuiltinMeshSceneObject(
+        scene,
+        source.builtin,
+        BUILTIN_MESH_DESCRIPTORS[source.builtin].name,
+        position,
+      ).selectedIds;
+    }
   });
   if (nextSelection.length) workspaceStore.selectMany(nextSelection);
 }
@@ -1239,7 +1263,18 @@ function quickAddModel(assetId: ModelAssetId): void {
   workspaceStore.setToolMode('move');
 }
 
-function beginSourcePlacement(source: ModelPlacementSource): void {
+function beginBuiltinMeshPlacement(builtin: BuiltinPrimitiveMeshKind): void {
+  beginSourcePlacement({ kind: 'builtin', builtin });
+}
+
+function quickAddBuiltinMesh(builtin: BuiltinPrimitiveMeshKind): void {
+  if (placingSource) cancelPlacement();
+  addPlacedSceneObject({ kind: 'builtin', builtin });
+  workspaceStore.setBrowserScope('scene');
+  workspaceStore.setToolMode('move');
+}
+
+function beginSourcePlacement(source: AssetPlacementSource): void {
   placingSource = structuredClone(source);
   workspaceStore.setToolMode('place');
   renderer?.setPlacementMode(source);
@@ -1257,39 +1292,81 @@ function cancelPlacement(): void {
   workspaceStore.cancelTool();
 }
 
-async function importModels(files: readonly File[]): Promise<void> {
+async function importAssets(
+  files: readonly File[],
+  folderId: AssetFolderId | null = null,
+): Promise<void> {
   const knownAssets = Object.values(currentProject().models.assets);
   const names = knownAssets.map((candidate) => candidate.name);
-  const imported = [] as Awaited<ReturnType<typeof createModelAssetFromFile>>[];
+  const knownTextures = Object.values(currentProject().textures.assets);
+  const textureNames = knownTextures.map((candidate) => candidate.name);
+  const importedModels = [] as Awaited<ReturnType<typeof createModelAssetFromFile>>[];
+  const importedTextures = [] as Awaited<ReturnType<typeof createTextureAssetFromFile>>[];
   const issues: string[] = [];
   for (const file of files) {
     try {
-      const asset = await createModelAssetFromFile(file, { existingNames: names });
-      if (knownAssets.some((candidate) =>
-        candidate.byteLength === asset.byteLength &&
-        candidate.contentBase64 === asset.contentBase64
-      )) {
-        issues.push(`${file.name}: already exists in this project`);
-        continue;
+      if (/\.glb$/i.test(file.name) || file.type === 'model/gltf-binary') {
+        const asset = await createModelAssetFromFile(file, { existingNames: names });
+        if (knownAssets.some((candidate) =>
+          candidate.byteLength === asset.byteLength &&
+          candidate.contentBase64 === asset.contentBase64
+        )) {
+          issues.push(`${file.name}: already exists in this project`);
+          continue;
+        }
+        knownAssets.push(asset);
+        names.push(asset.name);
+        importedModels.push(asset);
+      } else if (/^image\/(png|jpeg|webp)$/.test(file.type)) {
+        const asset = await createTextureAssetFromFile(file, { existingNames: textureNames });
+        if (knownTextures.some((candidate) =>
+          candidate.byteLength === asset.byteLength &&
+          candidate.contentBase64 === asset.contentBase64
+        )) {
+          issues.push(`${file.name}: already exists in this project`);
+          continue;
+        }
+        knownTextures.push(asset);
+        textureNames.push(asset.name);
+        importedTextures.push(asset);
+      } else {
+        issues.push(`${file.name}: choose a GLB, PNG, JPEG, or WebP file`);
       }
-      knownAssets.push(asset);
-      names.push(asset.name);
-      imported.push(asset);
     } catch (error) {
       issues.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  if (imported.length) {
+  const importedCount = importedModels.length + importedTextures.length;
+  if (importedCount) {
     mutateProjectSlice({
-      label: `Import ${imported.length} model ${imported.length === 1 ? 'asset' : 'assets'}`,
-      change: projectChange('models'),
-      select: (project) => project.models,
-      replace: (project, models) => { project.models = models; },
-      mutate: (models) => {
-        for (const asset of imported) models.assets[asset.id] = structuredClone(asset);
+      label: `Import ${importedCount} ${importedCount === 1 ? 'asset' : 'assets'}`,
+      change: projectChange(['models', 'textures', 'assetLibrary']),
+      select: (project) => ({
+        models: project.models,
+        textures: project.textures,
+        assetLibrary: project.assetLibrary,
+      }),
+      replace: (project, slice) => {
+        project.models = slice.models;
+        project.textures = slice.textures;
+        project.assetLibrary = slice.assetLibrary;
+      },
+      mutate: (slice) => {
+        const targetFolder = folderId && slice.assetLibrary.folders[folderId]
+          ? folderId
+          : null;
+        for (const asset of importedModels) {
+          slice.models.assets[asset.id] = structuredClone(asset);
+          if (targetFolder) slice.assetLibrary.assetFolders[asset.id] = targetFolder;
+        }
+        for (const asset of importedTextures) {
+          slice.textures.assets[asset.id] = structuredClone(asset);
+          if (targetFolder) slice.assetLibrary.assetFolders[asset.id] = targetFolder;
+        }
       },
     });
-    if (imported.length === 1) beginModelPlacement(imported[0]!.id);
+    if (importedModels.length === 1 && importedTextures.length === 0)
+      beginModelPlacement(importedModels[0]!.id);
   }
   errorMessage = issues.join(' · ');
 }
@@ -1298,10 +1375,16 @@ function deleteModelAsset(assetId: ModelAssetId): void {
   if (modelReferences(currentProject(), assetId).length > 0) return;
   mutateProjectSlice({
     label: 'Delete model asset',
-    change: projectChange('models'),
-    select: (document) => document.models,
-    replace: (document, models) => { document.models = models; },
-    mutate: (models) => { delete models.assets[assetId]; },
+    change: projectChange(['models', 'assetLibrary']),
+    select: (document) => ({ models: document.models, assetLibrary: document.assetLibrary }),
+    replace: (document, slice) => {
+      document.models = slice.models;
+      document.assetLibrary = slice.assetLibrary;
+    },
+    mutate: (slice) => {
+      delete slice.models.assets[assetId];
+      delete slice.assetLibrary.assetFolders[assetId];
+    },
   });
 }
 
@@ -1526,8 +1609,8 @@ function useEditedScatterInScene(): void {
   if (target?.kind === 'scatter') setActiveScatterAsset(target.assetId);
 }
 
-function createNewScatter(): void {
-  openScatterAsset(createScatterAsset());
+function createNewScatter(folderId: AssetFolderId | null = null): void {
+  openScatterAsset(createScatterAsset(undefined, folderId));
 }
 
 function duplicateScatter(id: ScatterAssetId): void {
@@ -1540,9 +1623,69 @@ function removeScatter(id: ScatterAssetId): void {
   if (deleteScatterAsset(id) && wasOpen) openScatterEditor();
 }
 
-function createNewMaterial(kind: import('../materials/ibr/types.js').IbrSurfaceKind): void {
-  const id = createMaterialAsset(kind);
+function createNewMaterial(
+  kind: import('../materials/ibr/types.js').IbrSurfaceKind,
+  folderId: AssetFolderId | null = null,
+): void {
+  const id = createMaterialAsset(kind, folderId);
   workspaceStore.openAssetEditor({ kind: 'material', assetId: id, sourceObjectId: null });
+}
+
+function createAssetFolder(
+  name: string,
+  parentId: AssetFolderId | null,
+): AssetFolderId | null {
+  const id = createAssetFolderId();
+  let created: AssetFolderId | null = null;
+  mutateProjectSlice({
+    label: 'Create asset folder',
+    change: projectChange('assetLibrary'),
+    select: (document) => document.assetLibrary,
+    replace: (document, library) => { document.assetLibrary = library; },
+    mutate: (library) => {
+      created = createProjectAssetFolder(library, name, parentId, () => id);
+    },
+  });
+  return created;
+}
+
+function renameAssetFolder(id: AssetFolderId, name: string): void {
+  mutateProjectSlice({
+    label: 'Rename asset folder',
+    change: projectChange('assetLibrary'),
+    select: (document) => document.assetLibrary,
+    replace: (document, library) => { document.assetLibrary = library; },
+    mutate: (library) => { renameProjectAssetFolder(library, id, name); },
+  });
+}
+
+function deleteAssetFolder(id: AssetFolderId): void {
+  if (!assetFolderIsEmpty(currentProject().assetLibrary, id)) return;
+  mutateProjectSlice({
+    label: 'Delete asset folder',
+    change: projectChange('assetLibrary'),
+    select: (document) => document.assetLibrary,
+    replace: (document, library) => { document.assetLibrary = library; },
+    mutate: (library) => { deleteEmptyAssetFolder(library, id); },
+  });
+}
+
+function moveProjectAsset(assetId: ProjectAssetId, folderId: AssetFolderId | null): void {
+  const document = currentProject();
+  const exists = Boolean(
+    document.models.assets[assetId] ||
+    document.materials.assets[assetId] ||
+    document.textures.assets[assetId] ||
+    document.scatter.assets[assetId],
+  );
+  if (!exists) return;
+  mutateProjectSlice({
+    label: 'Move asset',
+    change: projectChange('assetLibrary'),
+    select: (project) => project.assetLibrary,
+    replace: (project, library) => { project.assetLibrary = library; },
+    mutate: (library) => { moveAssetToFolder(library, assetId, folderId); },
+  });
 }
 
 function openMaterialAsset(materialId: MaterialAssetId): void {
@@ -1981,22 +2124,29 @@ async function copyEnvironment(): Promise<void> {
         materials={$project.materials}
         textures={$project.textures}
         scatter={$project.scatter}
+        assetLibrary={$project.assetLibrary}
         collapsed={assetBrowserCollapsed}
         height={assetBrowserHeight}
         onCollapsed={(collapsed) => (assetBrowserCollapsed = collapsed)}
         onHeight={(height) => (assetBrowserHeight = height)}
-        onImportModels={importModels}
+        onImportAssets={importAssets}
         onAddModel={beginModelPlacement}
         onQuickAddModel={quickAddModel}
+        onAddBuiltinMesh={beginBuiltinMeshPlacement}
+        onQuickAddBuiltinMesh={quickAddBuiltinMesh}
         onDeleteModel={deleteModelAsset}
         onCreateMaterial={createNewMaterial}
         onOpenMaterial={openMaterialAsset}
         onDuplicateMaterial={duplicateMaterial}
-        onCreateScatter={createNewScatter}
-        onOpenScatter={openScatterAsset}
-        onActivateScatter={setActiveScatterAsset}
-        onDuplicateScatter={duplicateScatter}
-        onDeleteScatter={removeScatter}
+        onCreateParticles={createNewScatter}
+        onOpenParticles={openScatterAsset}
+        onActivateParticles={setActiveScatterAsset}
+        onDuplicateParticles={duplicateScatter}
+        onDeleteParticles={removeScatter}
+        onCreateFolder={createAssetFolder}
+        onRenameFolder={renameAssetFolder}
+        onDeleteFolder={deleteAssetFolder}
+        onMoveAsset={moveProjectAsset}
       />
 
       {#if $workspaceStore.activeWorkspace === 'materials' || $workspaceStore.activeWorkspace === 'scatter'}
@@ -2010,7 +2160,7 @@ async function copyEnvironment(): Promise<void> {
             {$workspaceStore.assetEditor.target?.kind === 'material'
               ? 'Material editor'
               : $workspaceStore.assetEditor.target?.kind === 'scatter'
-                ? 'Scatter graph'
+                ? 'Particle graph'
                 : 'Asset editor'}
           </strong>
           <nav aria-label="Asset editor actions">
@@ -2034,7 +2184,7 @@ async function copyEnvironment(): Promise<void> {
               />
             {:else}
               <NodeCanvasPane
-                assetName={$project.scatter.assets[$workspaceStore.assetEditor.target.assetId]?.name ?? 'Scatter'}
+                assetName={$project.scatter.assets[$workspaceStore.assetEditor.target.assetId]?.name ?? 'Particles'}
                 inScene={$project.scatter.activeAssetId === $workspaceStore.assetEditor.target.assetId}
                 onUseInScene={useEditedScatterInScene}
                 {soundConfig}

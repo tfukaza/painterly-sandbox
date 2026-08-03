@@ -32,7 +32,7 @@ describe('versioned project document', () => {
     assert.equal(project.name, 'Untitled Scene');
     assert.deepEqual(Object.keys(project.scene.objects), [BUILTIN_SCENE_OBJECT_IDS.editorCube]);
     const scatter = project.scatter.assets[project.scatter.activeAssetId]!;
-    assert.equal(scatter.name, 'Empty Scatter');
+    assert.equal(scatter.name, 'Empty Particles');
     assert.equal(scatter.graph.nodes.filter((node) => 'enabled' in node && node.enabled).length, 0);
     assert.equal(Object.values(scatter.graph.globals.stages).some(Boolean), false);
     assert.equal(validateProjectDocument(project).ok, true);

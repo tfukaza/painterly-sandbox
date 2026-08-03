@@ -1,9 +1,11 @@
 import {
+  BUILTIN_MATERIAL_ASSET_IDS,
   createSceneObjectId,
   type ModelAssetId,
   type SceneObjectId,
 } from './ids.js';
 import type {
+  BuiltinPrimitiveMeshKind,
   ProjectSceneObjectV1,
   ProjectSceneV1,
   ProjectVector3,
@@ -296,6 +298,36 @@ export function ungroupSceneObject(
   next.splice(Math.max(0, index), 0, ...children);
   writeSiblingOrder(scene, parentId, next);
   return { changed: true, selectedIds: children };
+}
+
+export function createBuiltinMeshSceneObject(
+  scene: ProjectSceneV1,
+  builtin: BuiltinPrimitiveMeshKind,
+  name: string,
+  position: ProjectVector3,
+  idFactory: () => SceneObjectId = createSceneObjectId,
+): SceneOperationResult {
+  const id = idFactory();
+  scene.objects[id] = {
+    id,
+    name: name.trim() || 'Mesh',
+    parentId: null,
+    order: scene.rootObjectIds.length,
+    visible: true,
+    source: { kind: 'builtin', builtin },
+    transform: {
+      position: [...position],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    },
+    materialSlots: [{
+      slot: 0,
+      name: 'Material',
+      materialId: BUILTIN_MATERIAL_ASSET_IDS.ibrDiffuse,
+    }],
+  };
+  scene.rootObjectIds.push(id);
+  return { changed: true, selectedIds: [id] };
 }
 
 export function createModelSceneObject(

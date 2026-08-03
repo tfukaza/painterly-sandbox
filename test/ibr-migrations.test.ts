@@ -114,7 +114,12 @@ describe('IBR project migrations', () => {
     assert.equal(result.ok, true);
     if (!result.ok) return;
     assert.equal(result.migratedFrom, 7);
-    assert.equal(result.project.formatVersion, 8);
+    assert.equal(result.project.formatVersion, 9);
+    assert.deepEqual(result.project.assetLibrary, {
+      version: 1,
+      folders: {},
+      assetFolders: {},
+    });
     assert.equal(result.project.materials.version, 3);
     assert.equal(result.project.materials.assets['material:painterly-specular'], undefined);
     assert.equal(result.project.materials.assets['material:matte-pbr'], undefined);
@@ -165,7 +170,7 @@ describe('IBR project migrations', () => {
     }
   });
 
-  it('keeps the full v0-v8 migration chain live and rejects future data', () => {
+  it('keeps the full v0-v9 migration chain live and rejects future data', () => {
     for (let version = 0; version < PROJECT_DOCUMENT_VERSION; version++) {
       const source = createDefaultProject({ id: runtimeId('project', `migration-v${version}`) }) as unknown as Record<string, unknown>;
       source.formatVersion = version;

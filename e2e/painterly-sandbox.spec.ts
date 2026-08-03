@@ -41,7 +41,7 @@ async function openScatterGraph(page: import('@playwright/test').Page): Promise<
   await expect(page.locator('.painterly-sandbox')).toHaveAttribute('data-ready', 'true', {
     timeout: 60_000,
   });
-  await page.getByRole('button', { name: 'Scatter workspace' }).click();
+  await page.getByRole('button', { name: 'Particles workspace' }).click();
   await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
 }
 

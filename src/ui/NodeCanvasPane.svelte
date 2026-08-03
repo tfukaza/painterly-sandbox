@@ -259,7 +259,7 @@ function handleLineChange(request: LineChangeRequest): void {
 >
   <header class="scatter-context-bar">
     <strong>{assetName}</strong>
-    {#if inScene}<output>Used in scene</output>{:else}<button class="primary" onclick={onUseInScene}><Icon name="scatter" /> Use in scene</button>{/if}
+    {#if inScene}<output>Used in scene</output>{:else}<button class="primary" onclick={onUseInScene}><Icon name="particles" /> Use in scene</button>{/if}
   </header>
   <Engine id="terrain-node-canvas" bind:engine={snapEngine}>
     <!-- Trackpad two-finger scroll pans; ctrl/cmd+scroll (and pinch) zooms. The

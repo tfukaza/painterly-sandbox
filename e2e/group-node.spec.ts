@@ -59,7 +59,7 @@ async function dragFromTo(page: Page, from: { x: number; y: number }, to: { x: n
 }
 
 async function openScatterGraph(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Scatter workspace' }).click();
+  await page.getByRole('button', { name: 'Particles workspace' }).click();
   await expect(page.getByRole('region', { name: 'Node graph' })).toBeVisible();
 }
 

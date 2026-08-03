@@ -82,15 +82,38 @@ test('project assets creates all four IBR material surfaces from one menu', asyn
 
   const app = page.locator('.painterly-sandbox');
   const assetBrowser = page.getByRole('complementary', { name: 'Project assets' });
-  await assetBrowser.getByRole('button', { name: 'New material' }).click();
-  const menu = page.getByRole('menu', { name: 'New material type' });
+  await assetBrowser.getByRole('button', { name: 'Add asset' }).click();
+  const menu = page.getByRole('menu', { name: 'Add asset' });
   await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: /Material/ }).click();
   for (const name of ['IBR Diffuse', 'IBR Specular', 'IBR Glossy', 'IBR Glass']) {
     await expect(menu.getByRole('menuitem', { name: `Create ${name} material` })).toBeVisible();
   }
   await menu.getByRole('menuitem', { name: 'Create IBR Glass material' }).click();
   await expect(assetBrowser.getByText('New IBR Glass material', { exact: true })).toBeVisible();
   await expect(app).toHaveAttribute('data-asset-editor', 'material');
+});
+
+test('project assets creates folders and exposes built-in meshes from Add', async ({ page }) => {
+  await page.goto('/?dev=true&shell=true');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+
+  const assets = page.getByRole('complementary', { name: 'Project assets' });
+  const outliner = page.getByRole('complementary', { name: 'Outliner' });
+  await expect(assets.getByLabel('Import assets')).toBeVisible();
+  await assets.getByRole('button', { name: 'Add asset' }).click();
+  await page.getByRole('menu', { name: 'Add asset' }).getByRole('menuitem', { name: /Folder/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'New folder' });
+  await dialog.getByLabel('Folder name').fill('Props');
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(assets.getByRole('button', { name: 'Props', exact: true })).toBeVisible();
+
+  await assets.getByRole('button', { name: 'Built-in', exact: true }).click();
+  for (const name of ['Cube', 'Sphere', 'Cylinder'])
+    await expect(assets.getByRole('button', { name: `Add built-in ${name}` })).toBeVisible();
+  await assets.getByRole('button', { name: 'Add built-in Sphere' }).click();
+  await expect(outliner.getByRole('treeitem', { name: 'Sphere', exact: true })).toBeVisible();
 });
 
 test('outliner visibility is a project command with undo', async ({ page }) => {
