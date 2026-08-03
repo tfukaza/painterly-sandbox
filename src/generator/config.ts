@@ -247,8 +247,8 @@ export const MIN_BLADE_SEGMENTS = 1;
 export const MAX_BLADE_SEGMENTS = 12;
 export const DEFAULT_FOLIAGE_FIELD_SIZE = 104;
 /** Small vegetation is calibrated against the one-unit starter primitives. */
-export const MAX_GRASS_BLADE_WORLD_HEIGHT = 0.5;
-export const MAX_GROUND_COVER_WORLD_HEIGHT = 0.4;
+export const MAX_GRASS_BLADE_WORLD_HEIGHT = 0.125;
+export const MAX_GROUND_COVER_WORLD_HEIGHT = 0.1;
 
 /** Preserve an authored silhouette while keeping its final world height bounded. */
 export function scaleWithinWorldHeight(
@@ -269,10 +269,10 @@ export function normalizeBladeSegments(value: number): number {
 
 export function defaultBladeModelParams(): OrigamiBladeParams {
   return {
-    width: 0.04,
+    width: 0.01,
     outlineCurvature: 0.25,
-    topWidth: 0.002,
-    height: 0.4,
+    topWidth: 0.001,
+    height: 0.1,
     segments: 6,
     subdivisionDistribution: 0.5,
     tipAngleDegrees: 26,

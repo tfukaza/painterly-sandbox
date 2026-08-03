@@ -52,13 +52,13 @@ describe('versioned project document', () => {
     const migratedBlade = migratedGraph.nodes.find((node) => node.kind === 'blade-model');
     assert.equal(migratedBlade?.kind, 'blade-model');
     if (migratedBlade?.kind === 'blade-model') {
-      assert.equal(migratedBlade.params.height, 0.5);
-      assert.equal(migratedBlade.params.width, 0.05);
-      assert.equal(migratedBlade.params.topWidth, 0.005);
+      assert.equal(migratedBlade.params.height, 0.125);
+      assert.equal(migratedBlade.params.width, 0.0125);
+      assert.equal(migratedBlade.params.topWidth, 0.00125);
     }
-    assert.equal(migratedGraph.globals.cover.height, 0.4);
-    assert.equal(migratedGraph.globals.cover.width, 0.8);
-    assert.ok(Math.abs(migratedGraph.globals.cover.groundOffset + 0.012) < 1e-9);
+    assert.equal(migratedGraph.globals.cover.height, 0.1);
+    assert.equal(migratedGraph.globals.cover.width, 0.2);
+    assert.ok(Math.abs(migratedGraph.globals.cover.groundOffset + 0.003) < 1e-9);
   });
 
   it('migrates the previous default meadow color without overwriting custom paint colors', () => {

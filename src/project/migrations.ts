@@ -604,6 +604,41 @@ const migrateV13ToV14: ProjectMigration = (source) => {
   return candidate;
 };
 
+const migrateV14ToV15: ProjectMigration = (source) => {
+  const candidate = structuredClone(source);
+  const scatter = object(candidate.scatter);
+  const assets = scatter ? object(scatter.assets) : null;
+  if (assets) {
+    for (const assetValue of Object.values(assets)) {
+      const graph = object(object(assetValue)?.graph);
+      if (!graph) continue;
+      if (Array.isArray(graph.nodes)) {
+        for (const nodeValue of graph.nodes) {
+          const node = object(nodeValue);
+          const params = node?.kind === 'blade-model' ? object(node.params) : null;
+          if (!params) continue;
+          for (const key of ['width', 'topWidth', 'height']) {
+            const dimension = params[key];
+            if (typeof dimension === 'number' && Number.isFinite(dimension)) {
+              params[key] = key === 'topWidth'
+                ? Math.max(0.001, dimension * 0.25)
+                : dimension * 0.25;
+            }
+          }
+        }
+      }
+      const cover = object(object(graph.globals)?.cover);
+      if (!cover) continue;
+      for (const key of ['width', 'height', 'groundOffset']) {
+        const dimension = cover[key];
+        if (typeof dimension === 'number' && Number.isFinite(dimension)) cover[key] = dimension * 0.25;
+      }
+    }
+  }
+  candidate.formatVersion = 15;
+  return candidate;
+};
+
 const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [0, migrateV0ToV1],
   [1, migrateV1ToV2],
@@ -619,6 +654,7 @@ const PROJECT_MIGRATIONS = new Map<number, ProjectMigration>([
   [11, migrateV11ToV12],
   [12, migrateV12ToV13],
   [13, migrateV13ToV14],
+  [14, migrateV14ToV15],
 ]);
 
 export function migrateProjectDocument(

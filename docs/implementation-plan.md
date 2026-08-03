@@ -57,7 +57,7 @@ normal/ORM material channels and reusable subgraphs; multiple simultaneous
 particle instances; and offline deterministic rendering or additional output
 encoders.
 
-The current project format is v14. New projects represent the persisted
+The current project format is v15. New projects represent the persisted
 heightfield as a normal Terrain scene object alongside the default cube, while Cube, Sphere, and Cylinder are available as
 virtual built-in mesh assets with ordinary transform and material-slot behavior;
 the historical built-in scenery roster remains retired.
@@ -72,8 +72,8 @@ brush strokes and persisted box stamps. Particle density follows effective
 terrain area so resizing does not thin out vegetation. Dense scenes reproject
 explicitly after sculpt passes so brush input never triggers a blocking
 full-graph rebuild. Small vegetation is calibrated against the one-unit starter
-primitives: grass blades are bounded to 0.5 world units and decorative ground
-cover to 0.4 world units, including migrated projects and growth variation. The
+primitives: grass blades are bounded to 0.125 world units and decorative ground
+cover to 0.1 world units, including migrated projects and growth variation. The
 camera section persists named views, keyframe tracks, still
 settings, and WebM export settings.
 

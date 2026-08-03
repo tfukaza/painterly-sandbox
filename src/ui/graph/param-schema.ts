@@ -123,10 +123,10 @@ const GRASS_SCHEMA: readonly ParamDescriptor[] = [
 ];
 
 const BLADE_MODEL_SCHEMA: readonly ParamDescriptor[] = [
-  numeric('width', 'Blade width', 'Geometry', 0.005, 0.25, 0.005),
+  numeric('width', 'Blade width', 'Geometry', 0.001, 0.0625, 0.001),
   numeric('outlineCurvature', 'Shape curvature', 'Geometry', 0, 1, 0.01),
-  numeric('topWidth', 'Tip width', 'Geometry', 0.001, 0.1, 0.001),
-  numeric('height', 'Blade height', 'Geometry', 0.02, 0.5, 0.01),
+  numeric('topWidth', 'Tip width', 'Geometry', 0.001, 0.025, 0.001),
+  numeric('height', 'Blade height', 'Geometry', 0.005, 0.125, 0.005),
   numeric('segments', 'Length segments', 'Geometry', 1, 12, 1),
   numeric('subdivisionDistribution', 'Subdivision distribution', 'Geometry', 0, 1, 0.01),
   numeric('tipAngleDegrees', 'Tip angle', 'Geometry', 0, 90, 1),
