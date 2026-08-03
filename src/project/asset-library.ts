@@ -21,6 +21,23 @@ export function assetFolderId(
   return library.assetFolders[assetId] ?? null;
 }
 
+export function assetFolderAncestors(
+  library: ProjectAssetLibraryV1,
+  id: AssetFolderId,
+): ProjectAssetLibraryV1['folders'][string][] {
+  const ancestors: ProjectAssetLibraryV1['folders'][string][] = [];
+  const visited = new Set<AssetFolderId>();
+  let currentId: AssetFolderId | null = id;
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const folder: ProjectAssetLibraryV1['folders'][string] | undefined = library.folders[currentId];
+    if (!folder) break;
+    ancestors.unshift(folder);
+    currentId = folder.parentId;
+  }
+  return ancestors;
+}
+
 function siblingNames(
   library: ProjectAssetLibraryV1,
   parentId: AssetFolderId | null,
@@ -118,4 +135,3 @@ export function orderedAssetFolders(
   visit(null, 0);
   return ordered;
 }
-

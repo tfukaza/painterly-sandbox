@@ -72,7 +72,7 @@ test('imports a project-owned GLB, places it, and restores it from recovery', as
   await expect(page.locator('.placement-banner')).toContainText('Place Tiny Arch');
   await expect(app).toHaveAttribute('data-viewport-tool', 'place');
 
-  await modelAsset.getByRole('button', { name: 'Add model Tiny Arch' }).click();
+  await modelAsset.getByRole('button', { name: 'Select model Tiny Arch' }).dblclick();
   await expect(page.locator('.placement-banner')).toHaveCount(0);
   const instance = outliner.getByRole('treeitem', { name: 'Tiny Arch', exact: true });
   await expect(instance).toBeVisible();

@@ -898,6 +898,24 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   color: var(--ui-text-primary);
   font-weight: 550;
 }
+.asset-browser-path button {
+  min-height: 24px;
+  padding: 0 var(--ui-space-1);
+  color: var(--ui-text-muted);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  font-size: inherit;
+}
+.asset-browser-path button:hover {
+  color: var(--ui-text-primary);
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-control-hover);
+}
+.asset-browser-path button[aria-current='page'] {
+  color: var(--ui-text-primary);
+  font-weight: 550;
+}
 .asset-browser-path output {
   margin-left: var(--ui-space-1);
   color: var(--ui-text-dim);
@@ -990,9 +1008,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 .asset-tile-primary:hover {
   border: 0;
   background: transparent;
-}
-.asset-tile-primary.static {
-  cursor: default;
 }
 .asset-tile-icon {
   display: grid;

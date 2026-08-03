@@ -15,6 +15,7 @@ export type IconName =
   | 'close'
   | 'copy'
   | 'download'
+  | 'edit'
   | 'eye'
   | 'eye-off'
   | 'folder-open'
@@ -73,6 +74,7 @@ export let size: number | string = 'var(--ui-icon-md)';
   {:else if name === 'folder-open'}<path d="M3 7h7l2 2h9l-2 10H5L3 7Z" /><path d="M3 7V5h7l2 2h7v2" />
   {:else if name === 'folder'}<path d="M3 6h7l2 2h9v11H3Z" />
   {:else if name === 'download'}<path d="M12 3v12M7 10l5 5 5-5M5 20h14" />
+  {:else if name === 'edit'}<path d="M4 20h4l11-11-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" />
   {:else if name === 'help'}<circle cx="12" cy="12" r="9" /><path d="M9.8 9a2.4 2.4 0 1 1 3.6 2.1c-.9.5-1.4 1-1.4 2M12 17h.01" />
   {:else if name === 'book'}<path d="M4 5.5c3.2-.8 5.8-.2 8 1.8v12c-2.2-2-4.8-2.6-8-1.8ZM20 5.5c-3.2-.8-5.8-.2-8 1.8v12c2.2-2 4.8-2.6 8-1.8Z" />
   {:else if name === 'camera'}<path d="M3 8.5h4l1.5-2h7l1.5 2h4v10H3Z" /><circle cx="12" cy="13.5" r="3.5" />

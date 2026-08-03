@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  assetFolderAncestors,
   assetFolderIsEmpty,
   createAssetFolder,
   deleteEmptyAssetFolder,
@@ -38,6 +39,10 @@ describe('project asset library', () => {
     assert.equal(library.folders[props!]!.name, 'Props');
     assert.equal(library.folders[props2!]!.name, 'Props 2');
     assert.equal(orderedAssetFolders(library).find((folder) => folder.id === nature)?.depth, 1);
+    assert.deepEqual(
+      assetFolderAncestors(library, nature!).map((folder) => folder.name),
+      ['Props', 'Nature'],
+    );
 
     const materialId = Object.values(project.materials.assets)[0]!.id;
     assert.equal(moveAssetToFolder(library, materialId, nature), true);
@@ -82,4 +87,3 @@ describe('built-in mesh assets', () => {
     }
   });
 });
-

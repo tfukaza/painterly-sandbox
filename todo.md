@@ -36,8 +36,10 @@ tracking used as hierarchy.
 - [x] Add persisted folders with drag/drop and context-menu asset moves.
 - [x] Reduce the browser toolbar to Import and Add; group Folder, Material,
   Mesh, and Particle system creation under Add.
-- [ ] Make renaming, duplicating, replacing, and safely deleting assets behave
-  consistently across Models, Materials, Textures, and Particles.
+- [x] Make renaming and reference-aware deletion behave consistently across
+  Models, Materials, Textures, and Particles.
+- [ ] Add type-appropriate duplication and replace/relink workflows for assets
+  that can safely support them.
 - [ ] Audit and refine every remaining pane/menu after the Assets browser,
   preserving the shared design-system contracts.
 

@@ -5,6 +5,7 @@ import type {
   ModelAssetId,
   ProjectAssetId,
   ScatterAssetId,
+  TextureAssetId,
 } from '../project/ids.js';
 import type {
   BuiltinPrimitiveMeshKind,
@@ -15,7 +16,8 @@ import type {
   ProjectScatterV1,
   ProjectTexturesV1,
 } from '../project/types.js';
-import { assetFolderId, assetFolderIsEmpty, orderedAssetFolders } from '../project/asset-library.js';
+import { assetFolderAncestors, assetFolderId, assetFolderIsEmpty, orderedAssetFolders } from '../project/asset-library.js';
+import type { ProjectAssetReferenceIndex } from '../project/references.js';
 import { BUILTIN_MESH_DESCRIPTORS } from '../project/builtin-meshes.js';
 import { IBR_SURFACE_DESCRIPTORS } from '../materials/ibr/presets.js';
 import { IBR_SURFACE_KINDS, type IbrSurfaceKind } from '../materials/ibr/types.js';
@@ -28,9 +30,10 @@ type ContextPanel = 'actions' | 'move';
 type AssetContextTarget =
   | { kind: 'model'; id: ModelAssetId; name: string }
   | { kind: 'material'; id: MaterialAssetId; name: string }
-  | { kind: 'texture'; id: ProjectAssetId; name: string }
+  | { kind: 'texture'; id: TextureAssetId; name: string }
   | { kind: 'particles'; id: ScatterAssetId; name: string }
   | { kind: 'builtin'; id: BuiltinPrimitiveMeshKind; name: string };
+type RenameTarget = Exclude<AssetContextTarget, { kind: 'builtin' }>;
 
 export let scene: ProjectSceneV1;
 export let models: ProjectModelsV1;
@@ -38,6 +41,7 @@ export let materials: ProjectMaterialsV1;
 export let textures: ProjectTexturesV1;
 export let scatter: ProjectScatterV1;
 export let assetLibrary: ProjectAssetLibraryV1;
+export let assetReferences: ProjectAssetReferenceIndex;
 export let collapsed = false;
 export let height = 232;
 export let onCollapsed: (collapsed: boolean) => void;
@@ -48,13 +52,19 @@ export let onQuickAddModel: (assetId: ModelAssetId) => void;
 export let onAddBuiltinMesh: (kind: BuiltinPrimitiveMeshKind) => void;
 export let onQuickAddBuiltinMesh: (kind: BuiltinPrimitiveMeshKind) => void;
 export let onDeleteModel: (assetId: ModelAssetId) => void;
+export let onRenameModel: (assetId: ModelAssetId, name: string) => void;
 export let onCreateMaterial: (kind: IbrSurfaceKind, folderId: AssetFolderId | null) => void;
 export let onOpenMaterial: (assetId: MaterialAssetId) => void;
 export let onDuplicateMaterial: (assetId: MaterialAssetId) => void;
+export let onRenameMaterial: (assetId: MaterialAssetId, name: string) => void;
+export let onDeleteMaterial: (assetId: MaterialAssetId) => void;
+export let onRenameTexture: (assetId: TextureAssetId, name: string) => void;
+export let onDeleteTexture: (assetId: TextureAssetId) => void;
 export let onCreateParticles: (folderId: AssetFolderId | null) => void;
 export let onOpenParticles: (assetId: ScatterAssetId) => void;
 export let onActivateParticles: (assetId: ScatterAssetId) => void;
 export let onDuplicateParticles: (assetId: ScatterAssetId) => void;
+export let onRenameParticles: (assetId: ScatterAssetId, name: string) => void;
 export let onDeleteParticles: (assetId: ScatterAssetId) => void;
 export let onCreateFolder: (name: string, parentId: AssetFolderId | null) => AssetFolderId | null;
 export let onRenameFolder: (id: AssetFolderId, name: string) => void;
@@ -78,6 +88,9 @@ let folderDialogMode: 'create' | 'rename' | null = null;
 let folderDialogId: AssetFolderId | null = null;
 let folderDraft = '';
 let folderInput: HTMLInputElement;
+let renameTarget: RenameTarget | null = null;
+let renameDraft = '';
+let renameInput: HTMLInputElement;
 
 const categories: { id: AssetCategory; label: string; icon: IconName }[] = [
   { id: 'all', label: 'All assets', icon: 'folder-open' },
@@ -95,21 +108,22 @@ $: activeFolderId = typeof scope === 'string' && scope.startsWith('asset-folder:
   ? scope as AssetFolderId
   : null;
 $: folders = orderedAssetFolders(assetLibrary);
+$: breadcrumbs = activeFolderId ? assetFolderAncestors(assetLibrary, activeFolderId) : [];
 $: visibleFolders = folders.filter((folder) =>
   (scope === 'all' ? folder.parentId === null : activeFolderId ? folder.parentId === activeFolderId : false) &&
   folder.name.toLocaleLowerCase().includes(normalizedQuery),
 );
 $: modelAssets = Object.values(models.assets)
-  .filter((asset) => assetVisible('models', asset.id, asset.name))
+  .filter((asset) => assetVisible('models', asset.id, asset.name, scope, activeFolderId, normalizedQuery, assetLibrary))
   .sort((a, b) => a.name.localeCompare(b.name));
 $: materialAssets = Object.values(materials.assets)
-  .filter((asset) => assetVisible('materials', asset.id, asset.name))
+  .filter((asset) => assetVisible('materials', asset.id, asset.name, scope, activeFolderId, normalizedQuery, assetLibrary))
   .sort((a, b) => a.name.localeCompare(b.name));
 $: textureAssets = Object.values(textures.assets)
-  .filter((asset) => assetVisible('textures', asset.id, asset.name))
+  .filter((asset) => assetVisible('textures', asset.id, asset.name, scope, activeFolderId, normalizedQuery, assetLibrary))
   .sort((a, b) => a.name.localeCompare(b.name));
 $: particleAssets = Object.values(scatter.assets)
-  .filter((asset) => assetVisible('particles', asset.id, asset.name))
+  .filter((asset) => assetVisible('particles', asset.id, asset.name, scope, activeFolderId, normalizedQuery, assetLibrary))
   .sort((a, b) => a.name.localeCompare(b.name));
 $: builtinMeshes = primitiveKinds.filter((kind) =>
   (scope === 'all' || scope === 'models' || scope === 'builtins') &&
@@ -121,11 +135,19 @@ $: scopeLabel = activeFolderId
   ? assetLibrary.folders[activeFolderId]?.name ?? 'Folder'
   : categories.find((item) => item.id === scope)?.label ?? 'Assets';
 
-function assetVisible(category: Exclude<AssetCategory, 'all' | 'builtins'>, id: ProjectAssetId, name: string): boolean {
-  if (!name.toLocaleLowerCase().includes(normalizedQuery)) return false;
-  if (activeFolderId) return assetFolderId(assetLibrary, id) === activeFolderId;
-  if (scope === 'all') return true;
-  return scope === category;
+function assetVisible(
+  category: Exclude<AssetCategory, 'all' | 'builtins'>,
+  id: ProjectAssetId,
+  name: string,
+  currentScope: AssetScope,
+  currentFolderId: AssetFolderId | null,
+  currentQuery: string,
+  library: ProjectAssetLibraryV1,
+): boolean {
+  if (!name.toLocaleLowerCase().includes(currentQuery)) return false;
+  if (currentFolderId) return assetFolderId(library, id) === currentFolderId;
+  if (currentScope === 'all') return true;
+  return currentScope === category;
 }
 
 function countFor(id: AssetCategory): number {
@@ -144,7 +166,7 @@ function folderCount(id: AssetFolderId): number {
 }
 
 function modelUsageCount(id: ModelAssetId): number {
-  return Object.values(scene.objects).filter((object) => object.source.kind === 'model' && object.source.assetId === id).length;
+  return assetReferences.models[id]?.length ?? 0;
 }
 
 function builtinUsageCount(kind: BuiltinPrimitiveMeshKind): number {
@@ -152,7 +174,15 @@ function builtinUsageCount(kind: BuiltinPrimitiveMeshKind): number {
 }
 
 function materialUsageCount(id: MaterialAssetId): number {
-  return Object.values(scene.objects).reduce((count, object) => count + object.materialSlots.filter((slot) => slot.materialId === id).length, 0);
+  return assetReferences.materials[id]?.length ?? 0;
+}
+
+function textureUsageCount(id: TextureAssetId): number {
+  return assetReferences.textures[id]?.length ?? 0;
+}
+
+function particleUsageCount(id: ScatterAssetId): number {
+  return assetReferences.scatter[id]?.length ?? 0;
 }
 
 function materialSurfaceLabel(asset: ProjectMaterialsV1['assets'][string]): string {
@@ -225,6 +255,34 @@ function submitFolderDialog(): void {
   folderDialogId = null;
 }
 
+function openRenameDialog(target: RenameTarget): void {
+  closeContext();
+  renameTarget = target;
+  renameDraft = target.name;
+  window.setTimeout(() => {
+    renameInput?.focus();
+    renameInput?.select();
+  });
+}
+
+function submitRenameDialog(): void {
+  const target = renameTarget;
+  const name = renameDraft.trim();
+  if (!target || !name) return;
+  if (target.kind === 'model') onRenameModel(target.id, name);
+  else if (target.kind === 'material') onRenameMaterial(target.id, name);
+  else if (target.kind === 'texture') onRenameTexture(target.id, name);
+  else onRenameParticles(target.id, name);
+  renameTarget = null;
+}
+
+function renameTargetLabel(target: RenameTarget): string {
+  if (target.kind === 'model') return 'model';
+  if (target.kind === 'material') return 'material';
+  if (target.kind === 'texture') return 'texture';
+  return 'particle system';
+}
+
 function openAssetContext(event: MouseEvent, target: AssetContextTarget): void {
   event.preventDefault();
   selectedAssetKey = `${target.kind}:${target.id}`;
@@ -279,13 +337,21 @@ function moveContextAsset(folderId: AssetFolderId | null): void {
   closeContext();
 }
 
-function contextModelUsageCount(): number {
-  return contextTarget?.kind === 'model' ? modelUsageCount(contextTarget.id) : 0;
+function contextUsageCount(): number {
+  if (contextTarget?.kind === 'model') return modelUsageCount(contextTarget.id);
+  if (contextTarget?.kind === 'material') return materialUsageCount(contextTarget.id);
+  if (contextTarget?.kind === 'texture') return textureUsageCount(contextTarget.id);
+  if (contextTarget?.kind === 'particles') return particleUsageCount(contextTarget.id);
+  return 0;
 }
 
-function runContextAction(action: 'place' | 'quick-add' | 'open' | 'duplicate' | 'activate' | 'delete'): void {
+function runContextAction(action: 'place' | 'quick-add' | 'open' | 'duplicate' | 'activate' | 'rename' | 'delete'): void {
   const target = contextTarget;
   if (!target) return;
+  if (action === 'rename' && target.kind !== 'builtin') {
+    openRenameDialog(target);
+    return;
+  }
   if (target.kind === 'model') {
     if (action === 'place') onAddModel(target.id);
     else if (action === 'quick-add') onQuickAddModel(target.id);
@@ -296,6 +362,9 @@ function runContextAction(action: 'place' | 'quick-add' | 'open' | 'duplicate' |
   } else if (target.kind === 'material') {
     if (action === 'open') onOpenMaterial(target.id);
     else if (action === 'duplicate') onDuplicateMaterial(target.id);
+    else if (action === 'delete') onDeleteMaterial(target.id);
+  } else if (target.kind === 'texture') {
+    if (action === 'delete') onDeleteTexture(target.id);
   } else if (target.kind === 'particles') {
     if (action === 'open') onOpenParticles(target.id);
     else if (action === 'activate') onActivateParticles(target.id);
@@ -328,7 +397,8 @@ function handleWindowPointerDown(event: PointerEvent): void {
 
 function handleWindowKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
-  if (folderDialogMode) folderDialogMode = null;
+  if (renameTarget) renameTarget = null;
+  else if (folderDialogMode) folderDialogMode = null;
   else if (contextTarget) closeContext();
   else if (folderContextId) folderContextId = null;
   else if (addMenuOpen) {
@@ -370,7 +440,19 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 
       <div class="asset-browser-content">
         <div class="asset-browser-toolbar">
-          <div class="asset-browser-path"><Icon name="folder-open" /><span>Assets</span>{#if scope !== 'all'}<Icon name="chevron-right" /><strong>{scopeLabel}</strong>{/if}<output>{resultCount} items</output></div>
+          <nav class="asset-browser-path" aria-label="Current asset folder">
+            <Icon name="folder-open" />
+            <button aria-current={scope === 'all' ? 'page' : undefined} on:click={() => selectScope('all')}>Assets</button>
+            {#if activeFolderId}
+              {#each breadcrumbs as folder (folder.id)}
+                <Icon name="chevron-right" />
+                <button aria-current={folder.id === activeFolderId ? 'page' : undefined} on:click={() => selectScope(folder.id)}>{folder.name}</button>
+              {/each}
+            {:else if scope !== 'all'}
+              <Icon name="chevron-right" /><strong>{scopeLabel}</strong>
+            {/if}
+            <output>{resultCount} items</output>
+          </nav>
           <div class="asset-browser-create-actions" aria-label="Asset actions">
             <label class="asset-import-button"><Icon name="download" /><span>Import</span><input class="visually-hidden" type="file" multiple accept=".glb,model/gltf-binary,image/png,image/jpeg,image/webp" aria-label="Import assets" on:change={importSelectedFiles} /></label>
             <button class="asset-add-button" bind:this={addButton} aria-label="Add asset" aria-haspopup="menu" aria-expanded={addMenuOpen} on:click={toggleAddMenu}><Icon name="plus" /><span>Add</span><Icon name="chevron-down" /></button>
@@ -380,36 +462,36 @@ function handleWindowKeydown(event: KeyboardEvent): void {
 
         <div class="asset-browser-scroll" role="list" aria-label="Project asset files">
           {#each visibleFolders as folder (folder.id)}
-            <article class="asset-tile folder-tile" role="listitem" data-asset-kind="folder" on:contextmenu={(event) => openFolderContext(event, folder.id)} on:dragover={allowFolderDrop} on:drop={(event) => dropIntoFolder(event, folder.id)}>
-              <button class="asset-tile-primary" aria-label={`Open folder ${folder.name}`} on:click={() => selectScope(folder.id)}><span class="asset-tile-icon folder"><Icon name="folder" /></span><strong>{folder.name}</strong><span>{folderCount(folder.id)} items</span></button>
+            <article class:selected={selectedAssetKey === `folder:${folder.id}`} class="asset-tile folder-tile" role="listitem" data-asset-kind="folder" on:contextmenu={(event) => openFolderContext(event, folder.id)} on:dragover={allowFolderDrop} on:drop={(event) => dropIntoFolder(event, folder.id)}>
+              <button class="asset-tile-primary" aria-label={`Select folder ${folder.name}`} aria-pressed={selectedAssetKey === `folder:${folder.id}`} title="Double-click to open" on:click={() => (selectedAssetKey = `folder:${folder.id}`)} on:dblclick={() => selectScope(folder.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); selectScope(folder.id); } }}><span class="asset-tile-icon folder"><Icon name="folder" /></span><strong>{folder.name}</strong><span>{folderCount(folder.id)} items</span></button>
             </article>
           {/each}
 
           {#each builtinMeshes as kind (kind)}
             <article class:selected={selectedAssetKey === `builtin:${kind}`} class="asset-tile" role="listitem" data-asset-kind="builtin" data-builtin-mesh={kind} on:contextmenu={(event) => openAssetContext(event, { kind: 'builtin', id: kind, name: BUILTIN_MESH_DESCRIPTORS[kind].name })}>
-              <button class="asset-tile-primary" aria-label={`Add built-in ${BUILTIN_MESH_DESCRIPTORS[kind].name}`} title={`Add ${BUILTIN_MESH_DESCRIPTORS[kind].name} at the scene origin`} on:click={() => { selectedAssetKey = `builtin:${kind}`; onQuickAddBuiltinMesh(kind); }}><span class={`asset-tile-icon builtin ${kind}`}><Icon name={kind === 'cube' ? 'box' : kind === 'sphere' ? 'circle' : 'cylinder'} /></span><strong>{BUILTIN_MESH_DESCRIPTORS[kind].name}</strong><span>{builtinUsageCount(kind)} placed</span></button>
+              <button class="asset-tile-primary" aria-label={`Select built-in ${BUILTIN_MESH_DESCRIPTORS[kind].name}`} aria-pressed={selectedAssetKey === `builtin:${kind}`} title={`Double-click to add ${BUILTIN_MESH_DESCRIPTORS[kind].name} at the scene origin`} on:click={() => (selectedAssetKey = `builtin:${kind}`)} on:dblclick={() => onQuickAddBuiltinMesh(kind)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onQuickAddBuiltinMesh(kind); } }}><span class={`asset-tile-icon builtin ${kind}`}><Icon name={kind === 'cube' ? 'box' : kind === 'sphere' ? 'circle' : 'cylinder'} /></span><strong>{BUILTIN_MESH_DESCRIPTORS[kind].name}</strong><span>{builtinUsageCount(kind)} placed</span></button>
             </article>
           {/each}
 
           {#each modelAssets as asset (asset.id)}
             <article class:selected={selectedAssetKey === `model:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="model" data-model-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'model', id: asset.id, name: asset.name })}>
-              <button class="asset-tile-primary" aria-label={`Add model ${asset.name}`} title={`Add ${asset.name} at the scene origin`} on:click={() => { selectedAssetKey = `model:${asset.id}`; onQuickAddModel(asset.id); }}><span class="asset-tile-icon"><Icon name="box" /></span><strong>{asset.name}</strong><span>{modelUsageCount(asset.id)} placed</span></button>
+              <button class="asset-tile-primary" aria-label={`Select model ${asset.name}`} aria-pressed={selectedAssetKey === `model:${asset.id}`} title={`Double-click to add ${asset.name} at the scene origin`} on:click={() => (selectedAssetKey = `model:${asset.id}`)} on:dblclick={() => onQuickAddModel(asset.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onQuickAddModel(asset.id); } }}><span class="asset-tile-icon"><Icon name="box" /></span><strong>{asset.name}</strong><span>{modelUsageCount(asset.id)} placed</span></button>
             </article>
           {/each}
 
           {#each materialAssets as asset (asset.id)}
             <article class:selected={selectedAssetKey === `material:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="material" data-material-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'material', id: asset.id, name: asset.name })}>
-              <button class="asset-tile-primary" aria-label={`Open material ${asset.name}`} title={`Open ${asset.name}`} on:click={() => { selectedAssetKey = `material:${asset.id}`; onOpenMaterial(asset.id); }}><span class="asset-tile-icon material"><Icon name="material" /></span><strong>{asset.name}</strong><span>{materialSurfaceLabel(asset)} · {materialUsageCount(asset.id)} slots</span></button>
+              <button class="asset-tile-primary" aria-label={`Select material ${asset.name}`} aria-pressed={selectedAssetKey === `material:${asset.id}`} title={`Double-click to open ${asset.name}`} on:click={() => (selectedAssetKey = `material:${asset.id}`)} on:dblclick={() => onOpenMaterial(asset.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onOpenMaterial(asset.id); } }}><span class="asset-tile-icon material"><Icon name="material" /></span><strong>{asset.name}</strong><span>{materialSurfaceLabel(asset)} · {materialUsageCount(asset.id)} slots</span></button>
             </article>
           {/each}
 
           {#each textureAssets as asset (asset.id)}
-            <article class:selected={selectedAssetKey === `texture:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="texture" data-texture-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'texture', id: asset.id, name: asset.name })}><button class="asset-tile-primary static" aria-label={`Select texture ${asset.name}`} on:click={() => (selectedAssetKey = `texture:${asset.id}`)}><span class="asset-tile-icon texture"><Icon name="image" /></span><strong>{asset.name}</strong><span>{asset.width} × {asset.height}</span></button></article>
+            <article class:selected={selectedAssetKey === `texture:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="texture" data-texture-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'texture', id: asset.id, name: asset.name })}><button class="asset-tile-primary" aria-label={`Select texture ${asset.name}`} aria-pressed={selectedAssetKey === `texture:${asset.id}`} title="Select this texture" on:click={() => (selectedAssetKey = `texture:${asset.id}`)}><span class="asset-tile-icon texture"><Icon name="image" /></span><strong>{asset.name}</strong><span>{asset.width} × {asset.height}</span></button></article>
           {/each}
 
           {#each particleAssets as asset (asset.id)}
             <article class:active={scatter.activeAssetId === asset.id} class:selected={selectedAssetKey === `particles:${asset.id}`} class="asset-tile" role="listitem" draggable="true" data-asset-kind="particles" data-particle-asset-id={asset.id} on:dragstart={(event) => beginDrag(event, asset.id)} on:dragend={() => (draggedAssetId = null)} on:contextmenu={(event) => openAssetContext(event, { kind: 'particles', id: asset.id, name: asset.name })}>
-              <button class="asset-tile-primary" aria-label={`Open particle system ${asset.name}`} title={`Open ${asset.name}`} on:click={() => { selectedAssetKey = `particles:${asset.id}`; onOpenParticles(asset.id); }}><span class="asset-tile-icon particles"><Icon name="particles" /></span><strong>{asset.name}</strong><span>{scatter.activeAssetId === asset.id ? 'In scene' : `${asset.graph.nodes.length} nodes`}</span></button>
+              <button class="asset-tile-primary" aria-label={`Select particle system ${asset.name}`} aria-pressed={selectedAssetKey === `particles:${asset.id}`} title={`Double-click to open ${asset.name}`} on:click={() => (selectedAssetKey = `particles:${asset.id}`)} on:dblclick={() => onOpenParticles(asset.id)} on:keydown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onOpenParticles(asset.id); } }}><span class="asset-tile-icon particles"><Icon name="particles" /></span><strong>{asset.name}</strong><span>{scatter.activeAssetId === asset.id ? 'In scene' : `${asset.graph.nodes.length} nodes`}</span></button>
             </article>
           {/each}
 
@@ -467,12 +549,17 @@ function handleWindowKeydown(event: KeyboardEvent): void {
         <button role="menuitem" on:click={() => runContextAction('duplicate')}><Icon name="copy" /><span><strong>Duplicate</strong></span></button>
       {/if}
       {#if contextTarget.kind !== 'builtin'}
+        <button role="menuitem" on:click={() => runContextAction('rename')}><Icon name="edit" /><span><strong>Rename</strong></span></button>
         <button role="menuitem" on:click={() => (contextPanel = 'move')}><Icon name="folder" /><span><strong>Move to folder</strong></span><Icon name="chevron-right" /></button>
       {/if}
       {#if contextTarget.kind === 'model'}
-        <button role="menuitem" disabled={contextModelUsageCount() > 0} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextModelUsageCount() > 0 ? 'Remove placed instances first' : 'Remove imported model'}</small></span></button>
+        <button role="menuitem" disabled={contextUsageCount() > 0} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Used by ${contextUsageCount()} scene ${contextUsageCount() === 1 ? 'object' : 'objects'}` : 'Remove imported model'}</small></span></button>
+      {:else if contextTarget.kind === 'material'}
+        <button role="menuitem" disabled={contextUsageCount() > 0 || Object.keys(materials.assets).length <= 1} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Assigned to ${contextUsageCount()} ${contextUsageCount() === 1 ? 'slot' : 'slots'}` : Object.keys(materials.assets).length <= 1 ? 'Keep at least one material' : 'Remove material'}</small></span></button>
+      {:else if contextTarget.kind === 'texture'}
+        <button role="menuitem" disabled={contextUsageCount() > 0} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{contextUsageCount() > 0 ? `Used by ${contextUsageCount()} ${contextUsageCount() === 1 ? 'asset' : 'assets'}` : 'Remove texture'}</small></span></button>
       {:else if contextTarget.kind === 'particles'}
-        <button role="menuitem" disabled={Object.keys(scatter.assets).length <= 1} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong></span></button>
+        <button role="menuitem" disabled={particleUsageCount(contextTarget.id) > 0 || Object.keys(scatter.assets).length <= 1} on:click={() => runContextAction('delete')}><Icon name="trash" /><span><strong>Delete</strong><small>{particleUsageCount(contextTarget.id) > 0 ? 'Choose another system for the scene first' : Object.keys(scatter.assets).length <= 1 ? 'Keep at least one particle system' : 'Remove particle system'}</small></span></button>
       {/if}
     {/if}
   </div>
@@ -492,6 +579,18 @@ function handleWindowKeydown(event: KeyboardEvent): void {
         <h2 id="asset-folder-dialog-title">{folderDialogMode === 'create' ? 'New folder' : 'Rename folder'}</h2>
         <label><span>Folder name</span><input bind:this={folderInput} bind:value={folderDraft} aria-label="Folder name" /></label>
         <nav><button type="button" on:click={() => (folderDialogMode = null)}>Cancel</button><button class="primary" type="submit" disabled={!folderDraft.trim()}>{folderDialogMode === 'create' ? 'Create' : 'Rename'}</button></nav>
+      </form>
+    </div>
+  </div>
+{/if}
+
+{#if renameTarget}
+  <div class="asset-folder-dialog-backdrop" role="presentation" on:pointerdown={(event) => { if (event.target === event.currentTarget) renameTarget = null; }}>
+    <div class="asset-folder-dialog" role="dialog" aria-modal="true" aria-labelledby="asset-rename-dialog-title">
+      <form on:submit|preventDefault={submitRenameDialog}>
+        <h2 id="asset-rename-dialog-title">Rename {renameTargetLabel(renameTarget)}</h2>
+        <label><span>Name</span><input bind:this={renameInput} bind:value={renameDraft} aria-label="Asset name" /></label>
+        <nav><button type="button" on:click={() => (renameTarget = null)}>Cancel</button><button class="primary" type="submit" disabled={!renameDraft.trim()}>Rename</button></nav>
       </form>
     </div>
   </div>

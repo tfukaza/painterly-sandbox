@@ -32,8 +32,8 @@ test('editor shell keeps selection, inspection, and asset editing independent', 
   await expect(app).toHaveAttribute('data-selection', 'object:editor-cube');
 
   await assetBrowser
-    .getByRole('button', { name: 'Open material IBR Glossy' })
-    .click();
+    .getByRole('button', { name: 'Select material IBR Glossy' })
+    .dblclick();
   const materialEditor = page.getByRole('region', {
     name: 'IBR Glossy material graph',
   });
@@ -107,13 +107,60 @@ test('project assets creates folders and exposes built-in meshes from Add', asyn
   const dialog = page.getByRole('dialog', { name: 'New folder' });
   await dialog.getByLabel('Folder name').fill('Props');
   await dialog.getByRole('button', { name: 'Create' }).click();
-  await expect(assets.getByRole('button', { name: 'Props', exact: true })).toBeVisible();
+  await expect(assets.getByRole('navigation', { name: 'Asset folders' }).getByRole('button', { name: 'Props', exact: true })).toBeVisible();
+
+  await assets.getByRole('button', { name: 'Add asset' }).click();
+  await page.getByRole('menu', { name: 'Add asset' }).getByRole('menuitem', { name: /Folder/ }).click();
+  await page.getByRole('dialog', { name: 'New folder' }).getByLabel('Folder name').fill('Materials');
+  await page.getByRole('dialog', { name: 'New folder' }).getByRole('button', { name: 'Create' }).click();
+  const breadcrumbs = assets.getByRole('navigation', { name: 'Current asset folder' });
+  await expect(breadcrumbs.getByRole('button', { name: 'Assets', exact: true })).toBeVisible();
+  await expect(breadcrumbs.getByRole('button', { name: 'Props', exact: true })).toBeVisible();
+  await expect(breadcrumbs.getByRole('button', { name: 'Materials', exact: true })).toHaveAttribute('aria-current', 'page');
+  await breadcrumbs.getByRole('button', { name: 'Props', exact: true }).click();
 
   await assets.getByRole('button', { name: 'Built-in', exact: true }).click();
   for (const name of ['Cube', 'Sphere', 'Cylinder'])
-    await expect(assets.getByRole('button', { name: `Add built-in ${name}` })).toBeVisible();
-  await assets.getByRole('button', { name: 'Add built-in Sphere' }).click();
+    await expect(assets.getByRole('button', { name: `Select built-in ${name}` })).toBeVisible();
+  const sphere = assets.getByRole('button', { name: 'Select built-in Sphere' });
+  await sphere.click();
+  await expect(outliner.getByRole('treeitem', { name: 'Sphere', exact: true })).toHaveCount(0);
+  await sphere.dblclick();
   await expect(outliner.getByRole('treeitem', { name: 'Sphere', exact: true })).toBeVisible();
+});
+
+test('project asset context menus rename assets and explain blocked deletion', async ({ page }) => {
+  await page.goto('/?dev=true&shell=true');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+
+  const app = page.locator('.painterly-sandbox');
+  const assets = page.getByRole('complementary', { name: 'Project assets' });
+  await assets.getByRole('button', { name: 'Add asset' }).click();
+  const addMenu = page.getByRole('menu', { name: 'Add asset' });
+  await addMenu.getByRole('menuitem', { name: /Material/ }).click();
+  await addMenu.getByRole('menuitem', { name: 'Create IBR Glass material' }).click();
+  const created = assets.getByRole('listitem').filter({ hasText: 'New IBR Glass material' });
+  await created.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  const renameDialog = page.getByRole('dialog', { name: 'Rename material' });
+  await renameDialog.getByLabel('Asset name').fill('Window Glass');
+  await renameDialog.getByRole('button', { name: 'Rename' }).click();
+  const renamed = assets.getByRole('listitem').filter({ hasText: 'Window Glass' });
+  await expect(renamed).toBeVisible();
+  await renamed.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /Delete/ }).click();
+  await expect(renamed).toHaveCount(0);
+  await expect(app).toHaveAttribute('data-asset-editor', 'closed');
+
+  await assets.getByRole('button', { name: 'Built-in', exact: true }).click();
+  await assets.getByRole('button', { name: 'Select built-in Sphere' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Add at origin' }).click();
+  await assets.getByRole('button', { name: 'Materials', exact: true }).click();
+  const diffuse = assets.getByRole('listitem').filter({ hasText: 'IBR Diffuse' });
+  await diffuse.click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: /Delete/ })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: /Delete/ })).toContainText('Assigned to 1 slot');
 });
 
 test('outliner visibility is a project command with undo', async ({ page }) => {

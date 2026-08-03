@@ -66,7 +66,9 @@ import {
 } from '../project/compatibility.js';
 import {
   createMaterialAsset,
+  deleteMaterialAsset,
   duplicateMaterialAsset,
+  renameMaterialAsset,
 } from '../materials/store.js';
 import {
   projectChange,
@@ -103,6 +105,7 @@ import {
   type ProjectAssetId,
   type SceneObjectId,
   type ScatterAssetId,
+  type TextureAssetId,
   type CameraId,
   type TerrainLayerId,
   type WaterBodyId,
@@ -117,7 +120,7 @@ import {
   renameAssetFolder as renameProjectAssetFolder,
 } from '../project/asset-library.js';
 import { BUILTIN_MESH_DESCRIPTORS } from '../project/builtin-meshes.js';
-import { modelReferences } from '../project/references.js';
+import { buildProjectAssetReferenceIndex, modelReferences, textureReferences } from '../project/references.js';
 import { fingerprintProject } from '../project/fingerprint.js';
 import type {
   ProjectPlaceableSceneSourceV1,
@@ -1388,6 +1391,47 @@ function deleteModelAsset(assetId: ModelAssetId): void {
   });
 }
 
+function renameModelAsset(assetId: ModelAssetId, name: string): void {
+  const trimmed = name.trim();
+  if (!trimmed || !currentProject().models.assets[assetId]) return;
+  mutateProjectSlice({
+    label: 'Rename model asset',
+    change: projectChange('models'),
+    select: (document) => document.models,
+    replace: (document, models) => { document.models = models; },
+    mutate: (models) => { models.assets[assetId]!.name = trimmed; },
+  });
+}
+
+function renameTextureAsset(assetId: TextureAssetId, name: string): void {
+  const trimmed = name.trim();
+  if (!trimmed || !currentProject().textures.assets[assetId]) return;
+  mutateProjectSlice({
+    label: 'Rename texture asset',
+    change: projectChange('textures'),
+    select: (document) => document.textures,
+    replace: (document, textures) => { document.textures = textures; },
+    mutate: (textures) => { textures.assets[assetId]!.name = trimmed; },
+  });
+}
+
+function deleteTextureAsset(assetId: TextureAssetId): void {
+  if (!currentProject().textures.assets[assetId] || textureReferences(currentProject(), assetId).length > 0) return;
+  mutateProjectSlice({
+    label: 'Delete texture asset',
+    change: projectChange(['textures', 'assetLibrary']),
+    select: (document) => ({ textures: document.textures, assetLibrary: document.assetLibrary }),
+    replace: (document, slice) => {
+      document.textures = slice.textures;
+      document.assetLibrary = slice.assetLibrary;
+    },
+    mutate: (slice) => {
+      delete slice.textures.assets[assetId];
+      delete slice.assetLibrary.assetFolders[assetId];
+    },
+  });
+}
+
 function saveProjectFile(): void {
   projectFileStatus = 'saving';
   projectFileMessage = 'Building project bundle…';
@@ -1695,6 +1739,12 @@ function openMaterialAsset(materialId: MaterialAssetId): void {
 function duplicateMaterial(materialId: MaterialAssetId): void {
   const id = duplicateMaterialAsset(materialId);
   if (id) openMaterialAsset(id);
+}
+
+function removeMaterial(materialId: MaterialAssetId): void {
+  const wasOpen = $workspaceStore.assetEditor.target?.kind === 'material' &&
+    $workspaceStore.assetEditor.target.assetId === materialId;
+  if (deleteMaterialAsset(materialId) && wasOpen) workspaceStore.closeAssetEditor();
 }
 
 function toggleAssetEditor(): void {
@@ -2125,6 +2175,7 @@ async function copyEnvironment(): Promise<void> {
         textures={$project.textures}
         scatter={$project.scatter}
         assetLibrary={$project.assetLibrary}
+        assetReferences={buildProjectAssetReferenceIndex($project)}
         collapsed={assetBrowserCollapsed}
         height={assetBrowserHeight}
         onCollapsed={(collapsed) => (assetBrowserCollapsed = collapsed)}
@@ -2135,13 +2186,19 @@ async function copyEnvironment(): Promise<void> {
         onAddBuiltinMesh={beginBuiltinMeshPlacement}
         onQuickAddBuiltinMesh={quickAddBuiltinMesh}
         onDeleteModel={deleteModelAsset}
+        onRenameModel={renameModelAsset}
         onCreateMaterial={createNewMaterial}
         onOpenMaterial={openMaterialAsset}
         onDuplicateMaterial={duplicateMaterial}
+        onRenameMaterial={renameMaterialAsset}
+        onDeleteMaterial={removeMaterial}
+        onRenameTexture={renameTextureAsset}
+        onDeleteTexture={deleteTextureAsset}
         onCreateParticles={createNewScatter}
         onOpenParticles={openScatterAsset}
         onActivateParticles={setActiveScatterAsset}
         onDuplicateParticles={duplicateScatter}
+        onRenameParticles={renameScatterAsset}
         onDeleteParticles={removeScatter}
         onCreateFolder={createAssetFolder}
         onRenameFolder={renameAssetFolder}
@@ -2174,8 +2231,8 @@ async function copyEnvironment(): Promise<void> {
             {/if}
           </nav>
         </header>
-        {#if !$workspaceStore.assetEditor.collapsed && $workspaceStore.assetEditor.target}
-          <div class="asset-editor-content">
+        {#if $workspaceStore.assetEditor.target}
+          <div class="asset-editor-content" hidden={$workspaceStore.assetEditor.collapsed}>
             {#if $workspaceStore.assetEditor.target.kind === 'material'}
               <MaterialGraphPane
                 assetId={$workspaceStore.assetEditor.target.assetId}

@@ -50,12 +50,18 @@ entry composition is allowed to use the wider spacing tokens.
   consistent tile. The toolbar has exactly **Import** and **Add**; Add opens
   folders, materials, built-in meshes, and particle-system choices. User folders
   persist in the project and accept drag/drop or context-menu moves. Type filters
-  stay in the navigation tree. Do not reintroduce category subsections
-  inside the file grid.
+  stay in the navigation tree. Folder breadcrumbs expose the full nested path.
+  One click selects a file; double-click opens or instantiates it, while Enter
+  provides the keyboard equivalent. Rename, move, and reference-aware Delete
+  commands stay in each file's context menu. Do not reintroduce category
+  subsections inside the file grid.
 - The Scene pane is the hierarchy itself, without a persistent title bar or
   command toolbar. Object commands belong in the shared editor context-menu
   pattern and keyboard shortcuts; row-level visibility remains available as a
   conventional hierarchy control.
+- Collapsing an asset editor hides its contents without destroying the mounted
+  graph, so node positions, camera state, and the active asset survive the
+  round trip.
 - Custom editor context menus use the shared `.editor-context-menu` contract:
   icon, command label, optional shortcut, separators between command groups,
   keyboard focus on open, Escape/outside-click dismissal, and viewport-clamped
